@@ -222,3 +222,83 @@ def test_build_candidates_from_bars_handles_utc_and_open_bars() -> None:
 
     wl = rank_intraday_candidates(candidates, SelectorSpec(vol_lookback_days=14), day=day)
     assert wl.picks == ("AAA",)
+
+
+def test_mixed_schema_lake_keeps_legacy_and_equity_and_excludes_index(tmp_path: Path) -> None:
+    from tradex_market_data.intraday_selector import load_prior_day_stats
+
+    end_day = date(2026, 3, 27)
+    days = _trading_days(end_day, 20)
+    target_day = days[-1]
+
+    # Write AAA WITHOUT a `kind` column (legacy schema-less equity partition)
+    legacy_rows: dict[tuple[int, int], list[tuple]] = {}
+    for idx, d in enumerate(days):
+        base = 100.0 + idx * 0.5
+        is_last = idx == len(days) - 1
+        bars = (
+            (9, 15, base + 10, base + 11, base + 9, base + 10.5, 2500),
+            (9, 45, base + 10.5, base + 13, base + 10, base + 12, 2500),
+            (15, 0, base + 12, base + 13, base + 11, base + 12.2, 1000),
+        ) if is_last else (
+            (9, 15, base, base + 0.5, base - 0.5, base + 0.2, 500),
+            (9, 45, base + 0.2, base + 0.6, base - 0.2, base + 0.4, 500),
+            (15, 0, base + 0.4, base + 0.8, base, base + 0.5, 1000),
+        )
+        for hh, mm, o, h, l, c, v in bars:
+            ts = datetime.combine(d, time(hh, mm))
+            legacy_rows.setdefault((ts.year, ts.month), []).append(("AAA", "1m", ts, o, h, l, c, v))
+
+    for (year, month), mrows in sorted(legacy_rows.items()):
+        part_dir = tmp_path / "ohlcv" / "symbol=AAA" / f"year={year}" / f"month={month:02d}"
+        part_dir.mkdir(parents=True, exist_ok=True)
+        con = duckdb.connect()
+        try:
+            con.execute(
+                "CREATE TABLE bars ("
+                "symbol VARCHAR, timeframe VARCHAR, timestamp TIMESTAMP, "
+                "open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE, volume BIGINT)"
+            )
+            con.executemany("INSERT INTO bars VALUES (?, ?, ?, ?, ?, ?, ?, ?)", mrows)
+            con.execute("COPY bars TO ? (FORMAT PARQUET)", [str(part_dir / "data.parquet")])
+        finally:
+            con.close()
+
+    # Write BBB (kind='equity') and NIFTY50 (kind='index') WITH `kind` column
+    for symbol, kind, base_px in (("BBB", "equity", 200.0), ("NIFTY50", "index", 22000.0)):
+        rows = []
+        for idx, d in enumerate(days):
+            base = base_px + idx * 0.5
+            is_last = idx == len(days) - 1
+            bars = (
+                (9, 15, base + 12, base + 13, base + 11, base + 12.5, 4500),
+                (9, 45, base + 12.5, base + 15, base + 12, base + 14.5, 4500),
+                (15, 0, base + 14.5, base + 15, base + 13, base + 14.8, 1000),
+            ) if is_last else (
+                (9, 15, base, base + 0.5, base - 0.5, base + 0.2, 500),
+                (9, 45, base + 0.2, base + 0.6, base - 0.2, base + 0.4, 500),
+                (15, 0, base + 0.4, base + 0.8, base, base + 0.5, 1000),
+            )
+            for hh, mm, o, h, l, c, v in bars:
+                rows.append((symbol, kind, "1m", datetime.combine(d, time(hh, mm)), o, h, l, c, v))
+        _write_symbol_parquet(tmp_path, symbol, rows)
+
+    spec = SelectorSpec(
+        scan_time="09:45",
+        rank_by="rel_vol",
+        top_k=5,
+        vol_lookback_days=14,
+        above_sma_days=15,
+        rel_vol_min=Decimal("1.5"),
+    )
+    watchlists = select_intraday_watchlists(tmp_path, spec, target_day, target_day)
+    assert target_day in watchlists
+    picks = watchlists[target_day].picks
+    assert "AAA" in picks
+    assert "BBB" in picks
+    assert "NIFTY50" not in picks
+
+    stats = load_prior_day_stats(tmp_path, spec, target_day)
+    assert "AAA" in stats
+    assert "BBB" in stats
+    assert "NIFTY50" not in stats

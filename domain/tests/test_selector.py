@@ -69,6 +69,8 @@ def test_selector_spec_round_trip_and_bounds():
     with pytest.raises(SelectorError):
         SelectorSpec(scan_time="bad")
     with pytest.raises(SelectorError):
+        SelectorSpec(scan_time="09:45\n")
+    with pytest.raises(SelectorError):
         SelectorSpec(top_k=0)
     with pytest.raises(SelectorError):
         SelectorSpec(top_k=16)

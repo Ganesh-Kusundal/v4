@@ -239,3 +239,22 @@ def test_rule_set_file_universe_round_trips_and_preserves_legacy_identity(tmp_ru
     assert loaded.identity == f.identity
     assert loaded.universe == "nifty500"
 
+
+def test_universe_requires_selector_and_rejects_non_empty_symbols():
+    with pytest.raises(RuleSetFileError, match="selector"):
+        _file(universe="nifty500", symbols=[])
+
+    from tradex_domain.selector import SelectorSpec
+
+    rs_with_sel = RuleSet(
+        strategy_id="sma_cross",
+        params={"fast": 5, "slow": 20},
+        selector=SelectorSpec(top_k=5),
+    ).to_dict()
+    with pytest.raises(RuleSetFileError, match="symbols"):
+        _file(rule_set=rs_with_sel, universe="nifty500", symbols=["TCS"])
+
+    parsed = _file(rule_set=rs_with_sel, universe="nifty500", symbols=[])
+    assert parsed.universe == "nifty500"
+    assert parsed.symbols == ()
+

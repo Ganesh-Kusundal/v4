@@ -64,7 +64,7 @@ def _parse_decimal(name: str, raw: Any, *, allow_none: bool = True) -> Decimal |
 def _validate_scan_time(value: Any) -> str:
     if not isinstance(value, str):
         raise SelectorError(f"scan_time must be a string, got {value!r}")
-    match = _TIME_RE.match(value)
+    match = _TIME_RE.fullmatch(value)
     if match is None:
         raise SelectorError(f"scan_time must be HH:MM, got {value!r}")
     hour, minute = int(match.group(1)), int(match.group(2))

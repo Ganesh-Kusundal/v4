@@ -71,6 +71,8 @@ def _menu_lines(context: ProposalContext) -> list[str]:
 def _prompt(context: ProposalContext) -> list[ChatMessage]:
     diagnostics = context.diagnostics
     shown = {"strategy_id", *context.menu}  # what is not on the menu is not the model's to see
+    if any(k.startswith("selector.") for k in context.menu):
+        shown.add("selector")
     rule_set = {k: v for k, v in context.rule_set.to_dict().items() if k in shown}
     tried = [
         (f'- cycle {t["cycle"]}: {json.dumps(t["diff"])}' if t["diff"]
@@ -110,7 +112,10 @@ def _one(item: Any, context: ProposalContext) -> Proposal | Rejected:
     changes = item.get("diff")
     if not isinstance(changes, dict):
         return Rejected("diff: expected an object of field: value", raw)
-    outside = [k for k in changes if k.split(".")[0] not in context.menu]
+    outside = [
+        k for k in changes
+        if k not in context.menu and not (k.startswith("params.") and "params" in context.menu)
+    ]
     if outside:
         return Rejected(f"{outside} not in this run's menu", raw)
     try:

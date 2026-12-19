@@ -139,11 +139,12 @@ def parse_rule_set_file(data: Mapping[str, Any]) -> RuleSetFile:
             raise RuleSetFileError("missing key(s): ['symbols']")
         symbols = _check_symbols(data["symbols"])
     else:
+        if rule_set.selector is None:
+            raise RuleSetFileError("universe requires rule_set.selector to be set")
         raw_symbols = data.get("symbols", ())
-        if isinstance(raw_symbols, (list, tuple)) and len(raw_symbols) == 0:
-            symbols = ()
-        else:
-            symbols = _check_symbols(raw_symbols)
+        if not isinstance(raw_symbols, (list, tuple)) or len(raw_symbols) > 0:
+            raise RuleSetFileError("symbols must be empty or omitted when universe is set")
+        symbols = ()
     if data["timeframe"] not in TIMEFRAMES:
         raise RuleSetFileError(f"timeframe: one of {TIMEFRAMES}, got {data['timeframe']!r}")
     note = data.get("note", "")

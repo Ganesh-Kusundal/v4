@@ -303,7 +303,10 @@ def run_slice(
                 raise RuleSetError(proposal.invalid)
             if n >= config.max_proposals:
                 raise RuleSetError(f"over the limit of {config.max_proposals} proposals")
-            outside = [k for k in proposal.diff.changes if k.split(".")[0] not in context.menu]
+            outside = [
+                k for k in proposal.diff.changes
+                if k not in context.menu and not (k.startswith("params.") and "params" in context.menu)
+            ]
             if outside:
                 raise RuleSetError(f"{outside} not in this run's menu")
             candidate = apply_diff(rule_set, proposal.diff)

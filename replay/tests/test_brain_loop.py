@@ -606,3 +606,31 @@ def test_config_from_dict_preserves_none_square_off_and_defaults_legacy():
     assert config_from_dict(legacy).square_off == DEFAULT_SQUARE_OFF
     swing = {**legacy, "timeframe": "1d", "square_off": None}
     assert config_from_dict(swing).square_off is None
+
+
+def test_run_slice_accepts_selector_menu_fields_and_rejects_bogus_selector_key(ledger):
+    from tradex_domain.selector import SelectorSpec
+    from tradex_replay.brain import run_slice, start_run
+
+    sel_seed = RuleSet(
+        strategy_id="sma_cross",
+        params={"fast": 5, "slow": 20},
+        selector=SelectorSpec(scan_time="09:45", top_k=5),
+    )
+    run_id = start_run(ledger, CONFIG, sel_seed, proposer="sel_proposer")
+
+    def sel_proposer(_context):
+        return [
+            Proposal("d1", "h1", RuleDiff({"selector.top_k": 3})),
+            Proposal("d2", "h2", RuleDiff({"selector.bogus": 3})),
+        ]
+
+    runs, lake = Runs(), Lake()
+    run_slice(ledger, run_id, config=CONFIG, load_bars=lake, run_fn=runs, proposer=sel_proposer)
+    props = ledger.proposals(run_id)
+    assert len(props) == 2
+    assert props[0]["diff"] == {"selector.top_k": 3}
+    assert props[0]["status"] == "proposed"
+    assert props[1]["diff"] == {"selector.bogus": 3}
+    assert props[1]["status"] == "invalid"
+    assert "selector.bogus" in props[1]["reason"]

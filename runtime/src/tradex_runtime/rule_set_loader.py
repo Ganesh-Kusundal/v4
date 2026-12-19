@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from collections.abc import Sequence
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -30,11 +30,8 @@ from tradex_domain.timezones import IST_ZONE
 from tradex_domain.universe import load_universe
 from tradex_market_data.intraday_selector import (
     PriorDayStats,
-    _collect_partition_files,
-    _parquet_has_kind_column,
-    _to_decimal,
     build_candidates_from_bars,
-    build_intraday_feature_ctes,
+    load_prior_day_stats,
 )
 from tradex_market_data.market_provider import SESSION_LAST_1M
 from tradex_market_data.paths import datalake_root
@@ -97,7 +94,12 @@ class _LiveSelectorProvider:
         self._spec = spec
         self._symbols = symbols
         self._symbol_set = frozenset(symbols)
+        hh, mm = (int(part) for part in spec.scan_time.split(":", 1))
+        self._scan_time = time(hh, mm, 0)
+        self._grace_end_time = (datetime.combine(date.min, self._scan_time) + timedelta(minutes=5)).time()
         self._bars_by_day: dict[date, list[Candle]] = defaultdict(list)
+        self._at_scan_symbols: dict[date, set[str]] = defaultdict(set)
+        self._grace_expired: dict[date, bool] = {}
         self._baselines: dict[date, dict[str, PriorDayStats]] = {}
         self._watchlists: dict[date, DailyWatchlist] = {}
 
@@ -108,7 +110,18 @@ class _LiveSelectorProvider:
         if ts.tzinfo is not None:
             ts = ts.astimezone(IST_ZONE).replace(tzinfo=None)
         day = candle.session_date if candle.session_date is not None else ts.date()
+        for old_day in [d for d in self._bars_by_day if d < day]:
+            del self._bars_by_day[old_day]
+            self._at_scan_symbols.pop(old_day, None)
+            self._grace_expired.pop(old_day, None)
+        bar_time = ts.time()
+        if bar_time > self._scan_time:
+            if bar_time >= self._grace_end_time:
+                self._grace_expired[day] = True
+            return
         self._bars_by_day[day].append(candle)
+        if bar_time == self._scan_time:
+            self._at_scan_symbols[day].add(candle.instrument.symbol)
 
     def watchlist(self, day: date) -> frozenset[str]:
         if day not in self._watchlists:
@@ -122,7 +135,12 @@ class _LiveSelectorProvider:
                 day=day,
                 scan_time=self._spec.scan_time,
             )
-            self._watchlists[day] = rank_intraday_candidates(candidates, self._spec, day=day)
+            wl = rank_intraday_candidates(candidates, self._spec, day=day)
+            expected = self._symbol_set & baseline.keys()
+            all_at_scan = bool(expected) and expected.issubset(self._at_scan_symbols.get(day, ()))
+            if all_at_scan or self._grace_expired.get(day, False):
+                self._watchlists[day] = wl
+            return frozenset(str(Equity.of("NSE", s).instrument_id) for s in wl.picks)
         wl = self._watchlists[day]
         return frozenset(str(Equity.of("NSE", s).instrument_id) for s in wl.picks)
 
@@ -131,75 +149,12 @@ class _LiveSelectorProvider:
             return self._baselines[day]
         stats: dict[str, PriorDayStats] = {}
         try:
-            import duckdb
-
-            lookback = max(self._spec.vol_lookback_days, self._spec.above_sma_days or 0)
-            prev_day = day - timedelta(days=1)
-            files = _collect_partition_files(
-                datalake_root(), prev_day, prev_day, lookback, self._symbols
+            stats = load_prior_day_stats(
+                datalake_root(),
+                self._spec,
+                day,
+                symbols=self._symbols,
             )
-            if files:
-                file_strs = [str(f) for f in files]
-                con = duckdb.connect(":memory:")
-                try:
-                    con.execute("SET enable_progress_bar = false;")
-                    has_kind = _parquet_has_kind_column(con, file_strs[0])
-                    escaped = ", ".join("'" + p.replace("'", "''") + "'" for p in file_strs)
-                    con.execute(
-                        f"CREATE TEMP VIEW ohlcv_raw AS "
-                        f"SELECT * FROM read_parquet([{escaped}], union_by_name=true)"
-                    )
-                    ctes = build_intraday_feature_ctes(
-                        scan_time=self._spec.scan_time,
-                        vol_lookback_days=self._spec.vol_lookback_days,
-                        above_sma_days=self._spec.above_sma_days,
-                        source_table="ohlcv_raw",
-                        include_kind_filter=has_kind,
-                    )
-                    vol_lb = max(3, min(60, int(self._spec.vol_lookback_days)))
-                    sma_len = (
-                        max(5, min(200, int(self._spec.above_sma_days)))
-                        if self._spec.above_sma_days is not None
-                        else None
-                    )
-                    sma_expr = (
-                        f"avg(day_close) FILTER (WHERE rn_d <= {sma_len})"
-                        if sma_len is not None
-                        else "NULL::DOUBLE"
-                    )
-                    sql = f"""
-                    {ctes},
-                    hist_days AS (
-                        SELECT
-                            d.symbol,
-                            d.dt,
-                            d.day_close,
-                            s.vol_scan,
-                            row_number() OVER (PARTITION BY d.symbol ORDER BY d.dt DESC) AS rn_d
-                        FROM daily_ref d
-                        LEFT JOIN scan_agg s USING (symbol, dt)
-                        WHERE d.dt < ?
-                    )
-                    SELECT
-                        symbol,
-                        max(day_close) FILTER (WHERE rn_d = 1) AS prev_close,
-                        {sma_expr} AS prev_sma,
-                        avg(vol_scan) FILTER (WHERE rn_d <= {vol_lb}) AS avg_scan_vol,
-                        count(vol_scan) FILTER (WHERE rn_d <= {vol_lb})::INTEGER AS hist_vol_count
-                    FROM hist_days
-                    GROUP BY symbol
-                    HAVING max(day_close) FILTER (WHERE rn_d = 1) IS NOT NULL
-                       AND avg(vol_scan) FILTER (WHERE rn_d <= {vol_lb}) IS NOT NULL
-                    """
-                    for sym, prev_close, prev_sma, avg_vol, cnt in con.execute(sql, [day]).fetchall():
-                        stats[str(sym)] = PriorDayStats(
-                            prev_close=_to_decimal(prev_close),
-                            prev_sma=_to_decimal(prev_sma) if prev_sma is not None else None,
-                            avg_scan_volume=_to_decimal(avg_vol),
-                            hist_vol_count=int(cnt),
-                        )
-                finally:
-                    con.close()
         except Exception:  # noqa: BLE001 — lake read must never crash live/paper loop
             log.debug("live selector baseline lookup failed for %s", day, exc_info=True)
         self._baselines[day] = stats

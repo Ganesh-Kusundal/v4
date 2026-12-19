@@ -197,3 +197,93 @@ def test_live_with_an_unreadable_brain_store_refuses_cleanly(monkeypatch, error)
     monkeypatch.setattr("tradex_execution.read_only.open_reports_read_only", unreadable)
     with pytest.raises(RuleSetRefusal, match="passing validation report.*orb-one.*unreadable"):
         _load(["orb-one"], live=True)
+
+
+def test_live_selector_provider_does_not_freeze_before_all_scan_bars_arrive(monkeypatch):
+    from datetime import date, datetime, time, timedelta
+    from tradex_domain.market import OHLC, Candle, Price, Quantity
+    from tradex_domain.selector import SelectorSpec
+    from tradex_domain.timezones import IST_ZONE
+    from tradex_market_data.intraday_selector import PriorDayStats
+    from tradex_runtime.rule_set_loader import _LiveSelectorProvider
+
+    day = date(2026, 3, 27)
+    spec = SelectorSpec(scan_time="09:45", rank_by="rel_vol", top_k=5, min_price=Decimal("50"),
+                        above_sma_days=None, rel_vol_min=Decimal("1.0"))
+    provider = _LiveSelectorProvider(spec, ("AAA", "ZZZ"))
+
+    baselines = {
+        "AAA": PriorDayStats(Decimal("100"), None, Decimal("1000"), 14),
+        "ZZZ": PriorDayStats(Decimal("100"), None, Decimal("1000"), 14),
+    }
+    monkeypatch.setattr(
+        "tradex_runtime.rule_set_loader.load_prior_day_stats",
+        lambda *_a, **_k: baselines,
+    )
+
+    def _bar(sym: str, hh: int, mm: int, px: str = "105", vol: int = 2000, d: date = day) -> Candle:
+        p = Price(Decimal(px))
+        return Candle(
+            instrument=Equity.of("NSE", sym),
+            timeframe=Timeframe.M1,
+            ohlc=OHLC(open=p, high=p, low=p, close=p),
+            volume=Quantity(Decimal(vol)),
+            timestamp=datetime.combine(d, time(hh, mm), tzinfo=IST_ZONE),
+            closed=True,
+        )
+
+    # AAA delivers 09:45 and 09:46 before ZZZ's 09:45 bar arrives
+    provider.ingest(_bar("AAA", 9, 15, vol=1000))
+    provider.ingest(_bar("AAA", 9, 45, vol=1500))
+    provider.ingest(_bar("AAA", 9, 46, vol=9999))  # post-scan bar must not be retained
+
+    wl_partial = provider.watchlist(day)
+    assert wl_partial == frozenset({"NSE:AAA"})
+    assert day not in provider._watchlists  # not frozen while ZZZ hasn't delivered 09:45
+    assert all(
+        b.timestamp.astimezone(IST_ZONE).time() <= time(9, 45)
+        for b in provider._bars_by_day[day]
+    )
+
+    # Now ZZZ delivers its 09:45 bar (higher rel_vol)
+    provider.ingest(_bar("ZZZ", 9, 15, vol=2000))
+    provider.ingest(_bar("ZZZ", 9, 45, vol=4000))
+
+    wl_complete = provider.watchlist(day)
+    assert wl_complete == frozenset({"NSE:AAA", "NSE:ZZZ"})
+    assert day in provider._watchlists
+
+    # New day prunes previous day's _bars_by_day
+    next_day = day + timedelta(days=1)
+    provider.ingest(_bar("AAA", 9, 15, d=next_day))
+    assert day not in provider._bars_by_day
+    assert next_day in provider._bars_by_day
+
+
+def test_universe_selector_rule_set_loads_tape_subset_and_refuses_empty_tape():
+    from tradex_domain.selector import SelectorSpec
+
+    file = RuleSetFile(
+        name="univ-sel",
+        rule_set=RuleSet(
+            strategy_id="sma_cross",
+            params={"fast": 3, "slow": 20},
+            selector=SelectorSpec(top_k=5),
+        ),
+        symbols=(),
+        timeframe="5m",
+        universe="nifty500",
+    )
+    save_rule_set_file(file)
+
+    (strategy,) = _load(["univ-sel"])
+    assert strategy.strategy_id == file.identity
+    assert {str(i) for i in strategy.instruments} == {"NSE:RELIANCE", "NSE:TCS"}
+
+    with pytest.raises(RuleSetRefusal, match="TRADEX_FEED_INSTRUMENTS"):
+        load_rule_set_strategies(
+            ["univ-sel"],
+            feed_instruments=(Equity.of("NSE", "NOTINUNIVERSE"),),
+            session_risk_fraction=RISK,
+            live=False,
+        )
