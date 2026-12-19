@@ -456,15 +456,7 @@ _STRATEGY_EXT_ANALYTICS_CONTRACTS = {"tradex_analytics.views"}
 #: because it is the SAME seam the REST/WS indicator path uses, so a fallback
 #: signal cannot drift from the chart. A new file here needs a documented
 #: reason; a new *symbol* does not — the rule allows the module, not a name.
-_STRATEGY_EXT_ANALYTICS_FALLBACK = {
-    # W2C T6: the six study strategies now fold indicators through the shared
-    # study base (their own files import no concrete analytics — verified by
-    # the currency test). study_base is scaffolding, not a strategy: it has
-    # no engine context/view of its own, so its direct incremental/indicators
-    # imports are the seam itself, exempted here and in the view-presence
-    # test (test_extension_contracts.py).
-    "strategy/src/tradex_strategy/extensions/strategies/study_base.py",
-}
+_STRATEGY_EXT_ANALYTICS_FALLBACK: set[str] = set()
 
 
 def _extension_dotted_imports(path: Path) -> set[str]:

@@ -72,7 +72,7 @@ _MAX_ORDER_VALUE = Decimal("100000")
 #: Strategies that deliberately declare no ``StrategySpec``. The set is pinned
 #: so a new spec-less strategy fails the gate instead of silently skipping the
 #: spec-validation leg — the decision to ship without a spec is explicit.
-_SPEC_LESS_STRATEGIES = frozenset({"multi_symbol_sma_cross"})
+_SPEC_LESS_STRATEGIES: frozenset[str] = frozenset()
 
 _SEMVER = re.compile(r"^\d+\.\d+\.\d+")
 
