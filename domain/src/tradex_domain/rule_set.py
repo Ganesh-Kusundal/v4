@@ -20,6 +20,8 @@ from decimal import Decimal, InvalidOperation
 from types import MappingProxyType
 from typing import Any, Literal
 
+from tradex_domain.selector import SELECTOR_RANK_CHOICES, SelectorError, SelectorSpec
+
 #: Tunable parameter grids per strategy. A ``params.*`` change must pick a value
 #: from the grid. Defaults live in ``tradex_application.backtest_runs``.
 STRATEGY_PARAM_GRIDS: Mapping[str, Mapping[str, tuple[Any, ...]]] = {
@@ -43,7 +45,7 @@ _FIXED_PARAMS: Mapping[str, Mapping[str, int]] = {
     "ema_cross_long": {"atr_period": 14},
 }
 
-_INT_FIELDS = frozenset({"loss_cooldown_bars", "time_exit_bars"})
+_INT_FIELDS = frozenset({"loss_cooldown_bars", "time_exit_bars", "selector.top_k"})
 _TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 _WINDOW_LOW, _WINDOW_HIGH = 9 * 60 + 15, 15 * 60  # 09:15 .. 15:00
 
@@ -77,6 +79,24 @@ MENU: Mapping[str, FieldSpec] = {
     "risk_fraction": FieldSpec("number", low=Decimal("0.0025"), high=Decimal("0.02")),
 }
 
+SELECTOR_MENU: Mapping[str, FieldSpec] = {
+    "selector.scan_time": FieldSpec(
+        "choice",
+        choices=("09:20", "09:30", "09:45", "10:00", "10:15", "10:30", "11:00", "11:30"),
+    ),
+    "selector.rank_by": FieldSpec("choice", choices=SELECTOR_RANK_CHOICES),
+    "selector.top_k": FieldSpec("number", low=Decimal(1), high=Decimal(15)),
+    "selector.rel_vol_min": FieldSpec(
+        "number", low=Decimal("0"), high=Decimal("10"), off_allowed=True
+    ),
+    "selector.gap_max_pct": FieldSpec(
+        "number", low=Decimal("0.5"), high=Decimal("10.0"), off_allowed=True
+    ),
+    "selector.close_pos_min": FieldSpec(
+        "number", low=Decimal("0"), high=Decimal("1"), off_allowed=True
+    ),
+}
+
 
 def _decimal(name: str, value: Any) -> Decimal:
     if isinstance(value, bool) or not isinstance(value, (int, float, str, Decimal)):
@@ -98,9 +118,9 @@ def _minutes(name: str, value: Any) -> int:
     return int(match[1]) * 60 + int(match[2])
 
 
-def _coerce(name: str, value: Any, strategy_id: str) -> Any:
+def _coerce(name: str, value: Any, strategy_id: str, spec: FieldSpec | None = None) -> Any:
     """Canonical form of one menu field's value, or RuleSetError naming it."""
-    spec = MENU[name]
+    spec = MENU[name] if spec is None else spec
     if spec.kind == "choice":
         if value not in spec.choices:
             raise RuleSetError(f"{name}: {value!r} is not one of {list(spec.choices)}")
@@ -186,6 +206,7 @@ class RuleSet:
     time_exit_bars: int = 0
     risk_fraction: Decimal = Decimal("0.01")
     version: int = 1
+    selector: SelectorSpec | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.version, int) or isinstance(self.version, bool) or self.version < 1:
@@ -193,6 +214,13 @@ class RuleSet:
         strategy_id = _coerce("strategy_id", self.strategy_id, "")
         for name in MENU:
             object.__setattr__(self, name, _coerce(name, getattr(self, name), strategy_id))
+        if isinstance(self.selector, Mapping):
+            try:
+                object.__setattr__(self, "selector", SelectorSpec.from_dict(self.selector))
+            except SelectorError as exc:
+                raise RuleSetError(f"selector: {exc}") from exc
+        elif self.selector is not None and not isinstance(self.selector, SelectorSpec):
+            raise RuleSetError(f"selector: expected SelectorSpec or None, got {self.selector!r}")
 
     @property
     def rule_hash(self) -> str:
@@ -201,7 +229,14 @@ class RuleSet:
         return hashlib.sha256(canonical.encode()).hexdigest()
 
     def to_dict(self) -> dict[str, Any]:
-        return {f.name: _json_value(getattr(self, f.name)) for f in fields(self)}
+        out = {
+            f.name: _json_value(getattr(self, f.name))
+            for f in fields(self)
+            if f.name != "selector"
+        }
+        if self.selector is not None:
+            out["selector"] = self.selector.to_dict()
+        return out
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> RuleSet:
@@ -228,11 +263,20 @@ def apply_diff(base: RuleSet, diff: RuleDiff, *, max_fields: int = 2) -> RuleSet
     if len(changes) > max_fields:
         raise RuleSetError(f"diff: {len(changes)} fields exceeds the limit of {max_fields}")
     updates: dict[str, Any] = {}
+    selector_updates: dict[str, Any] = {}
     params = dict(base.params)
     for key, raw in changes.items():
         if key.startswith("params."):
             name = key[len("params.") :]
             params[name] = _coerce_param(base.strategy_id, name, raw)
+            continue
+        if key.startswith("selector."):
+            if base.selector is None:
+                raise RuleSetError(f"{key}: selector is not enabled on this rule set")
+            if key not in SELECTOR_MENU:
+                raise RuleSetError(f"{key}: not a field of the selector menu")
+            attr = key[len("selector.") :]
+            selector_updates[attr] = _coerce(key, raw, base.strategy_id, SELECTOR_MENU[key])
             continue
         if key == "strategy_id":
             raise RuleSetError("strategy_id: fixed per run")
@@ -241,7 +285,20 @@ def apply_diff(base: RuleSet, diff: RuleDiff, *, max_fields: int = 2) -> RuleSet
         updates[key] = _coerce(key, raw, base.strategy_id)
     if params != dict(base.params):
         updates["params"] = params
-    if all(getattr(base, k) == v for k, v in updates.items()):
+    if selector_updates:
+        assert base.selector is not None
+        try:
+            next_selector = SelectorSpec(
+                **{
+                    **{f.name: getattr(base.selector, f.name) for f in fields(base.selector)},
+                    **selector_updates,
+                }
+            )
+        except SelectorError as exc:
+            raise RuleSetError(f"selector: {exc}") from exc
+        if next_selector != base.selector:
+            updates["selector"] = next_selector
+    if not updates or all(getattr(base, k) == v for k, v in updates.items()):
         raise RuleSetError("diff: changes nothing")
     return RuleSet(
         **{
@@ -266,4 +323,11 @@ def diff_between(a: RuleSet, b: RuleSet) -> RuleDiff:
                     changes[f"params.{key}"] = b.params.get(key)
         elif getattr(a, name) != getattr(b, name):
             changes[name] = getattr(b, name)
+    if (a.selector is None) != (b.selector is None):
+        raise RuleSetError("selector: cannot diff between enabled and disabled selector")
+    if a.selector is not None and b.selector is not None:
+        for key in SELECTOR_MENU:
+            attr = key[len("selector.") :]
+            if getattr(a.selector, attr) != getattr(b.selector, attr):
+                changes[key] = getattr(b.selector, attr)
     return RuleDiff(changes)

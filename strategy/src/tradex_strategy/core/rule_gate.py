@@ -16,6 +16,7 @@ IST in the lake and in backtests, aware UTC live).
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -69,10 +70,19 @@ def _window(raw: tuple[str, str]) -> tuple[time, time]:
 
 
 class RuleGate:
-    def __init__(self, inner: Any, rule_set: RuleSet) -> None:
+    def __init__(
+        self,
+        inner: Any,
+        rule_set: RuleSet,
+        *,
+        watchlist: Callable[[date], frozenset[str] | None] | None = None,
+        scan_time: time | None = None,
+    ) -> None:
         self._inner = inner
         self._rules = rule_set
         self._window = _window(rule_set.entry_window)
+        self._watchlist = watchlist
+        self._scan_time = scan_time
         self._state: dict[str, _Instrument] = {}
         self.skipped: list[SkippedSetup] = []
         #: Dropped signals by id (the reference keeps the id from being reused).
@@ -211,6 +221,12 @@ class RuleGate:
         cooling: bool,
     ) -> str | None:
         r = self._rules
+        if self._scan_time is not None and now.time() <= self._scan_time:
+            return "pre_scan"
+        if self._watchlist is not None:
+            picks = self._watchlist(now.date())
+            if picks is None or str(candle.instrument.instrument_id) not in picks:
+                return "not_in_watchlist"
         if (r.side == "long" and direction < 0) or (r.side == "short" and direction > 0):
             return "side"
         if r.regime_filter == "supertrend" and (

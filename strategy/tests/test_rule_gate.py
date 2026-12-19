@@ -289,3 +289,55 @@ def test_entry_window_is_skipped_for_daily_bars():
     gate = _gate({d1_bar.timestamp: BUY}, entry_window=("09:20", "14:45"))
     assert _run(gate, [d1_bar])[0] is not None
     assert gate.skipped == []
+
+
+def test_rule_gate_blocks_pre_scan_and_non_watchlist_entries_but_allows_exits():
+    from datetime import time
+
+    pre_scan = _bar(D1, 9, 45)
+    after_scan = _bar(D1, 9, 50)
+    script = {pre_scan.timestamp: BUY, after_scan.timestamp: BUY}
+
+    gate = RuleGate(
+        _Inner(script),
+        RuleSet("sma_cross", {}, entry_window=WIDE),
+        watchlist=lambda _day: frozenset({"NSE:OTHER"}),
+        scan_time=time(9, 45),
+    )
+    assert gate.on_bar(_ctx(pre_scan), pre_scan) is None
+    assert gate.on_bar(_ctx(after_scan), after_scan) is None
+    assert [s.reason for s in gate.skipped] == ["pre_scan", "not_in_watchlist"]
+
+    # Exits (both opposing open position and reduce_only) are never blocked.
+    exit_gate = RuleGate(
+        _Inner({after_scan.timestamp: SELL}),
+        RuleSet("sma_cross", {}, entry_window=WIDE),
+        watchlist=lambda _day: frozenset({"NSE:OTHER"}),
+        scan_time=time(9, 45),
+    )
+    assert exit_gate.on_bar(_ctx(after_scan, qty=10), after_scan) is not None
+    assert exit_gate.skipped == []
+
+    # Symbol in watchlist after scan_time is allowed.
+    allowed_gate = RuleGate(
+        _Inner({after_scan.timestamp: BUY}),
+        RuleSet("sma_cross", {}, entry_window=WIDE),
+        watchlist=lambda _day: frozenset({"NSE:TEST"}),
+        scan_time=time(9, 45),
+    )
+    assert allowed_gate.on_bar(_ctx(after_scan), after_scan) is not None
+    assert allowed_gate.skipped == []
+
+
+def test_rule_gate_blocks_when_watchlist_returns_none_for_date():
+    from datetime import time
+
+    bar = _bar(D1, 9, 50)
+    gate = RuleGate(
+        _Inner({bar.timestamp: BUY}),
+        RuleSet("sma_cross", {}, entry_window=WIDE),
+        watchlist=lambda _day: None,
+        scan_time=time(9, 45),
+    )
+    assert gate.on_bar(_ctx(bar), bar) is None
+    assert [s.reason for s in gate.skipped] == ["not_in_watchlist"]

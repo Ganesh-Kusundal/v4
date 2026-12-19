@@ -27,7 +27,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_serializer
 from tradex_analytics import PROMOTION_CRITERIA
 from tradex_domain.constants import DEFAULT_SQUARE_OFF
 from tradex_domain.market_calendar import IST
@@ -150,6 +150,14 @@ class RuleSetDto(_Dto):
     time_exit_bars: int
     risk_fraction: str
     version: int
+    selector: dict[str, Any] | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: Any) -> dict[str, Any]:
+        data = handler(self)
+        if data.get("selector") is None:
+            data.pop("selector", None)
+        return data
 
 
 class VersionDto(_Dto):
