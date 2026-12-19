@@ -68,6 +68,43 @@ def _menu_lines(context: ProposalContext) -> list[str]:
     return lines
 
 
+def _system(context: ProposalContext) -> str:
+    has_selector = context.rule_set.selector is not None or any(
+        k.startswith("selector.") for k in context.menu
+    )
+    is_swing = context.rule_set.strategy_id == "ema_cross_long" or "entry_window" not in context.menu
+    if is_swing:
+        mode = "a swing equity strategy's"
+    elif has_selector:
+        mode = "a dynamic-selector intraday equity strategy's"
+    else:
+        mode = "an intraday equity strategy's"
+
+    parts = [f"You review one slice of {mode} backtest and suggest changes to its rule set."]
+    if has_selector:
+        parts.append(
+            "The strategy selects stocks dynamically each session using the selector "
+            "configuration; you may tune selector.* fields if they appear in the menu."
+        )
+    has_regime = any(
+        k in context.menu for k in ("vix_max", "index_trend_filter", "min_breadth_pct")
+    ) or any(
+        r.get("dimension") in ("vix_regime", "index_trend")
+        for r in context.diagnostics.get("rows", ())
+    )
+    if has_regime:
+        parts.append(
+            "Market regime diagnostics (VIX, index trend) and regime filters are available "
+            "when shown."
+        )
+    parts.append(
+        "You may only change fields listed in the menu, to the values the menu allows; "
+        "you cannot add new rules or change anything else. "
+        "Answer with a single JSON object and nothing else."
+    )
+    return " ".join(parts)
+
+
 def _prompt(context: ProposalContext) -> list[ChatMessage]:
     diagnostics = context.diagnostics
     shown = {"strategy_id", *context.menu}  # what is not on the menu is not the model's to see
@@ -97,7 +134,7 @@ def _prompt(context: ProposalContext) -> list[ChatMessage]:
         'should help", "diff": {"<field>": <value>}}]}\n'
         'Use {"proposals": []} if nothing is worth trying.',
     ]
-    return [ChatMessage(role="system", content=SYSTEM),
+    return [ChatMessage(role="system", content=_system(context)),
             ChatMessage(role="user", content="\n\n".join(sections))]
 
 

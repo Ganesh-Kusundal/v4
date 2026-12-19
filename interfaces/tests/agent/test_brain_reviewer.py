@@ -288,3 +288,35 @@ def test_selector_menu_allows_selector_fields_rejects_bogus_and_shows_selector_i
     assert len(bad) == 1
     assert isinstance(bad[0], Rejected)
     assert "selector.bogus" in bad[0].reason
+
+
+def test_prompt_system_adapts_to_intraday_selector_and_swing_contexts():
+    from tradex_agent.brain_reviewer import _prompt
+    from tradex_domain.rule_set import SELECTOR_MENU
+    from tradex_domain.selector import SelectorSpec
+
+    # 1. Intraday (default)
+    intraday_sys = _prompt(_context())[0].content
+    assert "intraday equity strategy" in intraday_sys
+    assert "swing" not in intraday_sys.lower()
+
+    # 2. Dynamic selector
+    sel_rs = RuleSet(
+        strategy_id="sma_cross",
+        params={"fast": 5, "slow": 20},
+        selector=SelectorSpec(),
+    )
+    sel_sys = _prompt(_context(menu={**MENU_SMA, **SELECTOR_MENU}, rule_set=sel_rs))[0].content
+    assert "selector" in sel_sys.lower()
+    assert "selector.*" in sel_sys
+
+    # 3. Swing (ema_cross_long or no entry_window in menu)
+    swing_rs = RuleSet(
+        strategy_id="ema_cross_long",
+        params={"fast": 10, "slow": 50, "stop_atr": 2.0},
+    )
+    swing_menu = {k: v for k, v in MENU.items() if k not in ("strategy_id", "entry_window")}
+    swing_sys = _prompt(_context(menu=swing_menu, rule_set=swing_rs))[0].content
+    assert "swing" in swing_sys.lower()
+    assert "intraday equity strategy" not in swing_sys.lower()
+
