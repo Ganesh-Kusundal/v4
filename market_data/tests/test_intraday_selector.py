@@ -1,0 +1,304 @@
+"""Unit tests for `tradex_market_data.intraday_selector`."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import duckdb
+import pytest
+from tradex_domain.instruments import Equity
+from tradex_domain.market import OHLC, Candle, Price, Quantity, Timeframe
+from tradex_domain.selector import SelectorSpec, rank_intraday_candidates
+from tradex_domain.timezones import IST_ZONE
+
+from tradex_market_data.intraday_selector import (
+    PriorDayStats,
+    build_candidates_from_bars,
+    select_intraday_watchlists,
+)
+
+
+def _trading_days(end_day: date, count: int) -> list[date]:
+    days: list[date] = []
+    cur = end_day
+    while len(days) < count:
+        if cur.weekday() < 5:
+            days.append(cur)
+        cur -= timedelta(days=1)
+    days.reverse()
+    return days
+
+
+def _write_symbol_parquet(
+    lake_root: Path,
+    symbol: str,
+    rows: list[tuple[str, str, str, datetime, float, float, float, float, int]],
+) -> None:
+    """Write Hive-partitioned 1m parquet rows: (symbol, kind, timeframe, ts, o, h, l, c, v)."""
+    by_month: dict[tuple[int, int], list[tuple]] = {}
+    for row in rows:
+        ts = row[3]
+        by_month.setdefault((ts.year, ts.month), []).append(row)
+
+    for (year, month), month_rows in sorted(by_month.items()):
+        part_dir = (
+            lake_root
+            / "ohlcv"
+            / f"symbol={symbol}"
+            / f"year={year}"
+            / f"month={month:02d}"
+        )
+        part_dir.mkdir(parents=True, exist_ok=True)
+        con = duckdb.connect()
+        try:
+            con.execute(
+                "CREATE TABLE bars ("
+                "symbol VARCHAR, kind VARCHAR, timeframe VARCHAR, timestamp TIMESTAMP, "
+                "open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE, volume BIGINT)"
+            )
+            con.executemany(
+                "INSERT INTO bars VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", month_rows
+            )
+            con.execute(
+                "COPY bars TO ? (FORMAT PARQUET)",
+                [str(part_dir / "data.parquet")],
+            )
+        finally:
+            con.close()
+
+
+def _seed_20_day_lake(lake_root: Path, end_day: date) -> list[date]:
+    days = _trading_days(end_day, 20)
+    # Specs for each symbol: (kind, base_px, last_day_open, last_day_scan_close, last_day_vol)
+    configs = {
+        "AAA": ("equity", 100.0, 111.0, 113.0, 5000),
+        "BBB": ("EQ", 200.0, 212.0, 218.0, 9000),       # kind='EQ' must be included!
+        "CCC": ("equity", 150.0, 160.5, 162.0, 3000),
+        "NIFTY50": ("index", 22000.0, 22500.0, 23000.0, 999999),  # kind='index' must be excluded!
+    }
+    for symbol, (kind, base_px, last_open, last_scan_px, last_vol) in configs.items():
+        rows: list[tuple[str, str, str, datetime, float, float, float, float, int]] = []
+        for idx, d in enumerate(days):
+            is_last = idx == len(days) - 1
+            if not is_last:
+                day_px = base_px + idx * 0.5
+                for hh, mm, o, h, l, c, v in (
+                    (9, 15, day_px, day_px + 0.5, day_px - 0.5, day_px + 0.2, 500),
+                    (9, 45, day_px + 0.2, day_px + 0.6, day_px - 0.2, day_px + 0.4, 500),
+                    (15, 0, day_px + 0.4, day_px + 0.8, day_px, day_px + 0.5, 1000),
+                ):
+                    rows.append((symbol, kind, "1m", datetime.combine(d, time(hh, mm)), o, h, l, c, v))
+            else:
+                for hh, mm, o, h, l, c, v in (
+                    (9, 15, last_open, last_open + 1.0, last_open - 0.5, last_open + 0.5, last_vol // 2),
+                    (9, 45, last_open + 0.5, last_scan_px + 0.5, last_open, last_scan_px, last_vol - last_vol // 2),
+                    (15, 0, last_scan_px, last_scan_px + 1.0, last_scan_px - 1.0, last_scan_px + 0.2, 1000),
+                ):
+                    rows.append((symbol, kind, "1m", datetime.combine(d, time(hh, mm)), o, h, l, c, v))
+        _write_symbol_parquet(lake_root, symbol, rows)
+    return days
+
+
+def test_select_intraday_watchlists_includes_eq_excludes_index(tmp_path: Path) -> None:
+    end_day = date(2026, 3, 27)
+    days = _seed_20_day_lake(tmp_path, end_day)
+    target_day = days[-1]
+
+    spec = SelectorSpec(
+        scan_time="09:45",
+        rank_by="rel_vol",
+        top_k=5,
+        direction="long",
+        min_price=Decimal("50"),
+        vol_lookback_days=14,
+        above_sma_days=15,
+        rel_vol_min=Decimal("1.5"),
+    )
+
+    watchlists = select_intraday_watchlists(tmp_path, spec, target_day, target_day)
+    assert target_day in watchlists
+    wl = watchlists[target_day]
+    assert "NIFTY50" not in wl.picks
+    assert wl.picks == ("BBB", "AAA", "CCC")
+
+
+def test_select_intraday_watchlists_prunes_unrelated_partitions(tmp_path: Path) -> None:
+    end_day = date(2026, 3, 27)
+    days = _seed_20_day_lake(tmp_path, end_day)
+    target_day = days[-1]
+
+    # Create a corrupt/unreadable parquet file far outside the lookback window.
+    old_part = tmp_path / "ohlcv" / "symbol=AAA" / "year=2020" / "month=01"
+    old_part.mkdir(parents=True, exist_ok=True)
+    (old_part / "data.parquet").write_bytes(b"not a valid parquet file")
+
+    spec = SelectorSpec(
+        scan_time="09:45",
+        rank_by="rel_vol",
+        top_k=5,
+        vol_lookback_days=14,
+        above_sma_days=15,
+        rel_vol_min=Decimal("1.5"),
+    )
+    watchlists = select_intraday_watchlists(tmp_path, spec, target_day, target_day)
+    assert target_day in watchlists
+    assert "AAA" in watchlists[target_day].picks
+
+
+def test_select_intraday_watchlists_respects_symbols_filter_and_empty_lake(tmp_path: Path) -> None:
+    assert select_intraday_watchlists(tmp_path, SelectorSpec(), date(2026, 3, 1), date(2026, 3, 2)) == {}
+
+    end_day = date(2026, 3, 27)
+    days = _seed_20_day_lake(tmp_path, end_day)
+    target_day = days[-1]
+
+    spec = SelectorSpec(vol_lookback_days=14, above_sma_days=15)
+    watchlists = select_intraday_watchlists(
+        tmp_path, spec, target_day, target_day, symbols=["AAA", "CCC"]
+    )
+    assert set(watchlists[target_day].picks) == {"AAA", "CCC"}
+
+
+def test_build_candidates_from_bars_handles_utc_and_open_bars() -> None:
+    day = date(2026, 3, 27)
+    inst = Equity.of("NSE", "AAA")
+    baseline = {
+        "AAA": PriorDayStats(
+            prev_close=Decimal("100"),
+            prev_sma=Decimal("99"),
+            avg_scan_volume=Decimal("1000"),
+            hist_vol_count=14,
+        )
+    }
+
+    # 09:15 IST = 03:45 UTC; 09:45 IST = 04:15 UTC; 09:46 IST = 04:16 UTC (excluded)
+    bars = [
+        Candle(
+            instrument=inst,
+            timeframe=Timeframe.M1,
+            ohlc=OHLC(Price(Decimal("101")), Price(Decimal("102")), Price(Decimal("100.5")), Price(Decimal("101.5"))),
+            volume=Quantity(Decimal(1500)),
+            timestamp=datetime(2026, 3, 27, 3, 45, tzinfo=UTC),
+            closed=True,
+        ),
+        Candle(
+            instrument=inst,
+            timeframe=Timeframe.M1,
+            ohlc=OHLC(Price(Decimal("101.5")), Price(Decimal("104")), Price(Decimal("101")), Price(Decimal("103"))),
+            volume=Quantity(Decimal(2000)),
+            timestamp=datetime(2026, 3, 27, 9, 45, tzinfo=IST_ZONE),
+            closed=True,
+        ),
+        # Forming bar at 09:45 should be ignored when closed=False
+        Candle(
+            instrument=inst,
+            timeframe=Timeframe.M1,
+            ohlc=OHLC(Price(Decimal("103")), Price(Decimal("120")), Price(Decimal("103")), Price(Decimal("120"))),
+            volume=Quantity(Decimal(99999)),
+            timestamp=datetime(2026, 3, 27, 9, 45, tzinfo=IST_ZONE),
+            closed=False,
+        ),
+        # Post-scan bar at 09:46 IST should be ignored
+        Candle(
+            instrument=inst,
+            timeframe=Timeframe.M1,
+            ohlc=OHLC(Price(Decimal("103")), Price(Decimal("110")), Price(Decimal("103")), Price(Decimal("110"))),
+            volume=Quantity(Decimal(50000)),
+            timestamp=datetime(2026, 3, 27, 4, 16, tzinfo=UTC),
+            closed=True,
+        ),
+    ]
+
+    candidates = build_candidates_from_bars(bars, baseline=baseline, day=day, scan_time="09:45")
+    assert len(candidates) == 1
+    c = candidates[0]
+    assert c.open_px == Decimal("101")
+    assert c.scan_px == Decimal("103")
+    assert c.hi_scan == Decimal("104")
+    assert c.lo_scan == Decimal("100.5")
+    assert c.scan_volume == 3500
+
+    wl = rank_intraday_candidates(candidates, SelectorSpec(vol_lookback_days=14), day=day)
+    assert wl.picks == ("AAA",)
+
+
+def test_mixed_schema_lake_keeps_legacy_and_equity_and_excludes_index(tmp_path: Path) -> None:
+    from tradex_market_data.intraday_selector import load_prior_day_stats
+
+    end_day = date(2026, 3, 27)
+    days = _trading_days(end_day, 20)
+    target_day = days[-1]
+
+    # Write AAA WITHOUT a `kind` column (legacy schema-less equity partition)
+    legacy_rows: dict[tuple[int, int], list[tuple]] = {}
+    for idx, d in enumerate(days):
+        base = 100.0 + idx * 0.5
+        is_last = idx == len(days) - 1
+        bars = (
+            (9, 15, base + 10, base + 11, base + 9, base + 10.5, 2500),
+            (9, 45, base + 10.5, base + 13, base + 10, base + 12, 2500),
+            (15, 0, base + 12, base + 13, base + 11, base + 12.2, 1000),
+        ) if is_last else (
+            (9, 15, base, base + 0.5, base - 0.5, base + 0.2, 500),
+            (9, 45, base + 0.2, base + 0.6, base - 0.2, base + 0.4, 500),
+            (15, 0, base + 0.4, base + 0.8, base, base + 0.5, 1000),
+        )
+        for hh, mm, o, h, l, c, v in bars:
+            ts = datetime.combine(d, time(hh, mm))
+            legacy_rows.setdefault((ts.year, ts.month), []).append(("AAA", "1m", ts, o, h, l, c, v))
+
+    for (year, month), mrows in sorted(legacy_rows.items()):
+        part_dir = tmp_path / "ohlcv" / "symbol=AAA" / f"year={year}" / f"month={month:02d}"
+        part_dir.mkdir(parents=True, exist_ok=True)
+        con = duckdb.connect()
+        try:
+            con.execute(
+                "CREATE TABLE bars ("
+                "symbol VARCHAR, timeframe VARCHAR, timestamp TIMESTAMP, "
+                "open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE, volume BIGINT)"
+            )
+            con.executemany("INSERT INTO bars VALUES (?, ?, ?, ?, ?, ?, ?, ?)", mrows)
+            con.execute("COPY bars TO ? (FORMAT PARQUET)", [str(part_dir / "data.parquet")])
+        finally:
+            con.close()
+
+    # Write BBB (kind='equity') and NIFTY50 (kind='index') WITH `kind` column
+    for symbol, kind, base_px in (("BBB", "equity", 200.0), ("NIFTY50", "index", 22000.0)):
+        rows = []
+        for idx, d in enumerate(days):
+            base = base_px + idx * 0.5
+            is_last = idx == len(days) - 1
+            bars = (
+                (9, 15, base + 12, base + 13, base + 11, base + 12.5, 4500),
+                (9, 45, base + 12.5, base + 15, base + 12, base + 14.5, 4500),
+                (15, 0, base + 14.5, base + 15, base + 13, base + 14.8, 1000),
+            ) if is_last else (
+                (9, 15, base, base + 0.5, base - 0.5, base + 0.2, 500),
+                (9, 45, base + 0.2, base + 0.6, base - 0.2, base + 0.4, 500),
+                (15, 0, base + 0.4, base + 0.8, base, base + 0.5, 1000),
+            )
+            for hh, mm, o, h, l, c, v in bars:
+                rows.append((symbol, kind, "1m", datetime.combine(d, time(hh, mm)), o, h, l, c, v))
+        _write_symbol_parquet(tmp_path, symbol, rows)
+
+    spec = SelectorSpec(
+        scan_time="09:45",
+        rank_by="rel_vol",
+        top_k=5,
+        vol_lookback_days=14,
+        above_sma_days=15,
+        rel_vol_min=Decimal("1.5"),
+    )
+    watchlists = select_intraday_watchlists(tmp_path, spec, target_day, target_day)
+    assert target_day in watchlists
+    picks = watchlists[target_day].picks
+    assert "AAA" in picks
+    assert "BBB" in picks
+    assert "NIFTY50" not in picks
+
+    stats = load_prior_day_stats(tmp_path, spec, target_day)
+    assert "AAA" in stats
+    assert "BBB" in stats
+    assert "NIFTY50" not in stats

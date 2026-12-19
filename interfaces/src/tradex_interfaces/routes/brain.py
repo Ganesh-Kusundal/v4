@@ -27,7 +27,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_serializer
 from tradex_analytics import PROMOTION_CRITERIA
 from tradex_domain.constants import DEFAULT_SQUARE_OFF
 from tradex_domain.market_calendar import IST
@@ -149,7 +149,18 @@ class RuleSetDto(_Dto):
     loss_cooldown_bars: int
     time_exit_bars: int
     risk_fraction: str
+    vix_max: str | None = None
+    index_trend_filter: str = "off"
+    min_breadth_pct: str | None = None
     version: int
+    selector: dict[str, Any] | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: Any) -> dict[str, Any]:
+        data = handler(self)
+        if data.get("selector") is None:
+            data.pop("selector", None)
+        return data
 
 
 class VersionDto(_Dto):
@@ -357,6 +368,7 @@ def get_run(run_id: str, brain: _Brain | None = Depends(get_brain)) -> RunDetail
     equity = [EquityPoint(time=_ist_midnight(first), value=capital)]
     equity += [EquityPoint(time=_ist_midnight(c["window"][1]), value=c["equity_end"])
                for c in cycles]
+    raw_sq = config.get("square_off", DEFAULT_SQUARE_OFF)
     return RunDetail(
         run_id=run_id, strategy_id=run["rule_set"]["strategy_id"], state=run["state"],
         started_at=_epoch(run["created_at"]),
@@ -364,7 +376,8 @@ def get_run(run_id: str, brain: _Brain | None = Depends(get_brain)) -> RunDetail
         wall_seconds=run["wall_seconds"], error=run["error"],
         config=RunConfigDto.model_validate({k: config[k] for k in RunConfigDto.model_fields}),
         hard_rails=HardRailsDto(capital=capital, max_drawdown=float(config["max_drawdown"]),
-                                costs="fees + slippage on", square_off=DEFAULT_SQUARE_OFF),
+                                costs="fees + slippage on",
+                                square_off="off" if raw_sq is None else str(raw_sq)),
         versions=[VersionDto(version=v.version, rule_hash=v.rule_hash,
                              rule_set=RuleSetDto.model_validate(v.to_dict()))
                   for v in brain.ledger.versions(run_id)],

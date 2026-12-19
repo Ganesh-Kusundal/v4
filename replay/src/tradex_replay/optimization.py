@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import itertools
 import math
+import pickle
+import sys
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
@@ -58,6 +60,29 @@ def _default_score(result: BacktestResult) -> float:
     return result.sharpe if math.isfinite(result.sharpe) else 0.0
 
 
+def _init_worker(parent_sys_path: list[str]) -> None:
+    """Ensure spawned workers inherit ``sys.path`` from the parent process."""
+    for entry in reversed(parent_sys_path):
+        if entry not in sys.path:
+            sys.path.insert(0, entry)
+
+
+def _evaluate_combo(
+    task: tuple[
+        list[str],
+        tuple[Any, ...],
+        Callable[[dict[str, Any]], BacktestResult],
+        Callable[[BacktestResult], float] | None,
+    ],
+) -> OptimizationResult:
+    """Top-level picklable worker for ``ProcessPoolExecutor`` in :func:`grid_search`."""
+    keys, combo, run_fn, score_fn = task
+    params = dict(zip(keys, combo))
+    bt_result = run_fn(params)
+    score = score_fn(bt_result) if score_fn else _default_score(bt_result)
+    return OptimizationResult(params=params, result=bt_result, score=score)
+
+
 def grid_search(
     param_grid: dict[str, Sequence[Any]],
     run_fn: Callable[[dict[str, Any]], BacktestResult],
@@ -79,7 +104,9 @@ def grid_search(
         Sharpe (see ``_default_score``).
     max_workers : int
         Parallelism for evaluating combinations (default 1 = sequential).
-        ``run_fn`` must be thread-safe when set > 1.
+        When > 1 and there are multiple combinations, runs via
+        ``ProcessPoolExecutor`` if ``run_fn`` and ``score_fn`` are picklable,
+        falling back to sequential execution otherwise.
 
     Returns
     -------
@@ -103,16 +130,21 @@ def grid_search(
     combinations = list(itertools.product(*values))
 
     def _evaluate(combo: tuple[Any, ...]) -> OptimizationResult:
-        params = dict(zip(keys, combo))
-        bt_result = run_fn(params)
-        score = (
-            score_fn(bt_result) if score_fn else _default_score(bt_result)
-        )
-        return OptimizationResult(params=params, result=bt_result, score=score)
+        return _evaluate_combo((keys, combo, run_fn, score_fn))
 
-    if max_workers > 1:
-        with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            evaluated = list(pool.map(_evaluate, combinations))
+    if max_workers > 1 and len(combinations) > 1:
+        try:
+            pickle.dumps((run_fn, score_fn, keys, combinations))
+        except (pickle.PicklingError, AttributeError, TypeError):
+            evaluated = [_evaluate(c) for c in combinations]
+        else:
+            tasks = [(keys, c, run_fn, score_fn) for c in combinations]
+            with ProcessPoolExecutor(
+                max_workers=max_workers,
+                initializer=_init_worker,
+                initargs=(list(sys.path),),
+            ) as pool:
+                evaluated = list(pool.map(_evaluate_combo, tasks))
     else:
         evaluated = [_evaluate(c) for c in combinations]
 

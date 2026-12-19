@@ -362,7 +362,9 @@ def _rule_set_standing(
     if brain is None:
         return "not_evaluated", None
     try:
-        return brain.promotion_status(strategy_id), brain.latest(strategy_id)
+        return brain.promotion_status(strategy_id), brain.latest(
+            strategy_id, profile="intraday"
+        )
     except _BRAIN_READ_ERRORS:
         log.warning("brain store report for %s is unreadable; reading as not evaluated",
                     strategy_id, exc_info=True)
@@ -407,7 +409,10 @@ def _rows_for(
         if _RULE_SET_ID.fullmatch(strategy_id):
             status, report = _rule_set_standing(brain, strategy_id)
         elif store is not None:
-            status, report = store.promotion_status(strategy_id), store.latest(strategy_id)
+            status, report = (
+                store.promotion_status(strategy_id),
+                store.latest(strategy_id, profile="intraday"),
+            )
         else:
             status, report = "not_evaluated", None
         stats = (

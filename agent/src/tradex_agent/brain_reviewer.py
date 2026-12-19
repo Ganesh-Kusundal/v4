@@ -33,13 +33,6 @@ from tradex_agent.llm import ChatMessage, ChatModel
 #: Longest reply parsed or stored; a longer one is rejected and kept truncated to this.
 MAX_REPLY = 50_000
 
-SYSTEM = (
-    "You review one slice of an intraday equity strategy's backtest and suggest changes to "
-    "its rule set. You may only change fields listed in the menu, to the values the menu "
-    "allows; you cannot add new rules or change anything else. "
-    "Answer with a single JSON object and nothing else."
-)
-
 
 @dataclass(frozen=True)
 class Rejected:
@@ -68,9 +61,48 @@ def _menu_lines(context: ProposalContext) -> list[str]:
     return lines
 
 
+def _system(context: ProposalContext) -> str:
+    has_selector = context.rule_set.selector is not None or any(
+        k.startswith("selector.") for k in context.menu
+    )
+    is_swing = context.rule_set.strategy_id == "ema_cross_long" or "entry_window" not in context.menu
+    if is_swing:
+        mode = "a swing equity strategy's"
+    elif has_selector:
+        mode = "a dynamic-selector intraday equity strategy's"
+    else:
+        mode = "an intraday equity strategy's"
+
+    parts = [f"You review one slice of {mode} backtest and suggest changes to its rule set."]
+    if has_selector:
+        parts.append(
+            "The strategy selects stocks dynamically each session using the selector "
+            "configuration; you may tune selector.* fields if they appear in the menu."
+        )
+    has_regime = any(
+        k in context.menu for k in ("vix_max", "index_trend_filter", "min_breadth_pct")
+    ) or any(
+        r.get("dimension") in ("vix_regime", "index_trend")
+        for r in context.diagnostics.get("rows", ())
+    )
+    if has_regime:
+        parts.append(
+            "Market regime diagnostics (VIX, index trend) and regime filters are available "
+            "when shown."
+        )
+    parts.append(
+        "You may only change fields listed in the menu, to the values the menu allows; "
+        "you cannot add new rules or change anything else. "
+        "Answer with a single JSON object and nothing else."
+    )
+    return " ".join(parts)
+
+
 def _prompt(context: ProposalContext) -> list[ChatMessage]:
     diagnostics = context.diagnostics
     shown = {"strategy_id", *context.menu}  # what is not on the menu is not the model's to see
+    if any(k.startswith("selector.") for k in context.menu):
+        shown.add("selector")
     rule_set = {k: v for k, v in context.rule_set.to_dict().items() if k in shown}
     tried = [
         (f'- cycle {t["cycle"]}: {json.dumps(t["diff"])}' if t["diff"]
@@ -95,7 +127,7 @@ def _prompt(context: ProposalContext) -> list[ChatMessage]:
         'should help", "diff": {"<field>": <value>}}]}\n'
         'Use {"proposals": []} if nothing is worth trying.',
     ]
-    return [ChatMessage(role="system", content=SYSTEM),
+    return [ChatMessage(role="system", content=_system(context)),
             ChatMessage(role="user", content="\n\n".join(sections))]
 
 
@@ -110,7 +142,10 @@ def _one(item: Any, context: ProposalContext) -> Proposal | Rejected:
     changes = item.get("diff")
     if not isinstance(changes, dict):
         return Rejected("diff: expected an object of field: value", raw)
-    outside = [k for k in changes if k.split(".")[0] not in context.menu]
+    outside = [
+        k for k in changes
+        if k not in context.menu and not (k.startswith("params.") and "params" in context.menu)
+    ]
     if outside:
         return Rejected(f"{outside} not in this run's menu", raw)
     try:

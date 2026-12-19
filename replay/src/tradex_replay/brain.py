@@ -25,8 +25,10 @@ from typing import Any
 from tradex_analytics.diagnostics import build_diagnostics
 from tradex_application.backtest_runs import warmup_for
 from tradex_domain import Candle, Timeframe
+from tradex_domain.constants import DEFAULT_SQUARE_OFF
 from tradex_domain.rule_set import (
     MENU,
+    SELECTOR_MENU,
     STRATEGY_PARAM_GRIDS,
     FieldSpec,
     RuleDiff,
@@ -58,6 +60,8 @@ class BrainConfig:
     max_drawdown: Decimal = Decimal("0.20")
     min_round_trips: int = 30
     max_proposals: int = 2
+    square_off: str | None = DEFAULT_SQUARE_OFF
+    universe: str | None = None
 
 
 @dataclass(frozen=True)
@@ -158,29 +162,152 @@ def adopts(
     return True, f"net P&L {pnl:g} beats {now:g}; every adoption rule holds"
 
 
-def _menu(strategy_id: str) -> Mapping[str, FieldSpec]:
+def _menu(strategy_id: str, *, has_selector: bool = False) -> Mapping[str, FieldSpec]:
     drop = {"strategy_id"} | (set() if strategy_id in SIZES_BY_RISK else {"risk_fraction"})
-    return {k: v for k, v in MENU.items() if k not in drop}
+    base = {k: v for k, v in MENU.items() if k not in drop}
+    if has_selector:
+        return {**base, **SELECTOR_MENU}
+    return base
+
+
+_DIAGNOSTIC_SWITCHES: Mapping[tuple[str, str], tuple[tuple[str, Any], ...]] = {
+    ("gap", "large"): (("gap_max_pct", Decimal("2.0")),),
+    ("vwap", "below"): (("vwap_side", "with"),),
+    ("vol", "low"): (("min_rel_volume", Decimal("1.5")),),
+    ("vix_regime", "high"): (("vix_max", Decimal("18")),),
+    ("index_trend", "down"): (("index_trend_filter", "with"),),
+    ("index_trend", "chop"): (("index_trend_filter", "with"),),
+    ("trend", "chop"): (("regime_filter", "supertrend"),),
+    ("exit_reason", "square_off"): (
+        ("time_exit_bars", 15),
+        ("entry_window", ("09:20", "13:30")),
+    ),
+    ("time", "open"): (("entry_window", ("09:45", "14:45")),),
+    ("time", "close"): (("entry_window", ("09:20", "14:00")),),
+}
+
+_MENU_CANDIDATES: Mapping[str, tuple[Any, ...]] = {
+    "entry_window": (
+        ("09:20", "14:45"),
+        ("09:30", "14:30"),
+        ("09:45", "14:00"),
+        ("09:20", "13:30"),
+    ),
+    "gap_max_pct": (Decimal("1.0"), Decimal("2.0"), Decimal("3.0"), None),
+    "min_rel_volume": (Decimal("1.0"), Decimal("1.5"), Decimal("2.0"), None),
+    "loss_cooldown_bars": (0, 3, 6, 12),
+    "time_exit_bars": (0, 10, 20, 30),
+    "risk_fraction": (Decimal("0.005"), Decimal("0.01"), Decimal("0.015"), Decimal("0.02")),
+    "vix_max": (Decimal("15"), Decimal("18"), Decimal("22"), None),
+    "min_breadth_pct": (Decimal("30"), Decimal("50"), Decimal("70"), None),
+    "selector.top_k": (3, 5, 8, 10),
+    "selector.rel_vol_min": (Decimal("1.0"), Decimal("1.5"), Decimal("2.0"), None),
+    "selector.gap_max_pct": (Decimal("2.0"), Decimal("3.0"), Decimal("5.0"), None),
+    "selector.close_pos_min": (Decimal("0.5"), Decimal("0.7"), None),
+}
+
+
+def _menu_values(name: str, spec: FieldSpec) -> Sequence[Any]:
+    if spec.kind == "choice":
+        return spec.choices
+    if name in _MENU_CANDIDATES:
+        return _MENU_CANDIDATES[name]
+    if spec.kind == "number":
+        vals: list[Any] = [v for v in (spec.low, spec.high) if v is not None]
+        if spec.off_allowed:
+            vals.append(None)
+        return vals
+    return ()
+
+
+def _try_propose(
+    rule_set: RuleSet,
+    diff: RuleDiff,
+    seen: set[str],
+    menu: Mapping[str, FieldSpec],
+    diagnosis: str,
+    hypothesis: str,
+    out: list[Proposal],
+) -> None:
+    if "risk_fraction" in diff.changes and rule_set.strategy_id not in SIZES_BY_RISK:
+        return
+    if not all(k in menu or (k.startswith("params.") and "params" in menu) for k in diff.changes):
+        return
+    try:
+        candidate = apply_diff(rule_set, diff)
+    except RuleSetError:
+        return
+    if candidate.rule_hash in seen:
+        return
+    seen.add(candidate.rule_hash)
+    out.append(Proposal(diagnosis=diagnosis, hypothesis=hypothesis, diff=diff))
 
 
 def neighbour_proposer(context: ProposalContext) -> Sequence[Proposal]:
-    """One tunable param one grid step away: params by name, lower before upper, untried only."""
-    rule_set, seen = context.rule_set, {t["rule_hash"] for t in context.tried}
+    """Diagnostic-targeted switches, then ``params.*`` grid neighbours, then menu switches."""
+    rule_set = context.rule_set
+    seen = {t["rule_hash"] for t in context.tried}
     out: list[Proposal] = []
-    for name, grid in sorted(STRATEGY_PARAM_GRIDS[rule_set.strategy_id].items()):
-        at = grid.index(rule_set.params[name])
-        for step in (at - 1, at + 1):
-            if not 0 <= step < len(grid):
+    limit = context.max_proposals
+    if limit <= 0:
+        return []
+    scorecard_pnl = context.diagnostics.get("scorecard", {}).get("net_pnl", 0)
+
+    bad_rows = sorted(
+        (r for r in context.diagnostics.get("rows", ()) if r.get("net_pnl", 0) < 0),
+        key=lambda r: (r["net_pnl"], r["dimension"], r["bucket"]),
+    )
+    for row in bad_rows:
+        for field, value in _DIAGNOSTIC_SWITCHES.get((row["dimension"], row["bucket"]), ()):
+            _try_propose(
+                rule_set,
+                RuleDiff({field: value}),
+                seen,
+                context.menu,
+                f"{row['dimension']}={row['bucket']} net P&L {row['net_pnl']:g}",
+                f"{field} -> {value}",
+                out,
+            )
+            if len(out) >= limit:
+                return out[:limit]
+
+    if "params" in context.menu:
+        for name, grid in sorted(STRATEGY_PARAM_GRIDS[rule_set.strategy_id].items()):
+            if name not in rule_set.params or rule_set.params[name] not in grid:
                 continue
-            diff = RuleDiff({f"params.{name}": grid[step]})
-            if apply_diff(rule_set, diff).rule_hash in seen:
-                continue
-            out.append(Proposal(
-                diagnosis=f"net P&L {context.diagnostics['scorecard']['net_pnl']:g}",
-                hypothesis=f"params.{name} {grid[at]} -> {grid[step]}",
-                diff=diff,
-            ))
-    return out[: context.max_proposals]
+            at = grid.index(rule_set.params[name])
+            for step in (at - 1, at + 1):
+                if not 0 <= step < len(grid):
+                    continue
+                _try_propose(
+                    rule_set,
+                    RuleDiff({f"params.{name}": grid[step]}),
+                    seen,
+                    context.menu,
+                    f"net P&L {scorecard_pnl:g}",
+                    f"params.{name} {grid[at]} -> {grid[step]}",
+                    out,
+                )
+                if len(out) >= limit:
+                    return out[:limit]
+
+    for name, spec in context.menu.items():
+        if name in ("strategy_id", "params"):
+            continue
+        for value in _menu_values(name, spec):
+            _try_propose(
+                rule_set,
+                RuleDiff({name: value}),
+                seen,
+                context.menu,
+                f"net P&L {scorecard_pnl:g}",
+                f"{name} -> {value}",
+                out,
+            )
+            if len(out) >= limit:
+                return out[:limit]
+
+    return out[:limit]
 
 
 def _window(start: date, end: date) -> tuple[datetime, datetime]:
@@ -278,8 +405,13 @@ def run_slice(
 
     tried = ledger.tried(run_id)
     seen = {t["rule_hash"] for t in tried}
-    context = ProposalContext(rule_set, diagnostics, tuple(tried), _menu(rule_set.strategy_id),
-                              config.max_proposals)
+    context = ProposalContext(
+        rule_set,
+        diagnostics,
+        tuple(tried),
+        _menu(rule_set.strategy_id, has_selector=rule_set.selector is not None),
+        config.max_proposals,
+    )
     for n, proposal in enumerate(proposer(context)):
         record = dict(
             source=getattr(proposer, "__name__", "proposer"), prompt=proposal.prompt,
@@ -291,7 +423,10 @@ def run_slice(
                 raise RuleSetError(proposal.invalid)
             if n >= config.max_proposals:
                 raise RuleSetError(f"over the limit of {config.max_proposals} proposals")
-            outside = [k for k in proposal.diff.changes if k.split(".")[0] not in context.menu]
+            outside = [
+                k for k in proposal.diff.changes
+                if k not in context.menu and not (k.startswith("params.") and "params" in context.menu)
+            ]
             if outside:
                 raise RuleSetError(f"{outside} not in this run's menu")
             candidate = apply_diff(rule_set, proposal.diff)

@@ -257,3 +257,66 @@ def test_replay_proposer_reproduces_the_original_ledger(tmp_path, replies):
     assert any(p["prompt"] for p in original.proposals(run))
     original.close()
     copy.close()
+
+
+def test_selector_menu_allows_selector_fields_rejects_bogus_and_shows_selector_in_prompt():
+    from tradex_agent.brain_reviewer import _prompt
+    from tradex_domain.rule_set import SELECTOR_MENU
+    from tradex_domain.selector import SelectorSpec
+
+    sel_rule_set = RuleSet(
+        strategy_id="sma_cross",
+        params={"fast": 5, "slow": 20},
+        selector=SelectorSpec(scan_time="09:45", top_k=5),
+    )
+    ctx = _context(menu={**MENU_SMA, **SELECTOR_MENU}, rule_set=sel_rule_set)
+
+    # _prompt() must include "selector" in the rule set shown to the model
+    messages = _prompt(ctx)
+    prompt_text = "\n".join(m.content for m in messages)
+    assert '"selector"' in prompt_text
+    assert '"scan_time": "09:45"' in prompt_text
+
+    # parse_reply() must accept valid selector.* proposals
+    ok = parse_reply(_reply({"selector.top_k": 3}), ctx)
+    assert len(ok) == 1
+    assert isinstance(ok[0], Proposal)
+    assert ok[0].diff.changes == {"selector.top_k": 3}
+
+    # parse_reply() must reject unknown selector.* keys
+    bad = parse_reply(_reply({"selector.bogus": 3}), ctx)
+    assert len(bad) == 1
+    assert isinstance(bad[0], Rejected)
+    assert "selector.bogus" in bad[0].reason
+
+
+def test_prompt_system_adapts_to_intraday_selector_and_swing_contexts():
+    from tradex_agent.brain_reviewer import _prompt
+    from tradex_domain.rule_set import SELECTOR_MENU
+    from tradex_domain.selector import SelectorSpec
+
+    # 1. Intraday (default)
+    intraday_sys = _prompt(_context())[0].content
+    assert "intraday equity strategy" in intraday_sys
+    assert "swing" not in intraday_sys.lower()
+
+    # 2. Dynamic selector
+    sel_rs = RuleSet(
+        strategy_id="sma_cross",
+        params={"fast": 5, "slow": 20},
+        selector=SelectorSpec(),
+    )
+    sel_sys = _prompt(_context(menu={**MENU_SMA, **SELECTOR_MENU}, rule_set=sel_rs))[0].content
+    assert "selector" in sel_sys.lower()
+    assert "selector.*" in sel_sys
+
+    # 3. Swing (ema_cross_long or no entry_window in menu)
+    swing_rs = RuleSet(
+        strategy_id="ema_cross_long",
+        params={"fast": 10, "slow": 50, "stop_atr": 2.0},
+    )
+    swing_menu = {k: v for k, v in MENU.items() if k not in ("strategy_id", "entry_window")}
+    swing_sys = _prompt(_context(menu=swing_menu, rule_set=swing_rs))[0].content
+    assert "swing" in swing_sys.lower()
+    assert "intraday equity strategy" not in swing_sys.lower()
+

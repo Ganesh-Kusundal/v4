@@ -92,6 +92,7 @@ class ExecutionKnobs:
     stop_gap_bps: Decimal = DEFAULT_STOP_GAP_BPS
     execution_policy: str = "stress"
     partial_fills: bool = False
+    strict_brackets: bool = False
 
     @classmethod
     def backtest(cls, *, fill_delay_bars: int = 0, **kw: Any) -> ExecutionKnobs:
@@ -981,6 +982,7 @@ def build_pipeline(
         signal_reasons_managed_externally=True,
         positions_provider=lambda: cache.all_positions(),
         balance_provider=lambda: Money(amount=engine.cash_snapshot().cash),
+        strict_brackets=execution.strict_brackets,
     )
 
     scanner_engine: ScannerEngine | None = None

@@ -16,6 +16,7 @@ IST in the lake and in backtests, aware UTC live).
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -23,6 +24,7 @@ from typing import Any
 
 from tradex_domain import OrderSide, Signal
 from tradex_domain.market_calendar import to_ist_naive
+from tradex_domain.regime import MarketRegimePoint
 from tradex_domain.rule_set import RuleSet
 from tradex_domain.strategy import StrategyContext
 from tradex_domain.timeframe import TIMEFRAMES, normalize
@@ -69,10 +71,21 @@ def _window(raw: tuple[str, str]) -> tuple[time, time]:
 
 
 class RuleGate:
-    def __init__(self, inner: Any, rule_set: RuleSet) -> None:
+    def __init__(
+        self,
+        inner: Any,
+        rule_set: RuleSet,
+        *,
+        watchlist: Callable[[date], frozenset[str] | None] | None = None,
+        scan_time: time | None = None,
+        regime_at: Callable[[datetime], MarketRegimePoint | None] | None = None,
+    ) -> None:
         self._inner = inner
         self._rules = rule_set
         self._window = _window(rule_set.entry_window)
+        self._watchlist = watchlist
+        self._scan_time = scan_time
+        self._regime_at = regime_at
         self._state: dict[str, _Instrument] = {}
         self.skipped: list[SkippedSetup] = []
         #: Dropped signals by id (the reference keeps the id from being reused).
@@ -211,6 +224,12 @@ class RuleGate:
         cooling: bool,
     ) -> str | None:
         r = self._rules
+        if self._scan_time is not None and now.time() <= self._scan_time:
+            return "pre_scan"
+        if self._watchlist is not None:
+            picks = self._watchlist(now.date())
+            if picks is None or str(candle.instrument.instrument_id) not in picks:
+                return "not_in_watchlist"
         if (r.side == "long" and direction < 0) or (r.side == "short" and direction > 0):
             return "side"
         if r.regime_filter == "supertrend" and (
@@ -238,4 +257,36 @@ class RuleGate:
             return "min_rel_volume"
         if cooling:
             return "loss_cooldown_bars"
+        return self._regime_block_reason(candle, direction)
+
+    def _regime_block_reason(self, candle: Any, direction: int) -> str | None:
+        """Evaluate causal market-regime switches; fail-closed if regime data is missing."""
+        r = self._rules
+        if (
+            r.vix_max is None
+            and r.index_trend_filter == "off"
+            and r.min_breadth_pct is None
+        ):
+            return None
+        if self._regime_at is None:
+            return "regime_data_unavailable"
+        regime = self._regime_at(candle.timestamp)
+        if regime is None:
+            return "regime_data_unavailable"
+        if r.vix_max is not None:
+            if regime.vix_level is None:
+                return "regime_data_unavailable"
+            if regime.vix_level > r.vix_max:
+                return "vix_max"
+        if r.index_trend_filter == "with":
+            if regime.index_trend is None:
+                return "regime_data_unavailable"
+            expected = "up" if direction > 0 else "down"
+            if regime.index_trend != expected:
+                return "index_trend_filter"
+        if r.min_breadth_pct is not None:
+            if regime.breadth_pct is None:
+                return "regime_data_unavailable"
+            if regime.breadth_pct < r.min_breadth_pct:
+                return "min_breadth_pct"
         return None

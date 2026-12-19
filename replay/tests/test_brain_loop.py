@@ -193,7 +193,7 @@ def test_reported_equity_is_only_the_in_force_versions_results(ledger):
 def test_every_tested_candidate_is_a_trial(ledger):
     run, _, _, _ = _run(ledger, ADOPT_8)
     ran = [p for p in ledger.proposals(run) if p["status"] in ("tested", "adopted", "rejected")]
-    assert len(ran) == 4  # 2 on slice 0, 2 on slice 1, slice 2 has no untried neighbour
+    assert len(ran) == 6  # 2 on slice 0, 2 on slice 1, 2 menu switches on slice 2
     assert len(ledger.trial_sharpes(run)) == len(ran)
 
 
@@ -256,7 +256,7 @@ def test_final_validation_uses_all_trials_for_the_deflated_sharpe_and_only_holdo
     )]
     holdout_sharpe = 2.5  # the warm run over the holdout bars only (not the walk's own run)
     trials = ledger.trial_sharpes(run)
-    assert len(trials) == 4
+    assert len(trials) == 6
     expected = deflated_sharpe([*trials, holdout_sharpe], observed=holdout_sharpe)
     assert report.deflated_sharpe == pytest.approx(expected.value)
     assert ledger.get_run(run)["state"] == "validated"
@@ -594,3 +594,43 @@ def test_a_run_slice_job_with_no_bars_fails_the_run(ledger):
     assert "no bars for AAA" in ledger.get_job(job).error
     assert ledger.get_run(run)["state"] == "failed"
     assert ledger.cycles(run) == [] and runs.calls == []
+
+
+def test_config_from_dict_preserves_none_square_off_and_defaults_legacy():
+    from tradex_domain.constants import DEFAULT_SQUARE_OFF
+
+    legacy = {
+        "symbols": ["RELIANCE"], "timeframe": "5m",
+        "start": "2024-01-01", "end": "2026-01-01",
+    }
+    assert config_from_dict(legacy).square_off == DEFAULT_SQUARE_OFF
+    swing = {**legacy, "timeframe": "1d", "square_off": None}
+    assert config_from_dict(swing).square_off is None
+
+
+def test_run_slice_accepts_selector_menu_fields_and_rejects_bogus_selector_key(ledger):
+    from tradex_domain.selector import SelectorSpec
+    from tradex_replay.brain import run_slice, start_run
+
+    sel_seed = RuleSet(
+        strategy_id="sma_cross",
+        params={"fast": 5, "slow": 20},
+        selector=SelectorSpec(scan_time="09:45", top_k=5),
+    )
+    run_id = start_run(ledger, CONFIG, sel_seed, proposer="sel_proposer")
+
+    def sel_proposer(_context):
+        return [
+            Proposal("d1", "h1", RuleDiff({"selector.top_k": 3})),
+            Proposal("d2", "h2", RuleDiff({"selector.bogus": 3})),
+        ]
+
+    runs, lake = Runs(), Lake()
+    run_slice(ledger, run_id, config=CONFIG, load_bars=lake, run_fn=runs, proposer=sel_proposer)
+    props = ledger.proposals(run_id)
+    assert len(props) == 2
+    assert props[0]["diff"] == {"selector.top_k": 3}
+    assert props[0]["status"] == "proposed"
+    assert props[1]["diff"] == {"selector.bogus": 3}
+    assert props[1]["status"] == "invalid"
+    assert "selector.bogus" in props[1]["reason"]

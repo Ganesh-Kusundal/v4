@@ -6,11 +6,15 @@ ledger the loop wrote and claims the holdout before reading it.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import replace
 from datetime import timedelta
+from functools import partial
+from typing import Any
 
 from tradex_analytics.research_validity import deflated_sharpe, param_stability_share_of_grid
 from tradex_analytics.validation_report import TradeValidationReport
-from tradex_domain.rule_set import STRATEGY_PARAM_GRIDS
+from tradex_domain.rule_set import STRATEGY_PARAM_GRIDS, RuleSet
 from tradex_execution.brain_ledger import BrainLedger
 from tradex_execution.validation_report_store import ValidationReportStore
 
@@ -31,6 +35,18 @@ from tradex_replay.validation import generate_validation_report_by_date
 from tradex_replay.walk_forward import group_by_date, iter_oos_segments_by_date
 
 
+def _evaluate_grid_params(
+    params: dict[str, Any],
+    *,
+    run_fn: RunFn,
+    base_dict: dict[str, Any],
+    train: Sequence[Any],
+) -> Any:
+    """Top-level picklable evaluator for parallel ``grid_search`` in :func:`final_validation`."""
+    base = RuleSet.from_dict(base_dict)
+    return run_fn(replace(base, params={**base.params, **params}), train)
+
+
 def final_validation(
     ledger: BrainLedger,
     run_id: str,
@@ -40,6 +56,7 @@ def final_validation(
     run_fn: RunFn,
     stress_run_fn: RunFn,
     store: ValidationReportStore,
+    max_workers: int = 1,
 ) -> TradeValidationReport:
     """The version in force, once, through the six-criterion gate on the holdout.
 
@@ -72,7 +89,11 @@ def final_validation(
 
     train = [bar for d in dates[:train_days] for bar in by_date[d]]
     grid = {k: list(v) for k, v in STRATEGY_PARAM_GRIDS[rule_set.strategy_id].items()}
-    trials = grid_search(grid, lambda params: run({**rule_set.params, **params}, train))
+    trials = grid_search(
+        grid,
+        partial(_evaluate_grid_params, run_fn=run_fn, base_dict=rule_set.to_dict(), train=train),
+        max_workers=max_workers,
+    )
     stability = param_stability_share_of_grid(
         [r.score for r in trials.results], total_cells=trials.total_combinations
     )
@@ -85,6 +106,11 @@ def final_validation(
         holdout_sharpe = run_fn(rule_set, scored, warmup=warmup).sharpe
     deflated = deflated_sharpe([*ledger.trial_sharpes(run_id), holdout_sharpe],
                                observed=holdout_sharpe)
+    profile = (
+        "swing"
+        if config.timeframe in ("1d", "1w") and config.square_off is None
+        else "intraday"
+    )
     report = generate_validation_report_by_date(
         data,
         strategy_id=rule_set.strategy_id,
@@ -102,6 +128,7 @@ def final_validation(
         warmup_bars=warm,
         report_id=f"{run_id}-holdout",
         store=store,
+        profile=profile,
     )
     ledger.set_state(run_id, "validated")
     return report

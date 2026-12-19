@@ -108,6 +108,7 @@ __all__ = [
     "MIN_PARAM_STABILITY_SHARE",
     "PROMOTION_CRITERIA",
     "REPORT_FIELDS",
+    "SWING_PROMOTION_CRITERIA",
     "PromotionCriterion",
     "TradeValidationReport",
     "ValidationReportError",
@@ -162,6 +163,17 @@ PROMOTION_CRITERIA: tuple[PromotionCriterion, ...] = (
     PromotionCriterion("param_stability_share_of_grid", MIN_PARAM_STABILITY_SHARE),
 )
 
+#: Explicit swing validation bar (daily/weekly without intraday square-off).
+#: Isolated from intraday live promotion via ``profile="swing"``.
+SWING_PROMOTION_CRITERIA: tuple[PromotionCriterion, ...] = (
+    PromotionCriterion("oos_sharpe", 0.7),
+    PromotionCriterion("oos_round_trips", 20.0),
+    PromotionCriterion("oos_span_days", 180.0),
+    PromotionCriterion("net_pnl_at_2x_costs", 0.0, strict=True),
+    PromotionCriterion("deflated_sharpe", MIN_DEFLATED_SHARPE),
+    PromotionCriterion("param_stability_share_of_grid", MIN_PARAM_STABILITY_SHARE),
+)
+
 
 @dataclass(frozen=True, slots=True)
 class TradeValidationReport:
@@ -208,6 +220,8 @@ class TradeValidationReport:
     #: because a Sharpe without its annualisation factor is not checkable, and
     #: AC-3 requires the stored timeframe to be the one used.
     bar_frequency: str
+    #: Validation profile: ``"intraday"`` (default) or ``"swing"``.
+    profile: str = "intraday"
     # ----------------------------------------------------------------- derived
     criteria: tuple[PromotionCriterion, ...] = field(
         init=False, default=PROMOTION_CRITERIA
@@ -221,9 +235,19 @@ class TradeValidationReport:
     failed_fields: tuple[str, ...] = field(init=False, default=())
 
     def __post_init__(self) -> None:
+        if self.profile not in ("intraday", "swing"):
+            raise ValidationReportError(
+                f"profile must be 'intraday' or 'swing', got {self.profile!r}."
+            )
         _require_metrics_present(self)
         _require_counts_sane(self)
-        failed = [c for c in PROMOTION_CRITERIA if not c.satisfied_by(self)]
+        criteria = (
+            SWING_PROMOTION_CRITERIA
+            if self.profile == "swing"
+            else PROMOTION_CRITERIA
+        )
+        object.__setattr__(self, "criteria", criteria)
+        failed = [c for c in criteria if not c.satisfied_by(self)]
         object.__setattr__(self, "failures", tuple(c.failure(self) for c in failed))
         object.__setattr__(self, "failed_fields", tuple(c.field for c in failed))
         object.__setattr__(self, "passed", not failed)

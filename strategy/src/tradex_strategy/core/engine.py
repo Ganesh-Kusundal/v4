@@ -92,6 +92,7 @@ class ReactiveStrategyEngine:
         positions_provider: Callable[[], Iterable[Position]] | None = None,
         balance_provider: Callable[[], Money] | None = None,
         run_id: str | None = None,
+        strict_brackets: bool = False,
     ) -> None:
         """Initialize with a ReactiveBus.
 
@@ -243,6 +244,7 @@ class ReactiveStrategyEngine:
         self._latest_quotes: dict[InstrumentId, Quote] = {}
         self._positions_provider = positions_provider
         self._balance_provider = balance_provider
+        self._strict_brackets = strict_brackets
         # Warmup mode: bars prime analytics and strategy rolling state, but
         # emit no orders and flush no pending queue. Set only around a
         # backtest warmup boundary (Pipeline.step(warmup=True)).
@@ -312,7 +314,10 @@ class ReactiveStrategyEngine:
         return HeldClampSizer(self._sizer, held)
 
     def _pipeline_for(self, strategy_id: str) -> DecisionPipeline:
-        return DecisionPipeline(self._sizer_for(strategy_id))
+        return DecisionPipeline(
+            self._sizer_for(strategy_id),
+            strict_brackets=self._strict_brackets,
+        )
 
     def _position_for(self, instrument: Any, strategy_id: str | None = None) -> Position | None:
         """Open position for *instrument* from the wired provider, or None.

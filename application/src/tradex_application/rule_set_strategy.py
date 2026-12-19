@@ -7,8 +7,9 @@ live build it here so they cannot drift apart.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import date, time
 from typing import Any
 
 from tradex_domain.constants import DEFAULT_SQUARE_OFF
@@ -72,6 +73,8 @@ def build_gated_strategy(
     interval_seconds: int,
     square_off: str | None = DEFAULT_SQUARE_OFF,
     strategy_id: str | None = None,
+    watchlist: Callable[[date], frozenset[str] | None] | None = None,
+    scan_time: time | None = None,
 ) -> GatedStrategy:
     """``instruments`` maps instrument id to instrument; ``strategy_id`` is the id
     the outer strategy reports (default ``rule_set.strategy_id``).
@@ -86,7 +89,7 @@ def build_gated_strategy(
             for key, instrument in instruments.items()
         },
     )
-    gate = RuleGate(inner, rule_set)
+    gate = RuleGate(inner, rule_set, watchlist=watchlist, scan_time=scan_time)
     if square_off is None:
         return GatedStrategy(gate, gate)
     return GatedStrategy(SquareOff(gate, parse_square_off(square_off), interval_seconds), gate)

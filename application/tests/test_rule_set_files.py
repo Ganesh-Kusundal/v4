@@ -185,3 +185,76 @@ def test_list_is_sorted_and_names_an_unreadable_file(tmp_runtime):
     (rule_sets_dir() / "ccc.json").write_text("{not json")
     with pytest.raises(RuleSetFileError, match="ccc"):
         list_rule_set_files()
+
+
+def test_rule_set_file_identity_changes_when_selector_differs():
+    from tradex_domain.selector import SelectorSpec
+
+    f1 = RuleSetFile(
+        name="sel-v1",
+        rule_set=RuleSet(
+            strategy_id="sma_cross",
+            params={"fast": 5, "slow": 20},
+            selector=SelectorSpec(top_k=5),
+        ),
+        symbols=(),
+        timeframe="15m",
+        universe="nifty500",
+    )
+    f2 = RuleSetFile(
+        name="sel-v1",
+        rule_set=RuleSet(
+            strategy_id="sma_cross",
+            params={"fast": 5, "slow": 20},
+            selector=SelectorSpec(top_k=3),
+        ),
+        symbols=(),
+        timeframe="15m",
+        universe="nifty500",
+    )
+    assert f1.identity != f2.identity
+
+
+def test_rule_set_file_universe_round_trips_and_preserves_legacy_identity(tmp_runtime):
+    from tradex_domain.selector import SelectorSpec
+
+    legacy = _file()
+    assert legacy.universe is None
+    assert "universe" not in legacy.to_dict()
+
+    f = RuleSetFile(
+        name="nifty-sel-v1",
+        rule_set=RuleSet(
+            strategy_id="sma_cross",
+            params={"fast": 5, "slow": 20},
+            selector=SelectorSpec(top_k=4),
+        ),
+        symbols=(),
+        timeframe="15m",
+        universe="nifty500",
+    )
+    save_rule_set_file(f)
+    loaded = load_rule_set_file("nifty-sel-v1")
+    assert loaded == f
+    assert loaded.identity == f.identity
+    assert loaded.universe == "nifty500"
+
+
+def test_universe_requires_selector_and_rejects_non_empty_symbols():
+    with pytest.raises(RuleSetFileError, match="selector"):
+        _file(universe="nifty500", symbols=[])
+
+    from tradex_domain.selector import SelectorSpec
+
+    rs_with_sel = RuleSet(
+        strategy_id="sma_cross",
+        params={"fast": 5, "slow": 20},
+        selector=SelectorSpec(top_k=5),
+    ).to_dict()
+    with pytest.raises(RuleSetFileError, match="symbols"):
+        _file(rule_set=rs_with_sel, universe="nifty500", symbols=["TCS"])
+
+    parsed = _file(rule_set=rs_with_sel, universe="nifty500", symbols=[])
+    assert parsed.universe == "nifty500"
+    assert parsed.symbols == ()
+

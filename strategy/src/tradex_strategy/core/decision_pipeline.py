@@ -9,7 +9,7 @@ from tradex_domain.execution import OrderRequest
 from tradex_domain.strategy import Signal
 from tradex_domain.value_objects import Price
 
-from tradex_strategy.core.brackets import protective_request
+from tradex_strategy.core.brackets import is_valid_bracket, protective_request, signal_levels
 from tradex_strategy.core.sizing import PositionSizer
 
 log = logging.getLogger(__name__)
@@ -25,8 +25,9 @@ class DecisionPipeline:
     inline path produced.
     """
 
-    def __init__(self, sizer: PositionSizer) -> None:
+    def __init__(self, sizer: PositionSizer, *, strict_brackets: bool = False) -> None:
         self._sizer = sizer
+        self._strict_brackets = strict_brackets
 
     def build_request(
         self,
@@ -45,6 +46,23 @@ class DecisionPipeline:
                 strategy_id, getattr(signal, "reason", ""), decision.reason,
             )
             return None
+        stop, target = signal_levels(signal)
+        if self._strict_brackets and (stop is not None or target is not None):
+            if not (
+                stop is not None
+                and target is not None
+                and is_valid_bracket(signal.direction, entry_price, stop, target)
+            ):
+                log.warning(
+                    "%s: refused %s — gap_through_stop (side=%s, entry=%s, stop=%s, target=%s)",
+                    strategy_id,
+                    getattr(signal, "reason", ""),
+                    signal.direction,
+                    entry_price.value,
+                    stop.value if stop is not None else None,
+                    target.value if target is not None else None,
+                )
+                return None
         log.info(
             "%s: sized %s to %s (%s)", strategy_id,
             getattr(signal, "reason", ""), decision.quantity, decision.reason,
