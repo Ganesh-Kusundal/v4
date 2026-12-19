@@ -15,10 +15,16 @@ the real lake is gitignored and absent in CI.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import pandas as pd
 import pytest
+from tradex_domain import HistoricalSeries, Timeframe
+from tradex_domain.market import OHLC, Candle
+from tradex_domain.market_calendar import IST
+from tradex_domain.value_objects import Price, Quantity
+from tradex_interfaces import cli_lake
 from tradex_market_data import reconcile
 from tradex_market_data.parquet_storage import ParquetStorage
 
@@ -52,6 +58,33 @@ def _lake(tmp_path: Path, symbol: str, *days: tuple[str, float]) -> ParquetStora
     store.upsert(pd.concat([_frame(symbol, d, c) for d, c in days],
                            ignore_index=True))
     return store
+
+
+class _HistoryBroker:
+    def __init__(self, frame: pd.DataFrame) -> None:
+        self.frame = frame
+
+    def history(self, instrument, timeframe, start, end) -> HistoricalSeries:
+        selected = self.frame[
+            self.frame.timestamp.dt.date.between(start.date(), end.date())
+        ]
+        candles = [
+            Candle(
+                instrument=instrument,
+                timeframe=Timeframe.M1,
+                timestamp=row.timestamp.to_pydatetime().replace(tzinfo=IST),
+                ohlc=OHLC(**{
+                    field: Price(Decimal(str(getattr(row, field))))
+                    for field in ("open", "high", "low", "close")
+                }),
+                volume=Quantity(Decimal(str(row.volume))),
+            )
+            for row in selected.itertuples()
+        ]
+        return HistoricalSeries(
+            instrument=instrument, timeframe=Timeframe.M1,
+            start=start, end=end, candles=candles,
+        )
 
 
 class TestDailyAggregate:
@@ -193,3 +226,145 @@ class TestReconcileSymbol:
         )
         assert report.rows_written == 0
         assert report.skipped and "no bars" in report.skipped[0]
+
+
+class TestReconcileWindows:
+    @pytest.mark.parametrize(
+        ("start", "end", "agree"),
+        [
+            (_WED, _WED, 1),
+            (_WED, _FRI, 3),
+            (f"{_WED}T00:00:00", f"{_WED}T00:00:00", 0),
+        ],
+        ids=["same-day-dates", "multi-day-dates", "explicit-midnight"],
+    )
+    def test_cli_resolves_dates_without_expanding_explicit_timestamps(
+        self, tmp_path, monkeypatch, capsys, start, end, agree
+    ):
+        source = pd.concat([
+            _frame("X", day, 100.0, bars=376) for day in (_WED, _THU, _FRI)
+        ], ignore_index=True)
+        store = ParquetStorage(tmp_path)
+        store.upsert(source)
+        before = store.read(symbols=["X"])
+        monkeypatch.setattr(cli_lake, "_build_broker", lambda _: _HistoryBroker(source))
+
+        assert cli_lake.main([
+            "reconcile", "--data-root", str(tmp_path), "--symbols", "X",
+            "--from", start, "--to", end,
+        ]) == 0
+
+        output = capsys.readouterr().out
+        assert f"{agree} days compared, 0 disagree" in output
+        assert f"agree={agree}  disagree=0  lake_only=0  source_only=0" in output
+        pd.testing.assert_frame_equal(store.read(symbols=["X"]), before)
+
+    @pytest.mark.parametrize(
+        ("start", "end"),
+        [
+            (f"{_WED}T10:00:00", f"{_WED}T12:00:00"),
+            (f"{_WED}T10:00:00+05:30", f"{_WED}T12:00:00+05:30"),
+            (f"{_WED}T04:30:00+00:00", f"{_WED}T06:30:00+00:00"),
+        ],
+        ids=["naive-ist", "aware-ist", "utc"],
+    )
+    def test_intraday_identical_data_is_not_rewritable(
+        self, tmp_path, monkeypatch, start, end
+    ):
+        source = _frame("X", _WED, 100.0, bars=376)
+        source.loc[source.timestamp > pd.Timestamp(f"{_WED} 12:00"),
+                   ["open", "high", "low", "close"]] = 200.0
+        store = ParquetStorage(tmp_path)
+        store.upsert(source)
+        before = store.read(symbols=["X"])
+        monkeypatch.setattr(store, "upsert", lambda *a, **kw: pytest.fail("dry-run wrote"))
+
+        report = reconcile_symbol(
+            store, _HistoryBroker(source), "X",
+            start=datetime.fromisoformat(start), end=datetime.fromisoformat(end),
+            tol=0.005, min_coverage=0.95, min_bars=300, window_days=20, apply=False,
+        )
+
+        assert len(report.days) == 1
+        day = report.days[0]
+        assert day.status == "agree"
+        assert day.lake_bars == day.source_bars == 121
+        assert day.lake_close == day.source_close == 100.0
+        assert day.rewrite is False
+        pd.testing.assert_frame_equal(store.read(symbols=["X"]), before)
+
+    @pytest.mark.parametrize(("last_minute", "rows"), [(0, 1), (2, 3)])
+    def test_source_window_includes_both_endpoints(self, last_minute, rows):
+        source = _frame("X", _WED, 100.0, bars=5)
+        source["timestamp"] = pd.date_range(f"{_WED} 09:59", periods=5, freq="1min")
+        start = datetime.fromisoformat(f"{_WED} 10:00")
+        end = start + timedelta(minutes=last_minute)
+
+        result = reconcile.fetch_source(
+            _HistoryBroker(source), "X", start, end, window_days=20,
+        )
+
+        assert len(result) == rows
+        assert result.timestamp.min() == start
+        assert result.timestamp.max() == end
+
+    def test_one_day_chunks_keep_the_last_intraday_date(self, tmp_path):
+        source = pd.concat([
+            _frame("X", _WED, 100.0, bars=376),
+            _frame("X", _THU, 100.0, bars=376),
+        ], ignore_index=True)
+        store = ParquetStorage(tmp_path)
+        store.upsert(source)
+
+        report = reconcile_symbol(
+            store, _HistoryBroker(source), "X",
+            start=datetime.fromisoformat(f"{_WED} 12:00"),
+            end=datetime.fromisoformat(f"{_THU} 10:00"),
+            tol=0.005, min_coverage=0.95, min_bars=300, window_days=1, apply=False,
+        )
+
+        assert [(d.day, d.status, d.lake_bars, d.source_bars) for d in report.days] == [
+            (_WED, "agree", 211, 211), (_THU, "agree", 46, 46),
+        ]
+
+    def test_source_uses_the_lake_session_filter(self, tmp_path):
+        source = pd.concat([
+            _frame("X", _WED, 100.0, bars=376),
+            _frame("X", _WED, 200.0, bars=1).assign(
+                timestamp=pd.Timestamp(f"{_WED} 15:31")),
+            _frame("X", "2026-02-07", 200.0, bars=1),
+        ], ignore_index=True)
+        store = ParquetStorage(tmp_path)
+        store.upsert(source)
+
+        report = reconcile_symbol(
+            store, _HistoryBroker(source), "X",
+            start=datetime.fromisoformat(f"{_WED} 09:00"),
+            end=datetime.fromisoformat("2026-02-07 23:59"),
+            tol=0.005, min_coverage=0.95, min_bars=300, window_days=20, apply=False,
+        )
+
+        assert [(d.day, d.status, d.lake_bars, d.source_bars) for d in report.days] == [
+            (_WED, "agree", 376, 376),
+        ]
+
+    def test_intraday_repair_only_changes_requested_bars(self, tmp_path):
+        store = _lake(tmp_path, "X", (_WED, 100.0))
+        source = _frame("X", _WED, 200.0)
+        start = datetime.fromisoformat(f"{_WED} 10:00")
+        end = datetime.fromisoformat(f"{_WED} 12:00")
+
+        report = reconcile_symbol(
+            store, _HistoryBroker(source), "X", start=start, end=end,
+            tol=0.005, min_coverage=0.95, min_bars=1, window_days=20,
+            apply=True, repair_authority=True,
+        )
+
+        assert report.rows_written == 121
+        assert report.days_rewritten == 1
+        assert report.residual == 0
+        assert report.partial == []
+        after = store.read(symbols=["X"])
+        inside = after.timestamp.between(start, end)
+        assert after.loc[inside, "close"].eq(200.0).all()
+        assert after.loc[~inside, "close"].eq(100.0).all()

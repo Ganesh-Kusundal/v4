@@ -1,0 +1,1340 @@
+"""Tests for MinuteBarAggregator and LiveMarketSyncer."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+from unittest.mock import MagicMock
+
+import pandas as pd
+from tradex_domain.instruments import Equity
+from tradex_domain.market_calendar import IST
+from tradex_market_data.live_sync import LiveMarketSyncer, MinuteBarAggregator, rows_to_frame
+from tradex_market_data.sync_service import SyncReport, SyncService
+
+
+def _epoch_ms(day: str, clock: str) -> int:
+    return int(
+        datetime.fromisoformat(f"{day}T{clock}")
+        .replace(tzinfo=IST)
+        .timestamp()
+        * 1000
+    )
+
+
+def test_minute_bar_aggregator_ohlc_and_delta_volume():
+    agg = MinuteBarAggregator()
+
+    # First poll inside 09:20: cumulative day volume = 10,000 (prior minutes)
+    rows = agg.ingest(
+        {
+            "NSE:RELIANCE": {
+                "instrument": "NSE:RELIANCE", "broker": "upstox",
+                "ts": _epoch_ms("2026-12-16", "09:20:05"),
+                "ltp": 2500.0, "volume": 10_000,
+            },
+            "IDX:NIFTY": {
+                "instrument": "IDX:NIFTY", "broker": "upstox",
+                "ts": _epoch_ms("2026-12-16", "09:20:05"),
+                "ltp": 25900.0, "volume": 0,
+            },
+        },
+        datetime(2026, 12, 16, 9, 20, 5, tzinfo=IST),
+    )
+    assert rows == []
+
+    # Second & third polls inside 09:20: high/low/close move, cumulative volume rises to 10,350
+    agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "09:20:25"),
+            "ltp": 2504.5, "volume": 10_200,
+        }},
+        datetime(2026, 12, 16, 9, 20, 25, tzinfo=IST),
+    )
+    agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "09:20:50"),
+            "ltp": 2498.0, "volume": 10_350,
+        }},
+        datetime(2026, 12, 16, 9, 20, 50, tzinfo=IST),
+    )
+
+    # Minute rolls over to 09:21: emits closed 09:20 bar with delta volume = 350 (NOT 10,350)
+    closed = agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "09:21:05"),
+            "ltp": 2499.5, "volume": 10_420,
+        }},
+        datetime(2026, 12, 16, 9, 21, 5, tzinfo=IST),
+    )
+    assert len(closed) == 1
+    bar = closed[0]
+    assert bar["symbol"] == "RELIANCE"
+    assert bar["kind"] == "equity"
+    assert bar["provisional"] is True
+    assert bar["source"] == "upstox"
+    assert bar["timestamp"] == datetime(2026, 12, 16, 9, 20)
+    assert bar["open"] == 2500.0
+    assert bar["high"] == 2504.5
+    assert bar["low"] == 2498.0
+    assert bar["close"] == 2498.0
+    assert bar["volume"] is None
+    assert bar["quality_flags"] == ("volume_incomplete",)
+
+    # Force flush 09:21: delta volume continues cleanly from 10,350 -> 10,420 = 70
+    flushed = agg.flush_due(datetime(2026, 12, 16, 15, 30, 2, tzinfo=IST), force_all=True)
+    assert len(flushed) == 1
+    assert flushed[0]["timestamp"] == datetime(2026, 12, 16, 9, 21)
+    assert flushed[0]["volume"] == 70
+    assert flushed[0]["quality_flags"] == ()
+
+    frame = rows_to_frame(closed + flushed)
+    assert list(frame.columns) == [
+        "symbol", "exchange", "kind", "timeframe", "timestamp",
+        "open", "high", "low", "close", "volume", "provisional", "source",
+    ]
+    assert frame["provisional"].all()
+    assert list(frame["source"]) == ["upstox", "upstox"]
+    assert len(frame) == 2
+
+
+def test_live_bar_is_provisional_until_authoritative_history_promotes_it(tmp_path):
+    from tradex_market_data.parquet_storage import CONFLICT_REJECT, ParquetStorage
+
+    store = ParquetStorage(tmp_path)
+    sampled = rows_to_frame([{
+        "symbol": "RELIANCE", "exchange": "NSE", "kind": "equity",
+        "timeframe": "1m", "timestamp": datetime(2026, 12, 16, 9, 20),
+        "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
+        "volume": 50, "provisional": True, "source": "upstox",
+    }])
+    assert store.upsert(sampled, conflict=CONFLICT_REJECT) == 1
+
+    authoritative = pd.DataFrame([{
+        "symbol": "RELIANCE", "exchange": "NSE", "kind": "equity",
+        "timeframe": "1m", "timestamp": "2026-12-16 09:20:00",
+        "open": 100.0, "high": 103.0, "low": 99.0, "close": 102.0,
+        "volume": 70,
+    }])
+    assert store.upsert(authoritative, conflict=CONFLICT_REJECT) == 1
+    stored = store.read(symbols=["RELIANCE"])
+    assert len(stored) == 1
+    assert float(stored.iloc[0]["close"]) == 102.0
+    assert float(stored.iloc[0]["volume"]) == 70.0
+    assert not bool(stored.iloc[0].get("provisional", False))
+
+
+def test_minute_bar_aggregator_ignores_outside_session_and_handles_missing_symbol():
+    agg = MinuteBarAggregator()
+    assert (
+        agg.ingest(
+            {"NSE:INFY": {
+                "instrument": "NSE:INFY", "broker": "upstox",
+                "ts": _epoch_ms("2026-12-16", "09:14:55"),
+                "ltp": 1800.0, "volume": 500,
+            }},
+            datetime(2026, 12, 16, 9, 14, 55, tzinfo=IST),
+        )
+        == []
+    )
+    assert (
+        agg.ingest(
+            {"NSE:INFY": {
+                "instrument": "NSE:INFY", "broker": "upstox",
+                "ts": _epoch_ms("2026-12-16", "09:15:10"),
+                "ltp": 1805.0, "volume": 600,
+            }},
+            datetime(2026, 12, 16, 9, 15, 10, tzinfo=IST),
+        )
+        == []
+    )
+    # Poll in 09:16 omits INFY -> still finalizes 09:15 INFY bar
+    closed = agg.ingest({}, datetime(2026, 12, 16, 9, 16, 0, tzinfo=IST))
+    assert len(closed) == 1
+    assert closed[0]["symbol"] == "INFY"
+    assert closed[0]["timestamp"] == datetime(2026, 12, 16, 9, 15)
+
+
+def test_live_market_syncer_catchup_and_incremental_flush(monkeypatch):
+    converge_calls = []
+
+    def fake_converge(self, instruments, start, end, *, holidays=None):
+        converge_calls.append((len(instruments), start, end))
+        return SyncReport(
+            requested=len(instruments),
+            fetched=1,
+            written=375,
+            converged=True,
+            elapsed_s=0.1,
+        )
+
+    monkeypatch.setattr(SyncService, "converge", fake_converge)
+
+    # Clock returns 09:20:12 after catchup, then one receipt time per poll.
+    times = iter(
+        [
+            datetime(2026, 12, 16, 9, 20, 12, tzinfo=IST),
+            datetime(2026, 12, 16, 9, 20, 20, tzinfo=IST),
+            datetime(2026, 12, 16, 9, 20, 45, tzinfo=IST),
+            datetime(2026, 12, 16, 9, 21, 5, tzinfo=IST),
+            datetime(2026, 12, 16, 9, 21, 25, tzinfo=IST),
+            datetime(2026, 12, 16, 9, 22, 5, tzinfo=IST),
+        ]
+    )
+    quote_svc = MagicMock()
+    quote_svc.quotes.side_effect = [
+        {
+            "quotes": {
+                "NSE:RELIANCE": {
+                    "instrument": "NSE:RELIANCE", "broker": "upstox",
+                    "ts": _epoch_ms("2026-12-16", "09:20:20"),
+                    "ltp": 2501.0, "volume": 1000,
+                }
+            },
+            "errors": {},
+        },
+        {
+            "quotes": {
+                "NSE:RELIANCE": {
+                    "instrument": "NSE:RELIANCE", "broker": "upstox",
+                    "ts": _epoch_ms("2026-12-16", "09:20:45"),
+                    "ltp": 2503.0, "volume": 1150,
+                }
+            },
+            "errors": {},
+        },
+        {
+            "quotes": {
+                "NSE:RELIANCE": {
+                    "instrument": "NSE:RELIANCE", "broker": "upstox",
+                    "ts": _epoch_ms("2026-12-16", "09:21:05"),
+                    "ltp": 2504.0, "volume": 1200,
+                }
+            },
+            "errors": {},
+        },
+        {
+            "quotes": {
+                "NSE:RELIANCE": {
+                    "instrument": "NSE:RELIANCE", "broker": "upstox",
+                    "ts": _epoch_ms("2026-12-16", "09:21:25"),
+                    "ltp": 2505.0, "volume": 1300,
+                }
+            },
+            "errors": {},
+        },
+        {
+            "quotes": {
+                "NSE:RELIANCE": {
+                    "instrument": "NSE:RELIANCE", "broker": "upstox",
+                    "ts": _epoch_ms("2026-12-16", "09:22:05"),
+                    "ltp": 2506.0, "volume": 1400,
+                }
+            },
+            "errors": {},
+        },
+    ]
+    store = MagicMock()
+    store.upsert.return_value = 1
+    cache_clears = []
+
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(),
+        broker_name="upstox",
+        quote_service=quote_svc,
+        store=store,
+        instruments=[Equity.of("NSE", "RELIANCE")],
+        on_bars_written=lambda: cache_clears.append(1),
+        clock=lambda: next(times),
+    )
+
+    syncer._run_catchup(datetime(2026, 12, 16, 9, 20, 10, tzinfo=IST))
+    assert len(converge_calls) == 1
+    assert len(cache_clears) == 1
+    assert syncer.status()["catchup_cutoff_ist"] == "2026-12-16T09:19:00"
+
+    syncer._poll_once()
+    assert store.upsert.call_count == 0
+
+    syncer._poll_once()
+    assert store.upsert.call_count == 0
+
+    # 09:20 is the first-ever baseline, so it is incomplete and not written.
+    syncer._poll_once()
+    assert store.upsert.call_count == 0
+
+    syncer._poll_once()
+    assert store.upsert.call_count == 0
+
+    syncer._poll_once()
+    assert store.upsert.call_count == 1
+    written_df: pd.DataFrame = store.upsert.call_args[0][0]
+    assert list(written_df["symbol"]) == ["RELIANCE"]
+    assert list(written_df["volume"]) == [150]
+    assert syncer.status()["bars_written_total"] == 1
+    assert len(cache_clears) == 2
+
+    # Bars at or before catchup_cutoff_ist (09:19) must not be flushed
+    syncer._submit_flush(
+        [
+            {
+                "symbol": "RELIANCE",
+                "exchange": "NSE",
+                "kind": "equity",
+                "timeframe": "1m",
+                "timestamp": datetime(2026, 12, 16, 9, 19),
+                "open": 2499.0,
+                "high": 2500.0,
+                "low": 2498.0,
+                "close": 2499.5,
+                "volume": 500,
+                "provisional": True,
+                "source": "upstox",
+            }
+        ]
+    )
+    assert store.upsert.call_count == 1
+
+
+def test_minute_bar_aggregator_supports_benchmark_symbols():
+    from tradex_market_data.paths import BENCHMARK_SYMBOLS
+
+    agg = MinuteBarAggregator(BENCHMARK_SYMBOLS)
+    agg.ingest(
+        {
+            "IDX:NIFTY": {
+                "instrument": "IDX:NIFTY", "broker": "dhan",
+                "ts": _epoch_ms("2026-12-16", "10:00:10"),
+                "ltp": 25750.0, "volume": 999,
+            },
+            "IDX:INDIA VIX": {
+                "instrument": "IDX:INDIA VIX", "broker": "dhan",
+                "ts": _epoch_ms("2026-12-16", "10:00:10"),
+                "ltp": 14.8, "volume": 0,
+            },
+            "NSE:GOLDBEES": {
+                "instrument": "NSE:GOLDBEES", "broker": "dhan",
+                "ts": _epoch_ms("2026-12-16", "10:00:10"),
+                "ltp": 103.5, "volume": 5000,
+            },
+        },
+        datetime(2026, 12, 16, 10, 0, 10, tzinfo=IST),
+    )
+    agg.ingest(
+        {
+            "IDX:NIFTY": {
+                "instrument": "IDX:NIFTY", "broker": "dhan",
+                "ts": _epoch_ms("2026-12-16", "10:00:50"),
+                "ltp": 25765.0, "volume": 999,
+            },
+            "IDX:INDIA VIX": {
+                "instrument": "IDX:INDIA VIX", "broker": "dhan",
+                "ts": _epoch_ms("2026-12-16", "10:00:50"),
+                "ltp": 14.9, "volume": 0,
+            },
+            "NSE:GOLDBEES": {
+                "instrument": "NSE:GOLDBEES", "broker": "dhan",
+                "ts": _epoch_ms("2026-12-16", "10:00:50"),
+                "ltp": 103.7, "volume": 5250,
+            },
+        },
+        datetime(2026, 12, 16, 10, 0, 50, tzinfo=IST),
+    )
+    closed = agg.ingest({}, datetime(2026, 12, 16, 10, 1, 5, tzinfo=IST))
+    by_sym = {row["symbol"]: row for row in closed}
+    assert set(by_sym) == {"NIFTY", "INDIAVIX", "GOLDBEES"}
+    assert by_sym["NIFTY"]["exchange"] == "IDX"
+    assert by_sym["NIFTY"]["kind"] == "index"
+    assert by_sym["NIFTY"]["volume"] == 0
+    assert by_sym["NIFTY"]["quality_flags"] == ()
+    assert by_sym["INDIAVIX"]["close"] == 14.9
+    assert by_sym["GOLDBEES"]["exchange"] == "NSE"
+    assert by_sym["GOLDBEES"]["kind"] == "equity"
+    assert by_sym["GOLDBEES"]["volume"] is None
+    assert by_sym["GOLDBEES"]["quality_flags"] == ("volume_incomplete",)
+
+
+def test_live_market_syncer_runs_benchmark_catchup(monkeypatch):
+    from datetime import UTC
+    from tradex_domain import HistoricalSeries, Timeframe
+    from tradex_domain.market import Candle, OHLC
+    from tradex_domain.value_objects import Price, Quantity
+    from tradex_market_data.parallel_fetcher import ParallelHistoryFetcher
+
+    def fake_converge(self, instruments, start, end, *, holidays=None):
+        return SyncReport(requested=len(instruments), fetched=1, written=0, converged=True)
+
+    def fake_fetch(self, instruments, timeframe, start, end):
+        out = {}
+        for inst in instruments:
+            out[str(inst.instrument_id)] = HistoricalSeries(
+                instrument=inst,
+                timeframe=Timeframe.M1,
+                start=start,
+                end=end,
+                candles=[
+                    Candle(
+                        instrument=inst,
+                        timeframe=Timeframe.M1,
+                        timestamp=datetime(2026, 12, 16, 9, 15, tzinfo=IST),
+                        ohlc=OHLC(
+                            open=Price(Decimal("25700")),
+                            high=Price(Decimal("25720")),
+                            low=Price(Decimal("25690")),
+                            close=Price(Decimal("25710")),
+                        ),
+                        volume=Quantity(Decimal("0")),
+                    )
+                ],
+            )
+        return out, {}
+
+    monkeypatch.setattr(SyncService, "converge", fake_converge)
+    monkeypatch.setattr(ParallelHistoryFetcher, "fetch", fake_fetch)
+
+    store = MagicMock()
+    store.upsert.return_value = 2
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(),
+        broker_name="upstox",
+        quote_service=MagicMock(),
+        store=store,
+        instruments=[Equity.of("NSE", "RELIANCE")],
+        benchmark_broker=MagicMock(),
+        benchmark_broker_name="dhan",
+        benchmark_symbols={"NIFTY": ("IDX", "NIFTY"), "GOLDBEES": ("NSE", "GOLDBEES")},
+        clock=lambda: datetime(2026, 12, 16, 9, 20, tzinfo=IST),
+    )
+    syncer._run_catchup(datetime(2026, 12, 16, 9, 20, tzinfo=IST))
+    st = syncer.status()
+    assert st["catchup_report"]["benchmarks_written"] == 2
+    assert store.upsert.call_count == 1
+    assert "IDX:NIFTY" in syncer._instrument_ids
+    assert "NSE:GOLDBEES" in syncer._instrument_ids
+
+
+class _RecordingQuotes:
+    def __init__(self, payload):
+        self.payload = payload
+        self.calls = []
+
+    def quotes(self, ids, broker=None, *, pin=False, health_key=None, max_age_seconds=0.0):
+        self.calls.append((list(ids), broker, pin))
+        return {
+            "quotes": {iid: self.payload(iid, broker) for iid in ids},
+            "errors": {},
+        }
+
+
+def test_quotes_are_pinned_per_dataset_source():
+    current_ts = [_epoch_ms("2026-12-16", "09:20:05")]
+    qs = _RecordingQuotes(
+        lambda iid, broker: {
+            "instrument": iid, "broker": broker,
+            "ts": current_ts[0], "ltp": 100.0, "volume": 1000,
+        }
+    )
+    clock_times = [
+        datetime(2026, 12, 16, 9, 20, 5, tzinfo=IST),
+        datetime(2026, 12, 16, 9, 20, 50, tzinfo=IST),
+        datetime(2026, 12, 16, 9, 21, 5, tzinfo=IST),
+        datetime(2026, 12, 16, 9, 21, 50, tzinfo=IST),
+        datetime(2026, 12, 16, 9, 22, 5, tzinfo=IST),
+    ]
+    times = iter(clock_times)
+    store = MagicMock()
+    store.upsert.return_value = 2
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(),
+        broker_name="upstox",
+        quote_service=qs,
+        store=store,
+        instruments=[Equity.of("NSE", "RELIANCE")],
+        benchmark_broker=MagicMock(),
+        benchmark_broker_name="dhan",
+        benchmark_symbols={"NIFTY": ("IDX", "NIFTY")},
+        clock=lambda: next(times),
+    )
+    syncer._poll_once()
+    assert sorted((broker, pin) for _, broker, pin in qs.calls) == [
+        ("dhan", True), ("upstox", True),
+    ]
+    ids_by_source = {broker: ids for ids, broker, pin in qs.calls}
+    assert ids_by_source["upstox"] == ["NSE:RELIANCE"]
+    assert ids_by_source["dhan"] == ["IDX:NIFTY"]
+
+    for when in clock_times[1:]:
+        current_ts[0] = int(when.timestamp() * 1000)
+        syncer._poll_once()
+    assert store.upsert.call_count == 2
+    written = store.upsert.call_args_list[-1][0][0]
+    assert dict(zip(written["symbol"], written["source"])) == {
+        "RELIANCE": "upstox", "NIFTY": "dhan",
+    }
+
+
+def test_provider_handover_starts_new_baseline_without_cross_source_delta():
+    agg = MinuteBarAggregator()
+    agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "09:20:50"),
+            "ltp": 100.0, "volume": 1000,
+        }},
+        datetime(2026, 12, 16, 9, 20, 50, tzinfo=IST),
+    )
+    first = agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "dhan",
+            "ts": _epoch_ms("2026-12-16", "09:21:05"),
+            "ltp": 101.0, "volume": 5000,
+        }},
+        datetime(2026, 12, 16, 9, 21, 5, tzinfo=IST),
+    )
+    agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "dhan",
+            "ts": _epoch_ms("2026-12-16", "09:21:50"),
+            "ltp": 102.0, "volume": 5500,
+        }},
+        datetime(2026, 12, 16, 9, 21, 50, tzinfo=IST),
+    )
+    second = agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "dhan",
+            "ts": _epoch_ms("2026-12-16", "09:22:05"),
+            "ltp": 103.0, "volume": 6000,
+        }},
+        datetime(2026, 12, 16, 9, 22, 5, tzinfo=IST),
+    )
+    assert first[0]["source"] == "upstox"
+    assert second[0]["source"] == "dhan"
+    assert second[0]["volume"] is None
+    assert second[0]["quality_flags"] == ("volume_incomplete",)
+    assert second[0]["volume"] != 4500
+
+
+def test_same_minute_provider_mismatch_is_ignored():
+    agg = MinuteBarAggregator()
+    agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "09:20:05"),
+            "ltp": 100.0, "volume": 1000,
+        }},
+        datetime(2026, 12, 16, 9, 20, 5, tzinfo=IST),
+    )
+    agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "dhan",
+            "ts": _epoch_ms("2026-12-16", "09:20:25"),
+            "ltp": 999.0, "volume": 5000,
+        }},
+        datetime(2026, 12, 16, 9, 20, 25, tzinfo=IST),
+    )
+    closed = agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "09:21:05"),
+            "ltp": 101.0, "volume": 1100,
+        }},
+        datetime(2026, 12, 16, 9, 21, 5, tzinfo=IST),
+    )
+    assert closed[0]["source"] == "upstox"
+    assert closed[0]["close"] == 100.0
+
+
+def test_previous_day_quote_is_not_relabelled_to_today():
+    agg = MinuteBarAggregator()
+    closed = agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-15", "15:29:00"),
+            "ltp": 2500.0, "volume": 1000,
+        }},
+        datetime(2026, 12, 16, 10, 0, 5, tzinfo=IST),
+    )
+    assert closed == []
+    assert agg.rejection_counts().get("stale_or_future_timestamp") == 1
+
+
+def test_delayed_response_using_source_timestamp_buckets_by_receipt_minute():
+    agg = MinuteBarAggregator()
+    agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "09:59:58"),
+            "ltp": 2500.0, "volume": 1000,
+        }},
+        datetime(2026, 12, 16, 9, 59, 55, tzinfo=IST),
+    )
+    closed = agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "10:00:03"),
+            "ltp": 2501.0, "volume": 1100,
+        }},
+        datetime(2026, 12, 16, 10, 0, 5, tzinfo=IST),
+    )
+    assert [(row["timestamp"], row["close"]) for row in closed] == [
+        (datetime(2026, 12, 16, 9, 59), 2500.0),
+    ]
+    assert agg._active["RELIANCE"].minute_start == datetime(2026, 12, 16, 10, 0)
+
+
+def test_quote_without_timestamp_is_rejected():
+    agg = MinuteBarAggregator()
+    closed = agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ltp": 2500.0, "volume": 1000,
+        }},
+        datetime(2026, 12, 16, 10, 0, 5, tzinfo=IST),
+    )
+    assert closed == []
+    assert agg.rejection_counts().get("missing_timestamp") == 1
+
+
+def test_poll_once_uses_receipt_time_after_quote_call():
+    now = [datetime(2026, 12, 16, 9, 59, 55, tzinfo=IST)]
+
+    class Quotes:
+        def quotes(self, ids, broker=None, *, pin=False, health_key=None, max_age_seconds=0.0):
+            now[0] = datetime(2026, 12, 16, 10, 0, 5, tzinfo=IST)
+            return {
+                "quotes": {
+                    "NSE:RELIANCE": {
+                        "instrument": "NSE:RELIANCE", "broker": "upstox",
+                        "ts": _epoch_ms("2026-12-16", "10:00:03"),
+                        "ltp": 2500.0, "volume": 1000,
+                    }
+                },
+                "errors": {},
+            }
+
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=Quotes(),
+        store=MagicMock(), instruments=[Equity.of("NSE", "RELIANCE")],
+        clock=lambda: now[0],
+    )
+    syncer._poll_once()
+    assert syncer._aggregator._active["RELIANCE"].minute_start == datetime(
+        2026, 12, 16, 10, 0
+    )
+
+
+def test_previous_minute_quote_received_now_is_rejected():
+    agg = MinuteBarAggregator()
+    closed = agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "09:59:58"),
+            "ltp": 2500.0, "volume": 1000,
+        }},
+        datetime(2026, 12, 16, 10, 0, 5, tzinfo=IST),
+    )
+    assert closed == []
+    assert agg._active == {}
+    assert agg.rejection_counts().get("stale_or_future_timestamp") == 1
+
+
+def test_missing_volume_is_none_not_zero_in_live_bar():
+    agg = MinuteBarAggregator()
+    agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "10:00:05"),
+            "ltp": 2500.0, "volume": None,
+        }},
+        datetime(2026, 12, 16, 10, 0, 5, tzinfo=IST),
+    )
+    closed = agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "10:01:05"),
+            "ltp": 2501.0, "volume": 1200,
+        }},
+        datetime(2026, 12, 16, 10, 1, 5, tzinfo=IST),
+    )
+    assert closed[0]["volume"] is None
+    assert closed[0]["quality_flags"] == ("volume_incomplete",)
+
+
+def test_missing_minute_makes_volume_incomplete():
+    agg = MinuteBarAggregator()
+    agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "10:00:55"),
+            "ltp": 2500.0, "volume": 1000,
+        }},
+        datetime(2026, 12, 16, 10, 0, 55, tzinfo=IST),
+    )
+    agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "10:03:05"),
+            "ltp": 2501.0, "volume": 1600,
+        }},
+        datetime(2026, 12, 16, 10, 3, 5, tzinfo=IST),
+    )
+    bar = agg.flush_due(
+        datetime(2026, 12, 16, 10, 3, 10, tzinfo=IST), force_all=True
+    )[0]
+    assert bar["timestamp"] == datetime(2026, 12, 16, 10, 3)
+    assert bar["volume"] is None
+    assert bar["quality_flags"] == ("volume_incomplete",)
+
+
+def test_counter_reset_makes_volume_incomplete():
+    agg = MinuteBarAggregator()
+    agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "10:00:05"),
+            "ltp": 2500.0, "volume": 1000,
+        }},
+        datetime(2026, 12, 16, 10, 0, 5, tzinfo=IST),
+    )
+    agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "10:01:05"),
+            "ltp": 2501.0, "volume": 500,
+        }},
+        datetime(2026, 12, 16, 10, 1, 5, tzinfo=IST),
+    )
+    bar = agg.flush_due(
+        datetime(2026, 12, 16, 10, 1, 10, tzinfo=IST), force_all=True
+    )[0]
+    assert bar["timestamp"] == datetime(2026, 12, 16, 10, 1)
+    assert bar["volume"] is None
+    assert bar["quality_flags"] == ("volume_incomplete",)
+
+
+def test_submit_flush_skips_incomplete_volume_bars():
+    store = MagicMock()
+    store.upsert.return_value = 1
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=MagicMock(),
+        store=store, instruments=[Equity.of("NSE", "RELIANCE")],
+        clock=lambda: datetime(2026, 12, 16, 10, 2, tzinfo=IST),
+    )
+    base = {
+        "symbol": "RELIANCE", "exchange": "NSE", "kind": "equity",
+        "timeframe": "1m", "open": 100.0, "high": 101.0, "low": 99.0,
+        "close": 100.0, "provisional": True, "source": "upstox",
+    }
+    syncer._submit_flush([
+        {**base, "timestamp": datetime(2026, 12, 16, 10, 0),
+         "volume": None, "quality_flags": ("volume_incomplete",)},
+        {**base, "timestamp": datetime(2026, 12, 16, 10, 1), "volume": 50},
+    ])
+    assert store.upsert.call_count == 1
+    written = store.upsert.call_args[0][0]
+    assert list(written["volume"]) == [50]
+    assert syncer.status()["bars_skipped_incomplete"] == 1
+
+
+def test_catchup_cutoff_uses_verified_end_not_completion_clock(monkeypatch):
+    times = iter([
+        datetime(2026, 12, 16, 9, 25, 12, tzinfo=IST),
+    ])
+
+    def fake_converge(self, instruments, start, end, *, holidays=None):
+        return SyncReport(
+            requested=len(instruments), fetched=1, written=375, converged=True
+        )
+
+    monkeypatch.setattr(SyncService, "converge", fake_converge)
+    store = MagicMock()
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=MagicMock(),
+        store=store, instruments=[Equity.of("NSE", "RELIANCE")],
+        clock=lambda: next(times),
+    )
+    syncer._run_catchup(datetime(2026, 12, 16, 9, 20, 10, tzinfo=IST))
+    assert syncer.status()["catchup_cutoff_ist"] == "2026-12-16T09:19:00"
+    assert syncer.status()["catchup_retry_at"] is None
+
+
+def test_failed_catchup_schedules_same_day_retry_and_succeeds_later(monkeypatch):
+    from datetime import timedelta
+
+    calls = []
+    now = [datetime(2026, 12, 16, 9, 20, 10, tzinfo=IST)]
+
+    def fake_converge(self, instruments, start, end, *, holidays=None):
+        calls.append(end)
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+        return SyncReport(
+            requested=len(instruments), fetched=1, written=10, converged=True
+        )
+
+    monkeypatch.setattr(SyncService, "converge", fake_converge)
+    store = MagicMock()
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=MagicMock(),
+        store=store, instruments=[Equity.of("NSE", "RELIANCE")],
+        catchup_retry_s=30.0, clock=lambda: now[0],
+    )
+    syncer._run_catchup(now[0])
+    st = syncer.status()
+    assert st["catchup_cutoff_ist"] is None
+    assert st["catchup_retry_at"] == "2026-12-16T09:20:40"
+    assert st["catchup_error"] is not None
+
+    syncer._maybe_retry_catchup(now[0] + timedelta(seconds=10))
+    assert len(calls) == 1
+
+    now[0] = now[0] + timedelta(seconds=30)
+    syncer._maybe_retry_catchup(now[0])
+    thread = syncer._catchup_thread
+    assert thread is not None
+    thread.join(timeout=3)
+    assert len(calls) == 2
+    st = syncer.status()
+    assert st["catchup_cutoff_ist"] == "2026-12-16T09:19:00"
+    assert st["catchup_retry_at"] is None
+    assert st["catchup_in_progress"] is False
+
+
+def test_nonconverged_catchup_schedules_retry_without_advancing_cutoff(monkeypatch):
+    now = [datetime(2026, 12, 16, 9, 20, 10, tzinfo=IST)]
+
+    def fake_converge(self, instruments, start, end, *, holidays=None):
+        return SyncReport(
+            requested=len(instruments), fetched=1, written=10,
+            failed={"NSE:RELIANCE": "incomplete"}, converged=False,
+        )
+
+    monkeypatch.setattr(SyncService, "converge", fake_converge)
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=MagicMock(),
+        store=MagicMock(), instruments=[Equity.of("NSE", "RELIANCE")],
+        catchup_retry_s=30.0, clock=lambda: now[0],
+    )
+    syncer._run_catchup(now[0])
+    st = syncer.status()
+    assert st["catchup_cutoff_ist"] is None
+    assert st["catchup_retry_at"] == "2026-12-16T09:20:40"
+    assert st["catchup_error"] is not None
+    assert st["catchup_report"]["converged"] is False
+
+
+def test_live_polling_continues_while_catchup_blocks_and_cutoff_is_verified(monkeypatch):
+    import threading
+
+    entered = threading.Event()
+    release = threading.Event()
+
+    def fake_converge(self, instruments, start, end, *, holidays=None):
+        entered.set()
+        assert release.wait(timeout=3)
+        return SyncReport(
+            requested=len(instruments), fetched=1, written=375, converged=True
+        )
+
+    monkeypatch.setattr(SyncService, "converge", fake_converge)
+    now = [datetime(2026, 12, 16, 9, 20, 10, tzinfo=IST)]
+
+    def quote_response(clock: str, volume: int):
+        return {
+            "quotes": {
+                "NSE:RELIANCE": {
+                    "instrument": "NSE:RELIANCE", "broker": "upstox",
+                    "ts": _epoch_ms("2026-12-16", clock),
+                    "ltp": 2500.0, "volume": volume,
+                }
+            },
+            "errors": {},
+        }
+
+    quote_svc = MagicMock()
+    quote_svc.quotes.side_effect = [
+        quote_response("09:20:20", 1000),
+        quote_response("09:21:05", 1200),
+        quote_response("09:21:50", 1300),
+        quote_response("09:22:05", 1400),
+    ]
+    store = MagicMock()
+    store.upsert.return_value = 1
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=quote_svc,
+        store=store, instruments=[Equity.of("NSE", "RELIANCE")],
+        clock=lambda: now[0],
+    )
+    syncer._start_catchup(now[0])
+    assert entered.wait(timeout=3)
+    assert syncer.status()["catchup_in_progress"] is True
+    assert syncer.status()["catchup_cutoff_ist"] is None
+
+    for when in (
+        datetime(2026, 12, 16, 9, 20, 20, tzinfo=IST),
+        datetime(2026, 12, 16, 9, 21, 5, tzinfo=IST),
+        datetime(2026, 12, 16, 9, 21, 50, tzinfo=IST),
+        datetime(2026, 12, 16, 9, 22, 5, tzinfo=IST),
+    ):
+        now[0] = when
+        syncer._poll_once()
+
+    assert store.upsert.call_count == 1
+    live_df = store.upsert.call_args[0][0]
+    assert live_df.iloc[0]["timestamp"] == pd.Timestamp("2026-12-16 09:21:00")
+    assert list(live_df["volume"]) == [300]
+    assert bool(live_df.iloc[0]["provisional"]) is True
+
+    release.set()
+    thread = syncer._catchup_thread
+    assert thread is not None
+    thread.join(timeout=3)
+    st = syncer.status()
+    assert st["catchup_in_progress"] is False
+    assert st["catchup_cutoff_ist"] == "2026-12-16T09:19:00"
+    assert st["bars_written_total"] == 1
+
+
+def test_transient_flush_failure_is_retained_and_retried():
+    from datetime import timedelta
+
+    class FlakyStore:
+        def __init__(self):
+            self.calls = 0
+            self.rows = []
+
+        def upsert(self, df, *, conflict):
+            self.calls += 1
+            if self.calls == 1:
+                raise OSError("disk busy")
+            self.rows.append(df)
+            return len(df)
+
+    now = [datetime(2026, 12, 16, 10, 0, tzinfo=IST)]
+    store = FlakyStore()
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=MagicMock(),
+        store=store, instruments=[Equity.of("NSE", "RELIANCE")],
+        clock=lambda: now[0],
+    )
+    syncer._submit_flush([{
+        "symbol": "RELIANCE", "exchange": "NSE", "kind": "equity",
+        "timeframe": "1m", "timestamp": datetime(2026, 12, 16, 10, 0),
+        "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
+        "volume": 100, "provisional": True, "source": "upstox",
+    }])
+    assert store.calls == 1
+    assert syncer.status()["bars_pending"] == 1
+    now[0] = now[0] + timedelta(seconds=6)
+    syncer._kick_flush()
+    assert store.calls == 2
+    assert len(store.rows) == 1
+    st = syncer.status()
+    assert st["bars_pending"] == 0
+    assert st["write_error"] is None
+
+
+def test_conflict_report_keeps_accepted_rows_and_records_refusal():
+    from tradex_market_data.parquet_storage import (
+        ConflictingObservationError,
+        IngestReport,
+    )
+
+    store = MagicMock()
+    store.upsert.side_effect = ConflictingObservationError(
+        "conflict",
+        IngestReport(
+            rows_in=2, rows_written=1, conflicts=1, conflict_symbols=("X",)
+        ),
+    )
+    clears = []
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=MagicMock(),
+        store=store, instruments=[Equity.of("NSE", "RELIANCE")],
+        on_bars_written=lambda: clears.append(1),
+        clock=lambda: datetime(2026, 12, 16, 10, 2, tzinfo=IST),
+    )
+    base = {
+        "symbol": "RELIANCE", "exchange": "NSE", "kind": "equity",
+        "timeframe": "1m", "open": 100.0, "high": 101.0, "low": 99.0,
+        "close": 100.0, "volume": 100, "provisional": True,
+        "source": "upstox",
+    }
+    syncer._submit_flush([
+        {**base, "timestamp": datetime(2026, 12, 16, 10, 0)},
+        {**base, "timestamp": datetime(2026, 12, 16, 10, 1)},
+    ])
+    st = syncer.status()
+    assert st["bars_written_total"] == 1
+    assert st["bars_rejected"] == 1
+    assert st["write_error"] is not None
+    assert "conflict" in st["write_error"]
+    assert st["bars_pending"] == 0
+    assert len(clears) == 1
+
+
+def test_quote_poll_errors_do_not_clear_write_error():
+    class BrokenStore:
+        def upsert(self, df, *, conflict):
+            raise OSError("disk down")
+
+    now = [datetime(2026, 12, 16, 10, 0, tzinfo=IST)]
+    quote_svc = MagicMock()
+    quote_svc.quotes.return_value = {
+        "quotes": {},
+        "errors": {
+            "NSE:RELIANCE": {
+                "code": "upstream_unavailable", "message": "down",
+            }
+        },
+    }
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=quote_svc,
+        store=BrokenStore(), instruments=[Equity.of("NSE", "RELIANCE")],
+        clock=lambda: now[0],
+    )
+    syncer._submit_flush([{
+        "symbol": "RELIANCE", "exchange": "NSE", "kind": "equity",
+        "timeframe": "1m", "timestamp": datetime(2026, 12, 16, 10, 0),
+        "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
+        "volume": 100, "provisional": True, "source": "upstox",
+    }])
+    assert syncer.status()["write_error"] is not None
+    syncer._poll_once()
+    st = syncer.status()
+    assert st["write_error"] is not None
+    assert st["quote_error"] == "quote_errors: 1"
+    assert st["last_quote_error_count"] == 1
+    assert st["last_error"] == st["write_error"]
+
+
+def test_partial_quote_errors_keep_valid_quotes_and_report_errors():
+    now = [datetime(2026, 12, 16, 10, 0, 5, tzinfo=IST)]
+    quote_svc = MagicMock()
+    quote_svc.quotes.return_value = {
+        "quotes": {
+            "NSE:RELIANCE": {
+                "instrument": "NSE:RELIANCE", "broker": "upstox",
+                "ts": _epoch_ms("2026-12-16", "10:00:05"),
+                "ltp": 2500.0, "volume": 1000,
+            }
+        },
+        "errors": {
+            "NSE:TCS": {"code": "upstream_unavailable", "message": "down"},
+        },
+    }
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=quote_svc,
+        store=MagicMock(),
+        instruments=[Equity.of("NSE", "RELIANCE"), Equity.of("NSE", "TCS")],
+        clock=lambda: now[0],
+    )
+    syncer._poll_once()
+    st = syncer.status()
+    assert st["last_quote_count"] == 1
+    assert st["last_quote_error_count"] == 1
+    assert st["quote_error"] == "quote_errors: 1"
+    assert "RELIANCE" in syncer._aggregator._active
+
+
+def test_missing_provider_identity_is_rejected_by_aggregator():
+    agg = MinuteBarAggregator()
+    closed = agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE",
+            "ts": _epoch_ms("2026-12-16", "10:00:05"),
+            "ltp": 2500.0, "volume": 1000,
+        }},
+        datetime(2026, 12, 16, 10, 0, 5, tzinfo=IST),
+    )
+    assert closed == []
+    assert agg._active == {}
+    assert agg.rejection_counts().get("missing_provider") == 1
+
+
+def test_quote_without_provider_identity_is_reported_as_error():
+    now = [datetime(2026, 12, 16, 10, 0, 5, tzinfo=IST)]
+    quote_svc = MagicMock()
+    quote_svc.quotes.return_value = {
+        "quotes": {
+            "NSE:RELIANCE": {
+                "instrument": "NSE:RELIANCE",
+                "ts": _epoch_ms("2026-12-16", "10:00:05"),
+                "ltp": 2500.0, "volume": 1000,
+            }
+        },
+        "errors": {},
+    }
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=quote_svc,
+        store=MagicMock(), instruments=[Equity.of("NSE", "RELIANCE")],
+        clock=lambda: now[0],
+    )
+    syncer._poll_once()
+    st = syncer.status()
+    assert st["last_quote_count"] == 0
+    assert st["last_quote_error_count"] == 1
+    assert st["quote_error"] == "quote_errors: 1"
+    assert syncer._aggregator._active == {}
+
+
+def test_future_timestamp_within_same_minute_is_rejected():
+    agg = MinuteBarAggregator()
+    closed = agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "10:00:55"),
+            "ltp": 2500.0, "volume": 1000,
+        }},
+        datetime(2026, 12, 16, 10, 0, 5, tzinfo=IST),
+    )
+    assert closed == []
+    assert agg._active == {}
+    assert agg.rejection_counts().get("future_timestamp") == 1
+
+
+def test_missing_mid_bar_volume_does_not_complete_next_bar():
+    agg = MinuteBarAggregator()
+    agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "10:00:05"),
+            "ltp": 2500.0, "volume": 1000,
+        }},
+        datetime(2026, 12, 16, 10, 0, 5, tzinfo=IST),
+    )
+    agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "10:00:50"),
+            "ltp": 2501.0, "volume": None,
+        }},
+        datetime(2026, 12, 16, 10, 0, 50, tzinfo=IST),
+    )
+    first = agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "10:01:05"),
+            "ltp": 2502.0, "volume": 1200,
+        }},
+        datetime(2026, 12, 16, 10, 1, 5, tzinfo=IST),
+    )
+    assert first[0]["volume"] is None
+    agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "10:01:50"),
+            "ltp": 2503.0, "volume": 1300,
+        }},
+        datetime(2026, 12, 16, 10, 1, 50, tzinfo=IST),
+    )
+    second = agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "10:02:05"),
+            "ltp": 2504.0, "volume": 1400,
+        }},
+        datetime(2026, 12, 16, 10, 2, 5, tzinfo=IST),
+    )
+    assert second[0]["timestamp"] == datetime(2026, 12, 16, 10, 1)
+    assert second[0]["volume"] is None
+    assert second[0]["quality_flags"] == ("volume_incomplete",)
+    agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "10:02:50"),
+            "ltp": 2505.0, "volume": 1500,
+        }},
+        datetime(2026, 12, 16, 10, 2, 50, tzinfo=IST),
+    )
+    third = agg.ingest(
+        {"NSE:RELIANCE": {
+            "instrument": "NSE:RELIANCE", "broker": "upstox",
+            "ts": _epoch_ms("2026-12-16", "10:03:05"),
+            "ltp": 2506.0, "volume": 1600,
+        }},
+        datetime(2026, 12, 16, 10, 3, 5, tzinfo=IST),
+    )
+    assert third[0]["timestamp"] == datetime(2026, 12, 16, 10, 2)
+    assert third[0]["volume"] == 200
+    assert third[0]["quality_flags"] == ()
+
+
+def test_run_loop_retries_catchup_outside_live_session(monkeypatch):
+    now = datetime(2026, 12, 16, 16, 0, tzinfo=IST)
+
+    class StopAfterWait:
+        def __init__(self):
+            self.stopped = False
+            self.waits = 0
+
+        def is_set(self):
+            return self.stopped
+
+        def wait(self, seconds):
+            self.waits += 1
+            self.stopped = True
+            return True
+
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=MagicMock(),
+        store=MagicMock(), instruments=[Equity.of("NSE", "RELIANCE")],
+        clock=lambda: now,
+    )
+    stop = StopAfterWait()
+    syncer._stop_event = stop
+    retries = []
+    monkeypatch.setattr(syncer, "_start_catchup", lambda when: None)
+    monkeypatch.setattr(
+        syncer, "_maybe_retry_catchup", lambda when: retries.append(when)
+    )
+    syncer._run_loop()
+    assert retries == [datetime(2026, 12, 16, 16, 0)]
+    assert stop.waits == 1
+
+
+def test_benchmark_catchup_failure_schedules_retry_without_advancing_cutoff(monkeypatch):
+    from tradex_market_data.parallel_fetcher import ParallelHistoryFetcher
+
+    now = [datetime(2026, 12, 16, 9, 20, 10, tzinfo=IST)]
+
+    def fake_converge(self, instruments, start, end, *, holidays=None):
+        return SyncReport(
+            requested=len(instruments), fetched=1, written=0, converged=True
+        )
+
+    def fake_fetch(self, instruments, timeframe, start, end):
+        raise RuntimeError("benchmark down")
+
+    monkeypatch.setattr(SyncService, "converge", fake_converge)
+    monkeypatch.setattr(ParallelHistoryFetcher, "fetch", fake_fetch)
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=MagicMock(),
+        store=MagicMock(), instruments=[Equity.of("NSE", "RELIANCE")],
+        benchmark_broker=MagicMock(), benchmark_broker_name="dhan",
+        benchmark_symbols={"NIFTY": ("IDX", "NIFTY")},
+        catchup_retry_s=30.0, clock=lambda: now[0],
+    )
+    syncer._run_catchup(now[0])
+    st = syncer.status()
+    assert st["catchup_cutoff_ist"] is None
+    assert st["catchup_retry_at"] == "2026-12-16T09:20:40"
+    assert st["catchup_error"] is not None
+    assert "benchmark" in st["catchup_error"]
+
+
+def test_later_success_does_not_clear_conflict_error():
+    from tradex_market_data.parquet_storage import (
+        ConflictingObservationError,
+        IngestReport,
+    )
+
+    store = MagicMock()
+    store.upsert.side_effect = [
+        ConflictingObservationError(
+            "conflict",
+            IngestReport(
+                rows_in=1, rows_written=0, conflicts=1,
+                conflict_symbols=("RELIANCE",),
+            ),
+        ),
+        1,
+    ]
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=MagicMock(),
+        store=store, instruments=[Equity.of("NSE", "RELIANCE")],
+        clock=lambda: datetime(2026, 12, 16, 10, 2, tzinfo=IST),
+    )
+    base = {
+        "symbol": "RELIANCE", "exchange": "NSE", "kind": "equity",
+        "timeframe": "1m", "open": 100.0, "high": 101.0, "low": 99.0,
+        "close": 100.0, "volume": 100, "provisional": True,
+        "source": "upstox",
+    }
+    syncer._submit_flush([
+        {**base, "timestamp": datetime(2026, 12, 16, 10, 0)},
+    ])
+    assert syncer.status()["write_error"] is not None
+    syncer._submit_flush([
+        {**base, "timestamp": datetime(2026, 12, 16, 10, 1)},
+    ])
+    st = syncer.status()
+    assert st["write_error"] is not None
+    assert "conflict" in st["write_error"]
+    assert st["last_error"] == st["write_error"]
+
+
+def test_flush_retries_stop_after_max_attempts():
+    from datetime import timedelta
+
+    class AlwaysFailStore:
+        def __init__(self):
+            self.calls = 0
+
+        def upsert(self, df, *, conflict):
+            self.calls += 1
+            raise OSError("down")
+
+    now = [datetime(2026, 12, 16, 10, 0, tzinfo=IST)]
+    store = AlwaysFailStore()
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=MagicMock(),
+        store=store, instruments=[Equity.of("NSE", "RELIANCE")],
+        clock=lambda: now[0],
+    )
+    syncer._submit_flush([{
+        "symbol": "RELIANCE", "exchange": "NSE", "kind": "equity",
+        "timeframe": "1m", "timestamp": datetime(2026, 12, 16, 10, 0),
+        "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
+        "volume": 100, "provisional": True, "source": "upstox",
+    }])
+    assert store.calls == 1
+    for delay in (5, 10, 20, 40):
+        now[0] = now[0] + timedelta(seconds=delay)
+        syncer._kick_flush()
+    assert store.calls == 5
+    st = syncer.status()
+    assert st["bars_pending"] == 0
+    assert st["bars_rejected"] == 1
+    assert st["write_error"] is not None
+    assert "retries exhausted" in st["write_error"]
+
+
+def test_flush_queue_is_bounded(monkeypatch):
+    import tradex_market_data.live_sync as live_sync_module
+
+    class AlwaysFailStore:
+        def __init__(self):
+            self.calls = 0
+
+        def upsert(self, df, *, conflict):
+            self.calls += 1
+            raise OSError("down")
+
+    now = [datetime(2026, 12, 16, 10, 0, tzinfo=IST)]
+    store = AlwaysFailStore()
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=MagicMock(),
+        store=store, instruments=[Equity.of("NSE", "RELIANCE")],
+        clock=lambda: now[0],
+    )
+    monkeypatch.setattr(live_sync_module, "_MAX_PENDING_BATCHES", 2)
+    base = {
+        "symbol": "RELIANCE", "exchange": "NSE", "kind": "equity",
+        "timeframe": "1m", "open": 100.0, "high": 101.0, "low": 99.0,
+        "close": 100.0, "volume": 100, "provisional": True,
+        "source": "upstox",
+    }
+    for minute in (0, 1, 2):
+        syncer._submit_flush([
+            {**base, "timestamp": datetime(2026, 12, 16, 10, minute)},
+        ])
+    st = syncer.status()
+    assert store.calls == 1
+    assert st["bars_pending"] == 2
+    assert st["bars_rejected"] == 1
+    assert st["write_error"] is not None
+    assert "flush_queue_full" in st["write_error"]

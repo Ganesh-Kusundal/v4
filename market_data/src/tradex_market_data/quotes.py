@@ -52,14 +52,16 @@ def _qty(value: Any) -> float | None:
 
 def quote_payload(quote: Quote, broker: str) -> dict[str, Any]:
     ohlc = quote.ohlc
+    ltp_val = _price(quote.ltp)
+    prev_val = _price(quote.prev_close)
     payload: dict[str, Any] = {
         "instrument": str(quote.instrument.instrument_id),
-        "ltp": _price(quote.ltp),
+        "ltp": ltp_val,
         "bid": _price(quote.bid),
         "ask": _price(quote.ask),
         "volume": _qty(quote.volume),
         "oi": _qty(quote.open_interest),
-        "prev_close": _price(quote.prev_close),
+        "prev_close": prev_val,
         "ohlc": (
             {
                 "open": _price(ohlc.open),
@@ -73,6 +75,8 @@ def quote_payload(quote: Quote, broker: str) -> dict[str, Any]:
         "ts": to_epoch_ms(quote.timestamp),
         "broker": broker,
     }
+    if ltp_val is not None and prev_val is not None and prev_val > 0:
+        payload["change_pct"] = round(((ltp_val - prev_val) / prev_val) * 100.0, 4)
     meta = getattr(quote, "metadata", None)
     if isinstance(meta, dict):
         if isinstance(meta.get("greeks"), dict):
@@ -239,6 +243,7 @@ class QuoteService:
         *,
         pin: bool = False,
         health_key: str | None = None,
+        max_age_seconds: float = 0.0,
     ) -> dict[str, Any]:
         """Quotes for a group of ids.
 
@@ -267,34 +272,48 @@ class QuoteService:
         quotes, errors = self._quotes_from_sources(
             external, broker, errors, pin=pin, health_key=health_key
         )
-        resolved = broker_ids
+        if broker is None and max_age_seconds > 0:
+            missing: list[ResolvedInstrument] = []
+            for item in broker_ids:
+                cached = self._snapshots.fresh_within(str(item.instrument_id), max_age_seconds)
+                if cached is not None:
+                    quotes[str(item.instrument_id)] = cached
+                else:
+                    missing.append(item)
+            resolved = missing
+        else:
+            resolved = broker_ids
         if not resolved:
             return {"quotes": quotes, "errors": errors}
-        instruments = [item.instrument for item in resolved]
-        try:
-            batch, name = self._router.call(
-                health_key or "quotes",
-                lambda adapter: adapter.quote_batch(instruments),
-                preferred=preferred,
-                pin=pin,
-            )
-        except CapabilityUnsupported:
-            # A broker without batch support still answers per-instrument calls.
-            # Any non-capability failure surfaces to the caller instead of
-            # being masked by N extra per-instrument calls.
-            merged = self._quotes_individually(
-                resolved, preferred, errors, pin=pin, health_key=health_key
-            )
-            return {"quotes": {**quotes, **merged["quotes"]}, "errors": merged["errors"]}
-        for quote in batch.values():
-            key = str(quote.instrument.instrument_id)
-            quotes[key] = self._snapshots.put(quote_payload(quote, name), source="rest")
-        for item in resolved:
-            if str(item.instrument_id) not in quotes:
-                errors[str(item.instrument_id)] = {
-                    "code": "instrument_not_found",
-                    "message": "broker returned no quote",
-                }
+        for start in range(0, len(resolved), _QUOTE_BATCH):
+            chunk_items = resolved[start : start + _QUOTE_BATCH]
+            instruments = [item.instrument for item in chunk_items]
+            try:
+                batch, name = self._router.call(
+                    health_key or "quotes",
+                    lambda adapter, insts=instruments: adapter.quote_batch(insts),
+                    preferred=preferred,
+                    pin=pin,
+                )
+            except CapabilityUnsupported:
+                # A broker without batch support still answers per-instrument calls.
+                # Any non-capability failure surfaces to the caller instead of
+                # being masked by N extra per-instrument calls.
+                merged = self._quotes_individually(
+                    chunk_items, preferred, errors, pin=pin, health_key=health_key
+                )
+                quotes.update(merged["quotes"])
+                errors.update(merged["errors"])
+                continue
+            for quote in batch.values():
+                key = str(quote.instrument.instrument_id)
+                quotes[key] = self._snapshots.put(quote_payload(quote, name), source="rest")
+            for item in chunk_items:
+                if str(item.instrument_id) not in quotes:
+                    errors[str(item.instrument_id)] = {
+                        "code": "instrument_not_found",
+                        "message": "broker returned no quote",
+                    }
         return {"quotes": quotes, "errors": errors}
 
     def _quotes_from_sources(

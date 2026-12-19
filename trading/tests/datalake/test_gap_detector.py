@@ -372,3 +372,35 @@ def test_a_source_that_serves_the_tail_sees_it_as_a_gap(tmp_path):
     assert found.gaps[0][1] == [
         (datetime(2026, 7, 3, 15, 15), datetime(2026, 7, 3, 15, 15))
     ]
+
+
+def test_provisional_rows_do_not_close_a_gap(tmp_path):
+    store = ParquetStorage(tmp_path)
+    inst = _FakeInst("RELIANCE")
+    sampled = _frame([
+        dict(timestamp="2026-07-01 10:00:00", open=100, high=101, low=99, close=100),
+        dict(timestamp="2026-07-01 10:01:00", open=100, high=101, low=99, close=100),
+    ])
+    sampled["provisional"] = True
+    store.upsert(sampled)
+    detector = GapDetector(store)
+
+    scan = detector.scan(
+        [inst], start=datetime(2026, 7, 1, 10, 0),
+        end=datetime(2026, 7, 1, 10, 1), timeframe="1m",
+        bar_freq="60s", last_1m=dtime(15, 29),
+    )
+    assert scan.gaps == [(inst, [(datetime(2026, 7, 1, 10, 0),
+                                  datetime(2026, 7, 1, 10, 1))])]
+
+    authoritative = _frame([
+        dict(timestamp="2026-07-01 10:00:00", open=100, high=105, low=99, close=104),
+        dict(timestamp="2026-07-01 10:01:00", open=100, high=101, low=99, close=100),
+    ])
+    store.upsert(authoritative)
+    complete = detector.scan(
+        [inst], start=datetime(2026, 7, 1, 10, 0),
+        end=datetime(2026, 7, 1, 10, 1), timeframe="1m",
+        bar_freq="60s", last_1m=dtime(15, 29),
+    )
+    assert complete.gaps == []

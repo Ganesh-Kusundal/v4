@@ -59,6 +59,16 @@ class QuoteSnapshots:
             return None
         return entry[1]
 
+    def fresh_within(self, instrument_id: str, max_age: float) -> dict[str, Any] | None:
+        """Return cached snapshot if its age is within *max_age* seconds."""
+        if max_age <= 0:
+            return None
+        with self._lock:
+            entry = self._entries.get(instrument_id)
+        if entry is None or self._age(entry) > max_age:
+            return None
+        return entry[1]
+
     def stale(self, instrument_id: str) -> dict[str, Any] | None:
         with self._lock:
             entry = self._entries.get(instrument_id)

@@ -408,3 +408,25 @@ def test_stale_quote_is_served_only_on_request_when_budget_is_spent():
     clock.advance(26.0)
     with pytest.raises(BudgetExhausted):
         quotes.quote("IDX:NIFTY", allow_stale=True)
+
+
+def test_quotes_batch_reuses_fresh_snapshots_within_max_age():
+    upstox = FakeBroker("upstox")
+    directory, router = _setup(FakeBroker("dhan"), upstox)
+    clock = FakeClock()
+    quotes = QuoteService(
+        directory, router, snapshots=QuoteSnapshots(ttl=1.0, max_stale=30.0, clock=clock)
+    )
+    first = quotes.quotes(["IDX:NIFTY"], max_age_seconds=4.0)
+    assert "IDX:NIFTY" in first["quotes"]
+    assert len(upstox.calls) == 1
+
+    clock.advance(2.0)  # older than ttl=1s, still within max_age_seconds=4s
+    second = quotes.quotes(["IDX:NIFTY"], max_age_seconds=4.0)
+    assert "IDX:NIFTY" in second["quotes"]
+    assert len(upstox.calls) == 1  # served from snapshot cache without a broker call
+
+    clock.advance(3.0)  # total 5s > max_age_seconds=4s -> refreshes via broker
+    third = quotes.quotes(["IDX:NIFTY"], max_age_seconds=4.0)
+    assert "IDX:NIFTY" in third["quotes"]
+    assert len(upstox.calls) == 2

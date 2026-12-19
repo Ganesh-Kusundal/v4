@@ -14,7 +14,7 @@ asserting figures, and this script is the single source of truth for them.
 Every figure below is computed from the parquet files on disk; nothing is
 network-bound and nothing is written.
 
-Two measurement choices, both about avoiding phantom gaps:
+Three measurement choices, all about avoiding phantom gaps:
 
 - **Density is judged within a day**, against that day's densest symbol, so the
   session length is derived from the data rather than assumed from a calendar.
@@ -23,9 +23,15 @@ Two measurement choices, both about avoiding phantom gaps:
   (neither broker's intraday series reaches it) are conventions, not data: if
   any symbol holds one, it becomes the day's "densest" and every other symbol is
   scored a bar short — ~500 phantom bars a day. Density is therefore measured
-  over 09:16–15:29, with the two edges reported as their own counts. Skipping
+  over 09:16–15:14, with the two edges reported as their own counts. Skipping
   this is how a headline "11,555 bars missing" turned out to be mostly one
   convention stamp per symbol-day.
+- **The 15:15–15:29 tail is a venue ceiling, not a hole.** Dhan's NSE 1m series
+  stops at 15:14 however the window is asked for, while Upstox and live polling
+  serve to 15:29 — so a Dhan-sourced symbol is always 15 bars "short" of a
+  tail-serving one on the same day. That is unfetchable, not missing, and
+  counting it as density shortfall is what made 2026-01-01 read as the lake's
+  worst day at 5,385 bars no backfill can reach.
 
 Usage::
 
@@ -47,6 +53,7 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
+from tradex_config.broker_limits import DHAN_LIMITS
 from tradex_domain.market_calendar import (
     MARKET_CLOSE,
     MARKET_CLOSE_STR,
@@ -73,11 +80,19 @@ CLOSE_STR: str = MARKET_CLOSE_STR
 #: are counted apart, never as interior density.
 INTERIOR_OPEN_STR: str = _shifted_str(MARKET_OPEN, 1)
 INTERIOR_CLOSE_STR: str = _shifted_str(MARKET_CLOSE, -1)
-#: Human-facing ``HH:MM`` labels for the same four stamps.
+#: The venue ceiling: Dhan's NSE 1m series stops here whatever window is asked
+#: for (measured; the same window the audit measures at ``cli_lake.py:185``).
+#: Stamps past it are a ceiling no backfill reaches, not missing data, so they
+#: get their own count and never enter interior density. ``None`` would mean the
+#: ceiling was lifted, in which case the interior band simply runs to the close.
+CEILING: time = DHAN_LIMITS.last_1m or MARKET_CLOSE
+CEILING_STR: str = CEILING.strftime("%H:%M:%S")
+#: Human-facing ``HH:MM`` labels for the same stamps.
 OPEN_LABEL: str = MARKET_OPEN.strftime("%H:%M")
 CLOSE_LABEL: str = MARKET_CLOSE.strftime("%H:%M")
 INTERIOR_OPEN_LABEL: str = datetime.strptime(INTERIOR_OPEN_STR, "%H:%M:%S").strftime("%H:%M")
 INTERIOR_CLOSE_LABEL: str = datetime.strptime(INTERIOR_CLOSE_STR, "%H:%M:%S").strftime("%H:%M")
+CEILING_LABEL: str = CEILING.strftime("%H:%M")
 
 _PARQUET = "read_parquet(?, hive_partitioning=true)"
 
@@ -133,8 +148,12 @@ WITH per_symbol AS (
            symbol,
            count(*) FILTER (
                WHERE CAST(timestamp AS TIME)
-                     BETWEEN TIME '{INTERIOR_OPEN_STR}' AND TIME '{INTERIOR_CLOSE_STR}'
+                     BETWEEN TIME '{INTERIOR_OPEN_STR}' AND TIME '{CEILING_STR}'
            ) AS interior_bars,
+           count(*) FILTER (
+               WHERE CAST(timestamp AS TIME) > TIME '{CEILING_STR}'
+                     AND CAST(timestamp AS TIME) <= TIME '{INTERIOR_CLOSE_STR}'
+           ) AS tail_bars,
            count(*) FILTER (WHERE CAST(timestamp AS TIME) = TIME '{OPEN_STR}')
                AS open_bars,
            count(*) FILTER (WHERE CAST(timestamp AS TIME) > TIME '{INTERIOR_CLOSE_STR}')
@@ -149,11 +168,13 @@ per_day AS (
            sum(interior_bars) AS interior_bars,
            count(*) FILTER (WHERE open_bars = 0) AS open_missing,
            count(*) FILTER (WHERE close_bars = 0) AS close_missing,
-           max(interior_bars) * count(*) - sum(interior_bars) AS short_bars
+           max(interior_bars) * count(*) - sum(interior_bars) AS short_bars,
+           max(tail_bars) * count(*) - sum(tail_bars) AS tail_short_bars
     FROM per_symbol
     GROUP BY d
 )
-SELECT d, interior_len, syms, interior_bars, open_missing, close_missing, short_bars
+SELECT d, interior_len, syms, interior_bars, open_missing, close_missing, short_bars,
+       tail_short_bars
 FROM per_day
 ORDER BY short_bars DESC, d
 """
@@ -245,14 +266,19 @@ def measure(root: Path) -> dict[str, Any]:
                 "open_bar_absent_symbol_days": int(om),
                 "close_bar_absent_symbol_days": int(cm),
                 "short_bars": int(sb),
+                "tail_short_bars": int(tsb),
             }
-            for d, sl, sy, b, om, cm, sb in con.execute(_PER_DAY_SQL, [glob]).fetchall()
+            for d, sl, sy, b, om, cm, sb, tsb in con.execute(
+                _PER_DAY_SQL, [glob]
+            ).fetchall()
         ]
         short = [d for d in days if d["short_bars"] > 0]
         report |= {
             "days": len(days),
             "days_with_interior_shortfall": len(short),
             "interior_short_bars_total": sum(d["short_bars"] for d in short),
+            "days_with_tail_shortfall": sum(1 for d in days if d["tail_short_bars"] > 0),
+            "tail_short_bars_total": sum(d["tail_short_bars"] for d in days),
             "open_bar_absent_symbol_days": sum(
                 d["open_bar_absent_symbol_days"] for d in days
             ),
@@ -301,15 +327,16 @@ def render(report: dict[str, Any], *, top: int = 5) -> str:
     sessions = f"{lens[0]}–{lens[-1]}" if len(lens) > 1 else str(lens[0])
     if report["days_with_interior_shortfall"]:
         out.append(f"  density      {report['interior_short_bars_total']:,} bars missing "
-                   f"inside {INTERIOR_OPEN_LABEL}–{INTERIOR_CLOSE_LABEL} "
+                   f"inside {INTERIOR_OPEN_LABEL}–{CEILING_LABEL} "
                    f"(vs each day's densest symbol, "
                    f"{sessions} bars when complete), on "
                    f"{report['days_with_interior_shortfall']} of {report['days']} days")
         for d in report["worst_days"][:top]:
             out.append(f"               {d['date']}  -{d['short_bars']:,}")
     else:
-        out.append(f"  density      no interior shortfall — every symbol-day holds "
-                   f"the full session ({sessions} bars after the open)")
+        out.append(f"  density      no interior shortfall inside "
+                   f"{INTERIOR_OPEN_LABEL}–{CEILING_LABEL} — every symbol-day holds "
+                   f"that band ({sessions} bars after the open)")
     for label, count_key, stamp, why in (
         ("open bar ", "open_bar_absent_symbol_days", OPEN_LABEL,
          "Dhan's intraday window is start-exclusive"),
@@ -323,6 +350,13 @@ def render(report: dict[str, Any], *, top: int = 5) -> str:
         out.append(f"  {label}   {absent:,} {noun} missing the {stamp} bar "
                    f"({why}) — a session-edge stamp, counted here and not in "
                    "density")
+    tail = report["tail_short_bars_total"]
+    if tail:
+        noun = "symbol-day" if tail == 1 else "symbol-days"
+        out.append(f"  tail bar   {tail:,} {noun} short after {CEILING_LABEL} "
+                   f"(Dhan's NSE 1m series stops at {CEILING_LABEL}, Upstox serves "
+                   "to the close) — a venue ceiling no backfill reaches, counted "
+                   "here and not in density")
     return "\n".join(out)
 
 

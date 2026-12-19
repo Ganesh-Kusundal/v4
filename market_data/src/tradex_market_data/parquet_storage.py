@@ -882,6 +882,13 @@ class ParquetStorage:
             )
         return [_value_signature(tuple(row)) for row in values]
 
+    @staticmethod
+    def _provisional_flags(df: pd.DataFrame) -> list[bool]:
+        """Rows explicitly marked as sampled/provisional (absent column = authoritative)."""
+        if "provisional" not in df.columns:
+            return [False] * len(df)
+        return [False if pd.isna(value) else bool(value) for value in df["provisional"]]
+
     @classmethod
     def _collapse_repeats(cls, df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
         """Collapse byte-equivalent same-key observations inside one batch.
@@ -955,6 +962,7 @@ class ParquetStorage:
 
         keys = self._keys(incoming)
         signatures = self._signatures(incoming)
+        incoming_provisional = self._provisional_flags(incoming)
 
         members: dict[tuple, list[int]] = {}
         for pos, key in enumerate(keys):
@@ -981,9 +989,14 @@ class ParquetStorage:
                 )
 
         stored: dict[tuple, tuple] = {}
+        stored_provisional: dict[tuple, bool] = {}
         if existing is not None and not existing.empty:
             for key, signature in zip(self._keys(existing), self._signatures(existing)):
                 stored.setdefault(key, signature)
+            for key, provisional in zip(
+                self._keys(existing), self._provisional_flags(existing)
+            ):
+                stored_provisional.setdefault(key, provisional)
 
         write: list[int] = []
         replaced: set[tuple] = set()
@@ -992,6 +1005,18 @@ class ParquetStorage:
             known = stored.get(key)
             if known is None:
                 write.append(pos)
+                continue
+            incoming_prov = incoming_provisional[pos]
+            existing_prov = stored_provisional.get(key, False)
+            if existing_prov and not incoming_prov:
+                write.append(pos)
+                replaced.add(key)
+                log.warning(
+                    "ParquetStorage: symbol=%s %s provisional row promoted by "
+                    "authoritative observation",
+                    symbol,
+                    key,
+                )
                 continue
             if known == signatures[pos]:
                 duplicates += 1

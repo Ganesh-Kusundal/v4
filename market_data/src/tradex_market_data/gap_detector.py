@@ -245,6 +245,11 @@ class GapDetector:
             existing = self._store.read(
                 symbols=[symbol], start=scan_start, end=end, timeframe=timeframe,
             )
+            if "provisional" in existing.columns:
+                provisional = existing["provisional"].map(
+                    lambda value: False if pd.isna(value) else bool(value)
+                )
+                existing = existing[~provisional]
 
             expected = _session_grid(scan_start, end, bar_freq, holiday_set)
             if not len(expected):

@@ -109,6 +109,41 @@ class TestMeasure:
         assert report["symbols_below_max_days"] == 1
         assert report["symbols_narrower_span"] == 1
 
+    def test_bars_past_the_dhan_ceiling_are_a_ceiling_not_a_hole(self, tmp_path):
+        """Dhan's NSE 1m series stops at 15:14 (``broker_limits.py:39``, measured).
+
+        A symbol stored only to the ceiling holds the complete *fetchable*
+        session. Scoring its absent 15:15-15:29 tail against interior density is
+        what made 2026-01-01 the lake's worst day — 5,385 bars, all of them a
+        venue limit no backfill can reach, and the same convention the audit
+        already avoids at ``cli_lake.py:185``.
+        """
+        from datetime import datetime, timedelta
+
+        def session(symbol: str, last: str) -> pd.DataFrame:
+            start = datetime(2026, 7, 1, 9, 16)
+            end = datetime.fromisoformat(f"2026-07-01 {last}")
+            stamps = [
+                start + timedelta(minutes=i)
+                for i in range(int((end - start).total_seconds() // 60) + 1)
+            ]
+            return pd.DataFrame([
+                dict(symbol=symbol, exchange="NSE", kind="equity", timeframe="1m",
+                     timestamp=s, open=100, high=101, low=99, close=100, volume=1000)
+                for s in stamps
+            ])
+
+        store = ParquetStorage(tmp_path)
+        store.upsert(session("HDFCBANK", "15:29"))   # Upstox- or live-sourced tail
+        store.upsert(session("RELIANCE", "15:14"))   # Dhan-only: complete for its venue
+        report = measure(tmp_path)
+        assert report["interior_short_bars_total"] == 0
+        assert report["days_with_interior_shortfall"] == 0
+        assert report["tail_short_bars_total"] == 15
+        assert report["days_with_tail_shortfall"] == 1
+        # The headline must name the band it actually measured, not the session.
+        assert "inside 09:16–15:14" in render(report)
+
     def test_empty_lake_is_reported_not_raised(self, tmp_path):
         report = measure(tmp_path)
         assert report["empty"] is True

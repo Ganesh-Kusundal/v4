@@ -458,3 +458,45 @@ def test_an_unknown_conflict_policy_is_refused(tmp_path):
     store = ParquetStorage(tmp_path)
     with pytest.raises(ValueError):
         store.upsert(pd.DataFrame([_row("2026-07-01 09:15:00")]), conflict="whatever")
+
+
+def test_provisional_row_is_promoted_by_authoritative_under_conflict_reject(tmp_path):
+    store = ParquetStorage(tmp_path)
+    sampled = pd.DataFrame([_row("2026-07-01 09:15:00", close=100.0)])
+    sampled["provisional"] = True
+    assert store.upsert(sampled, conflict=CONFLICT_REJECT) == 1
+
+    authoritative = pd.DataFrame([_row("2026-07-01 09:15:00", high=106.0, close=105.0)])
+    assert store.upsert(authoritative, conflict=CONFLICT_REJECT) == 1
+
+    stored = store.read(symbols=["RELIANCE"])
+    assert len(stored) == 1
+    assert float(stored.iloc[0]["close"]) == 105.0
+    assert not bool(stored.iloc[0].get("provisional", False))
+
+
+def test_provisional_row_never_overwrites_authoritative_row(tmp_path):
+    store = ParquetStorage(tmp_path)
+    authoritative = pd.DataFrame([_row("2026-07-01 09:15:00", high=106.0, close=105.0)])
+    assert store.upsert(authoritative, conflict=CONFLICT_REJECT) == 1
+
+    sampled = pd.DataFrame([_row("2026-07-01 09:15:00", close=100.0)])
+    sampled["provisional"] = True
+    with pytest.raises(ConflictingObservationError):
+        store.upsert(sampled, conflict=CONFLICT_REJECT)
+
+    stored = store.read(symbols=["RELIANCE"])
+    assert float(stored.iloc[0]["close"]) == 105.0
+
+
+def test_authoritative_promotes_same_values_and_clears_provisional_flag(tmp_path):
+    store = ParquetStorage(tmp_path)
+    sampled = pd.DataFrame([_row("2026-07-01 09:15:00", close=100.0)])
+    sampled["provisional"] = True
+    store.upsert(sampled, conflict=CONFLICT_REJECT)
+
+    authoritative = pd.DataFrame([_row("2026-07-01 09:15:00", close=100.0)])
+    assert store.upsert(authoritative, conflict=CONFLICT_REJECT) == 1
+    stored = store.read(symbols=["RELIANCE"])
+    assert len(stored) == 1
+    assert not bool(stored.iloc[0].get("provisional", False))

@@ -23,8 +23,9 @@ from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 from tradex_domain.instruments import Equity
+from tradex_domain.market_calendar import to_ist_naive
 
-from tradex_market_data.parquet_storage import CONFLICT_REPLACE
+from tradex_market_data.parquet_storage import CONFLICT_REPLACE, market_session_mask
 from tradex_market_data.paths import lake_lock, store_lake_root
 from tradex_market_data.sync_service import series_to_frame
 
@@ -178,7 +179,8 @@ def fetch_source(broker: Any, symbol: str, start: datetime, end: datetime,
     """Broker bars for ``symbol`` over the range, in cap-sized windows."""
     instrument = Equity.of("NSE", symbol)
     frames: list[pd.DataFrame] = []
-    cursor = start
+    start, end = to_ist_naive(start), to_ist_naive(end)
+    cursor = start.replace(hour=0, minute=0, second=0, microsecond=0)
     while cursor <= end:
         stop = min(cursor + timedelta(days=window_days - 1), end)
         series = broker.history(
@@ -192,7 +194,10 @@ def fetch_source(broker: Any, symbol: str, start: datetime, end: datetime,
         cursor = stop + timedelta(days=1)
     if not frames:
         return pd.DataFrame()
-    return pd.concat(frames, ignore_index=True)
+    result = pd.concat(frames, ignore_index=True)
+    return result[
+        result.timestamp.between(start, end) & market_session_mask(result.timestamp)
+    ]
 
 
 def lake_span(store: ParquetStorage, symbol: str) -> tuple[datetime, datetime] | None:
