@@ -1208,41 +1208,6 @@ class TestTradeFields:
 
 
 class TestStrategyNames:
-    def test_strategy_names(self):
-        assert C.STRATEGY_NAMES == {
-            "sma_cross": "sma_cross",
-            "mean_reversion": "mean_reversion",
-            "bracket_breakout": "bracket_breakout",
-        }
-
-    def test_strategy_param_names(self):
-        assert C.STRATEGY_PARAM_NAMES == {
-            "fast": "fast",
-            "slow": "slow",
-            "period": "period",
-            "lookback": "lookback",
-            "atr_period": "atr_period",
-            "stop_atr": "stop_atr",
-            "reward": "reward",
-        }
-
-    def test_strategy_param_types(self):
-        assert C.STRATEGY_PARAM_TYPES == {"int": "int", "float": "float"}
-
-    def test_strategy_defaults(self):
-        assert C.STRATEGY_DEFAULTS == {
-            "sma_cross": {"fast": 5, "slow": 20},
-            "mean_reversion": {"period": 14, "lookback": 20},
-            "bracket_breakout": {"atr_period": 14, "stop_atr": 1.5, "reward": 2.0},
-        }
-
-    def test_strategy_factories(self):
-        assert C.STRATEGY_FACTORIES == {
-            "sma_cross": "sma_cross.SmaCrossStrategy",
-            "mean_reversion": "mean_reversion.MeanReversionStrategy",
-            "bracket_breakout": "bracket_breakout.BracketBreakoutStrategy",
-        }
-
     def test_profile_ids(self):
         assert C.PROFILE_IDS == {"seasonality": "seasonality"}
 

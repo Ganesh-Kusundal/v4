@@ -64,18 +64,17 @@ STRATEGY_DEFAULTS: dict[str, dict[str, Any]] = {
     },
 }
 
-STRATEGY_FACTORIES: dict[str, str] = {
-    "sma_cross": "sma_cross.SmaCrossStrategy",
-    "mean_reversion": "mean_reversion.MeanReversionStrategy",
-    "bracket_breakout": "bracket_breakout.BracketBreakoutStrategy",
-    "ema_cross_long": "ema_cross_long.EmaCrossLongStrategy",
-}
-
 _STRATEGIES: dict[str, tuple[str, str]] = {
     "sma_cross": ("sma_cross", "SmaCrossStrategy"),
     "mean_reversion": ("mean_reversion", "MeanReversionStrategy"),
     "bracket_breakout": ("bracket_breakout", "BracketBreakoutStrategy"),
     "ema_cross_long": ("ema_cross_long", "EmaCrossLongStrategy"),
+}
+
+#: Dotted-path form of ``_STRATEGIES`` for the routes that import by name.
+STRATEGY_FACTORIES: dict[str, str] = {
+    name: f"{module_name}.{class_name}"
+    for name, (module_name, class_name) in _STRATEGIES.items()
 }
 
 _RISK_DECIMAL_FIELDS = {

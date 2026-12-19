@@ -584,33 +584,6 @@ FEED_STATUS_FIELDS = {
 }
 LIVE_ORDERS_ENABLED_KEY = "live_orders_enabled"
 
-STRATEGY_NAMES = {
-    "sma_cross": "sma_cross",
-    "mean_reversion": "mean_reversion",
-    "bracket_breakout": "bracket_breakout",
-}
-STRATEGY_PARAM_NAMES = {
-    "fast": "fast",
-    "slow": "slow",
-    "period": "period",
-    "lookback": "lookback",
-    "atr_period": "atr_period",
-    "stop_atr": "stop_atr",
-    "reward": "reward",
-}
-STRATEGY_PARAM_TYPES = {"int": "int", "float": "float"}
-STRATEGY_DEFAULTS = {
-    "sma_cross": {"fast": 5, "slow": 20},
-    "mean_reversion": {"period": 14, "lookback": 20},
-    "bracket_breakout": {"atr_period": 14, "stop_atr": 1.5, "reward": 2.0},
-    "ema_cross_long": {"fast": 20, "slow": 50, "atr_period": 14, "stop_atr": 2.5},
-}
-STRATEGY_FACTORIES = {
-    "sma_cross": "sma_cross.SmaCrossStrategy",
-    "mean_reversion": "mean_reversion.MeanReversionStrategy",
-    "bracket_breakout": "bracket_breakout.BracketBreakoutStrategy",
-    "ema_cross_long": "ema_cross_long.EmaCrossLongStrategy",
-}
 PROFILE_IDS = {"seasonality": "seasonality"}
 SEASONALITY_PARAMS = {
     "startYear": "startYear",
@@ -1084,11 +1057,6 @@ __all__ = [
     "STRATEGY_SAFETY_FIELDS",
     "FEED_STATUS_FIELDS",
     "LIVE_ORDERS_ENABLED_KEY",
-    "STRATEGY_NAMES",
-    "STRATEGY_PARAM_NAMES",
-    "STRATEGY_PARAM_TYPES",
-    "STRATEGY_DEFAULTS",
-    "STRATEGY_FACTORIES",
     "PROFILE_IDS",
     "SEASONALITY_PARAMS",
     "PRODUCT_BY_WIRE",

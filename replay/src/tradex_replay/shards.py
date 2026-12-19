@@ -1,11 +1,17 @@
 """Deterministic shard runner (W3F T1, wave 6).
 
 A research run over a year of one-minute bars is dominated by the per-bar work
-of the pipeline, not by I/O. Splitting that work across processes is the only
-way a grid or a walk-forward sweep finishes inside a session, but a split that
-is not deterministic is worse than a slow run: two results labelled with the
-same spec would disagree, and re-running to check which is right is exactly the
+of the pipeline, not by I/O. Splitting that work is the only way a grid or a
+walk-forward sweep finishes inside a session, but a split that is not
+deterministic is worse than a slow run: two results labelled with the same
+spec would disagree, and re-running to check which is right is exactly the
 cost the split was meant to remove.
+
+ponytail: ``run_sharded`` uses a thread pool, not processes. CPU-bound Python
+bar work barely parallelises under the GIL — the win here is overlapping I/O
+(lake reads, report writes) and keeping results deterministic, not raw speed.
+Upgrade path: ``ProcessPoolExecutor`` once shards are picklable (top-level
+functions, not closures).
 
 So the primitive here is small on purpose:
 
