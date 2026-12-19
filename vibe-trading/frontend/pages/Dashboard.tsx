@@ -64,11 +64,49 @@ const WORKSPACE_LINKS = [
   { label: "Correlation", to: "/correlation" },
 ] as const;
 
+const INDEX_POINT_SYMBOLS = new Set([
+  "NIFTY",
+  "BANKNIFTY",
+  "SENSEX",
+  "INDIAVIX",
+  "INDIA VIX",
+  "NIFTY IT",
+  "NIFTYIT",
+  "NIFTY AUTO",
+  "NIFTYAUTO",
+  "NIFTY PHARMA",
+  "NIFTYPHARMA",
+  "NIFTY FMCG",
+  "NIFTYFMCG",
+  "NIFTY METAL",
+  "NIFTYMETAL",
+  "NIFTY ENERGY",
+  "NIFTYENERGY",
+  "^NSEI",
+  "^NSEBANK",
+  "^BSESN",
+  "^INDIAVIX",
+]);
+
 function formatPrice(value: number, unit?: string, symbol?: string): string {
   if (!Number.isFinite(value)) return "—";
+  const normUnit = unit?.trim().toLowerCase();
+  const normSym = symbol?.trim().toUpperCase();
+  const isPointsOrIndex =
+    normUnit === "pts" ||
+    normUnit === "index" ||
+    normUnit === "%" ||
+    normUnit === "idx" ||
+    (normSym !== undefined && INDEX_POINT_SYMBOLS.has(normSym));
+  const decimals = value >= 1000 ? 0 : 2;
+  if (isPointsOrIndex) {
+    return value.toLocaleString("en-IN", {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    });
+  }
   const isInr = unit === "INR" || isIndianDisplaySymbol(symbol);
   const isUsd = unit === "USD";
-  const decimals = value >= 1000 ? 0 : 2;
   if (isInr) {
     return `₹${value.toLocaleString("en-IN", {
       minimumFractionDigits: decimals,

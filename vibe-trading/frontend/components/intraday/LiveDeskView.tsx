@@ -127,16 +127,16 @@ function enrichScreenerItem(
   sectors: SectorRow[],
 ): QualifiedSetup {
   const cleanSymbol = toDisplaySymbol(rawItem.symbol);
-  const tick = liveQuotes[`NSE:${cleanSymbol}`] ?? liveQuotes[cleanSymbol];
-  const lastPrice =
-    tick && tick.ltp > 0 ? Number(tick.ltp.toFixed(2)) : rawItem.lastPrice;
-  const dayChangePct =
-    tick && tick.changePct !== undefined && Number.isFinite(tick.changePct)
-      ? Number(tick.changePct.toFixed(2))
-      : rawItem.dayChangePct;
+  const rawTick = liveQuotes[`NSE:${cleanSymbol}`] ?? liveQuotes[cleanSymbol];
+  // Price and change % must come from the same source: a live price beside the
+  // lake's (older) session % was wrong, and % is never derived client-side.
+  const tick =
+    rawTick && rawTick.ltp > 0 && Number.isFinite(rawTick.changePct) ? rawTick : undefined;
+  const lastPrice = tick ? Number(tick.ltp.toFixed(2)) : rawItem.lastPrice;
+  const dayChangePct = tick ? Number(tick.changePct!.toFixed(2)) : rawItem.dayChangePct;
 
   const item: IndianScreenerItem =
-    tick && tick.ltp > 0
+    tick
       ? {
           ...rawItem,
           symbol: cleanSymbol,
@@ -154,11 +154,15 @@ function enrichScreenerItem(
 
   const matchedSector = resolveSectorForItem(cleanSymbol, item.sector, sectors);
   const sectorStatus = matchedSector?.status ?? null;
+  const resolvedItem =
+    !item.sector && matchedSector
+      ? { ...item, sector: matchedSector.sector }
+      : item;
   const effectiveVolumeRatio = Number(
-    (item.paceRatio ?? item.volumeRatio ?? 0).toFixed(2),
+    (resolvedItem.paceRatio ?? resolvedItem.volumeRatio ?? 0).toFixed(2),
   );
   return {
-    item,
+    item: resolvedItem,
     cleanSymbol,
     sectorStatus,
     effectiveVolumeRatio,
@@ -220,15 +224,23 @@ export function LiveDeskView({
 
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toUpperCase();
-    return scoredAll.filter((entry) => {
+    const list = scoredAll.filter((entry) => {
       if (selectedSector && !matchesHeatmapSector(entry.cleanSymbol, entry.item.sector, selectedSector)) {
         return false;
       }
-      if (
-        quickFilter !== "ALL" &&
-        quickFilter !== "QUALIFIED" &&
-        entry.item.bucket !== quickFilter
-      ) {
+      if (quickFilter === "Top Gainers" && entry.item.dayChangePct <= 0) {
+        return false;
+      }
+      if (quickFilter === "Top Losers" && entry.item.dayChangePct >= 0) {
+        return false;
+      }
+      if (quickFilter === "Volume Shockers" && entry.effectiveVolumeRatio < 1.5) {
+        return false;
+      }
+      if (quickFilter === "Gap-Up / Gap-Down" && Math.abs(entry.item.gapPct) < 0.5) {
+        return false;
+      }
+      if (quickFilter === "52W High / Low" && !entry.item.near52WeekExtreme) {
         return false;
       }
       if (q) {
@@ -240,6 +252,19 @@ export function LiveDeskView({
       }
       return true;
     });
+    if (quickFilter === "Top Gainers") {
+      return [...list].sort((a, b) => b.item.dayChangePct - a.item.dayChangePct);
+    }
+    if (quickFilter === "Top Losers") {
+      return [...list].sort((a, b) => a.item.dayChangePct - b.item.dayChangePct);
+    }
+    if (quickFilter === "Volume Shockers") {
+      return [...list].sort((a, b) => b.effectiveVolumeRatio - a.effectiveVolumeRatio);
+    }
+    if (quickFilter === "Gap-Up / Gap-Down") {
+      return [...list].sort((a, b) => Math.abs(b.item.gapPct) - Math.abs(a.item.gapPct));
+    }
+    return list;
   }, [scoredAll, selectedSector, quickFilter, searchQuery]);
 
   const visibleRows = filteredRows.slice(0, rowLimit);
@@ -374,10 +399,10 @@ export function LiveDeskView({
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-primary" aria-hidden="true" />
             <h2 className="text-sm font-semibold text-foreground">
-              Top Qualified Setups
+              Top Movers
             </h2>
             <span className="rounded bg-primary/10 px-2 py-0.5 font-mono text-[10px] font-medium text-primary">
-              Auto-Scored 5/5 · Liq · ATR · Move · Vol · Sector
+              Ranked by |% move| · not gated
             </span>
           </div>
           <button
@@ -390,6 +415,13 @@ export function LiveDeskView({
             <span>{screenerLoading ? "Scanning…" : "Rescan 500"}</span>
           </button>
         </div>
+
+        {screener?.hasGap && screener.as_of && screener.expectedDate !== screener.as_of ? (
+          <p role="status" className="mt-2 rounded border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-[11px] text-warning">
+            Moves and Vol× are from the {screener.as_of} session; the lake has not caught up to{" "}
+            {screener.expectedDate || "the latest session"}. Run <code className="font-mono">tradex sync</code> to fill it.
+          </p>
+        ) : null}
 
         {screenerLoading && topSetups.length === 0 ? (
           <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">

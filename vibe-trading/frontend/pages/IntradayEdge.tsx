@@ -12,8 +12,10 @@ import { IntradayChartSidecar } from "@/components/intraday/IntradayChartSidecar
 import { LiveDeskView } from "@/components/intraday/LiveDeskView";
 import { ProcessJournalTab } from "@/components/intraday/ProcessJournalTab";
 import { WatchlistSizerTab } from "@/components/intraday/WatchlistSizerTab";
-import { useLiveQuotes } from "@/hooks/useLiveQuotes";
+import { useLiveQuotes, type LiveTickQuote } from "@/hooks/useLiveQuotes";
 import { isNseMarketHours, useSmartPolling } from "@/hooks/useSmartPolling";
+import { api, ApiError } from "@/lib/api";
+import { quoteFromPayload } from "@/lib/reducers";
 import {
   cancelIntradayOrder,
   confirmIntradayOrder,
@@ -27,6 +29,7 @@ import {
   refreshIndianCandidates,
   saveIntradayWorkspace,
   syncIntradayHeatmap,
+  WorkspaceConflictError,
   type IndianMarketHeatmapResponse,
   type IndianScreenerItem,
   type IndianScreenerResponse,
@@ -57,6 +60,8 @@ export function IntradayEdge() {
   const latestReqRef = useRef(0);
   const refreshSeqRef = useRef(0);
   const workspaceVersionRef = useRef(0);
+  const workspaceRef = useRef<IntradayWorkspacePayload | null>(null);
+  workspaceRef.current = workspace;
 
   const loadScreenerData = useCallback(async (opts: { silent?: boolean } = {}) => {
     if (!opts.silent) setScreenerLoading(true);
@@ -119,31 +124,43 @@ export function IntradayEdge() {
     };
   }, [loadScreenerData]);
 
+  // A stale revision (409) or a refused edit (422): show why, then reload the server's view.
+  const recoverFromSaveError = useCallback((err: unknown): boolean => {
+    const conflict = err instanceof WorkspaceConflictError;
+    if (!conflict && !(err instanceof ApiError && err.status === 422)) return false;
+    toast.warning(
+      conflict ? "Workspace changed elsewhere. Reloaded the latest; please redo your last change." : err.message,
+    );
+    latestReqRef.current += 1;
+    workspaceVersionRef.current += 1;
+    void fetchIntradayWorkspace().then(setWorkspace).catch(() => {});
+    return true;
+  }, []);
+
   const commitState = useCallback(
     (updater: (prev: IntradayEdgeState) => IntradayEdgeState) => {
-      setWorkspace((prevWorkspace) => {
-        if (!prevWorkspace) return prevWorkspace;
-        const draftState = updater(prevWorkspace.state);
-        if (draftState === prevWorkspace.state) return prevWorkspace;
-        workspaceVersionRef.current += 1;
-        const reqId = ++latestReqRef.current;
+      // Not inside a setState updater: StrictMode double-runs those and would PUT twice.
+      const prevWorkspace = workspaceRef.current;
+      if (!prevWorkspace) return;
+      const draftState = updater(prevWorkspace.state);
+      if (draftState === prevWorkspace.state) return;
+      workspaceVersionRef.current += 1;
+      const reqId = ++latestReqRef.current;
+      const next = { ...prevWorkspace, state: draftState };
+      workspaceRef.current = next; // back-to-back edits build on this one, not the last render
+      setWorkspace(next);
 
-        void saveIntradayWorkspace(draftState)
-          .then((serverPayload) => {
-            if (reqId !== latestReqRef.current) return;
-            setWorkspace(serverPayload);
-          })
-          .catch(() => {
-            // Keep optimistic draft visible if network hiccups
-          });
-
-        return {
-          ...prevWorkspace,
-          state: draftState,
-        };
-      });
+      void saveIntradayWorkspace(draftState)
+        .then((serverPayload) => {
+          if (reqId !== latestReqRef.current) return;
+          setWorkspace(serverPayload);
+        })
+        .catch((err) => {
+          // Else keep the optimistic draft visible if network hiccups
+          recoverFromSaveError(err);
+        });
     },
-    [],
+    [recoverFromSaveError],
   );
 
   const handleSyncHeatmap = async () => {
@@ -215,8 +232,8 @@ export function IntradayEdge() {
         setWorkspace(res.workspace);
       }
       toast.success(`Added ${clean} (${item.formattedPrice}) to Watchlist & Sizer.`);
-    } catch {
-      toast.error(`Unable to add ${clean} to Watchlist.`);
+    } catch (err) {
+      if (!recoverFromSaveError(err)) toast.error(`Unable to add ${clean} to Watchlist.`);
     } finally {
       setPinnedBusySymbol(null);
     }
@@ -347,11 +364,8 @@ export function IntradayEdge() {
   const wsInstruments = useMemo(() => {
     if (!liveEnabled || activeTab === "journal") return [];
     const ids = new Set<string>(["IDX:NIFTY", "IDX:SENSEX", "IDX:BANKNIFTY"]);
-    // shortcut: 450 stays under the smallest broker stream cap (Upstox 500);
-    // one id over the cap and the server refuses the whole batch. Read the cap
-    // from the subscribe ack if a universe ever outgrows this.
     const add = (id: string) => {
-      if (ids.size < 450) ids.add(id);
+      if (ids.size < 60) ids.add(id);
     };
     for (const c of workspace?.state.candidates ?? []) {
       const clean = toDisplaySymbol(c.symbol);
@@ -364,11 +378,61 @@ export function IntradayEdge() {
     return Array.from(ids);
   }, [liveEnabled, activeTab, workspace?.state.candidates, screener?.items]);
 
-  const { quotes: liveQuotes, status: wsStatus, lastTickAt } = useLiveQuotes(wsInstruments, {
+  const batchQuoteInstruments = useMemo(() => {
+    if (!liveEnabled || activeTab === "journal") return [];
+    const ids = new Set<string>(["IDX:NIFTY", "IDX:SENSEX", "IDX:BANKNIFTY"]);
+    const add = (id: string) => {
+      if (ids.size < 500) ids.add(id);
+    };
+    for (const c of workspace?.state.candidates ?? []) {
+      const clean = toDisplaySymbol(c.symbol);
+      if (clean && !clean.includes(" ")) add(`NSE:${clean}`);
+    }
+    for (const item of screener?.items ?? []) {
+      const clean = toDisplaySymbol(item.symbol);
+      if (clean && !clean.includes(" ")) add(`NSE:${clean}`);
+    }
+    return Array.from(ids);
+  }, [liveEnabled, activeTab, workspace?.state.candidates, screener?.items]);
+
+  const { quotes: wsQuotes, status: wsStatus, lastTickAt } = useLiveQuotes(wsInstruments, {
     enabled: liveEnabled && activeTab !== "journal",
   });
 
+  const [batchQuotes, setBatchQuotes] = useState<Record<string, LiveTickQuote>>({});
+  const [lastBatchAt, setLastBatchAt] = useState<number | null>(null);
+
   const marketOpen = isNseMarketHours();
+
+  // Poll up to 500 NSE quotes every 5 seconds during live market hours
+  useSmartPolling(
+    async () => {
+      if (batchQuoteInstruments.length === 0) return;
+      const res = await api.getBatchQuotes(batchQuoteInstruments, 4);
+      const next: Record<string, LiveTickQuote> = {};
+      for (const [key, raw] of Object.entries(res.quotes ?? {})) {
+        const parsed = quoteFromPayload({ instrument: key, ...raw });
+        if (parsed) next[key] = parsed;
+      }
+      if (Object.keys(next).length > 0) {
+        setBatchQuotes(next);
+        setLastBatchAt(Date.now());
+      }
+    },
+    marketOpen ? 5_000 : 30_000,
+    { enabled: liveEnabled && activeTab !== "journal" && batchQuoteInstruments.length > 0 },
+  );
+
+  const liveQuotes = useMemo(() => {
+    const merged: Record<string, LiveTickQuote> = { ...batchQuotes };
+    for (const [key, tick] of Object.entries(wsQuotes)) {
+      const existing = merged[key];
+      if (!existing || (tick.ts ?? 0) >= (existing.ts ?? 0)) {
+        merged[key] = tick;
+      }
+    }
+    return merged;
+  }, [batchQuotes, wsQuotes]);
 
   // Auto-poll live desk data (heatmap + screener) on active non-journal tabs
   useSmartPolling(
@@ -393,7 +457,7 @@ export function IntradayEdge() {
     { enabled: liveEnabled && activeTab === "desk" },
   );
 
-  // Refresh 5m VWAP/ORB metrics on watchlist candidates every 30s
+  // Re-measure FINAL_WATCHLIST / ACTIVE_TRADE candidates on the server every 60s
   useEffect(() => {
     if (!workspace || !liveEnabled || activeTab !== "watchlist") return;
     let cancelled = false;
@@ -413,11 +477,15 @@ export function IntradayEdge() {
     const tick = async () => {
       if (cancelled || inFlight) return;
       if (document.visibilityState !== "visible") return;
+      const ids = (workspaceRef.current?.state.candidates ?? [])
+        .filter((c) => c.status === "FINAL_WATCHLIST" || c.status === "ACTIVE_TRADE")
+        .map((c) => c.id);
+      if (ids.length === 0) return;
       const seq = ++refreshSeqRef.current;
       const versionAtStart = workspaceVersionRef.current;
       inFlight = true;
       try {
-        const res = await refreshIndianCandidates();
+        const res = await refreshIndianCandidates(ids);
         if (cancelled || seq !== refreshSeqRef.current) return;
         if (workspaceVersionRef.current !== versionAtStart || isEditing()) return;
         setWorkspace(res.workspace);
@@ -430,7 +498,7 @@ export function IntradayEdge() {
     };
     const timer = window.setInterval(() => {
       void tick();
-    }, 30_000);
+    }, 60_000);
     const onVisibility = () => {
       if (document.visibilityState === "visible") void tick();
     };
@@ -505,10 +573,10 @@ export function IntradayEdge() {
     return changed ? { ...state, candidates: updatedCandidates } : state;
   })();
 
-  const latestUpdateMs =
-    lastTickAt && lastSyncedAt
-      ? Math.max(lastTickAt, lastSyncedAt)
-      : lastTickAt ?? lastSyncedAt;
+  const updateStamps = [lastTickAt, lastSyncedAt, lastBatchAt].filter(
+    (v): v is number => typeof v === "number" && v > 0,
+  );
+  const latestUpdateMs = updateStamps.length > 0 ? Math.max(...updateStamps) : null;
 
   const liveNifty = liveHeatmapBenchmarks?.nifty50 ?? screener?.benchmarks?.nifty50 ?? null;
 

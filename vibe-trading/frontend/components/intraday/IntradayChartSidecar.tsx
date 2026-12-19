@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CandlestickChart as CandlestickIcon, Database, RefreshCw, Wifi, X } from "lucide-react";
-import { CandlestickChart } from "@/components/charts/CandlestickChart";
+import { CandlestickChart, formatChartTimestamp } from "@/components/charts/CandlestickChart";
 import { useLiveQuotes } from "@/hooks/useLiveQuotes";
 import { useSmartPolling } from "@/hooks/useSmartPolling";
 import { api, type PriceBar } from "@/lib/api";
@@ -59,7 +59,7 @@ export function IntradayChartSidecar({
 }: IntradayChartSidecarProps) {
   const cleanSymbol = useMemo(() => (symbol ? normalizeCleanSymbol(symbol) : null), [symbol]);
   const [interval, setInterval] = useState<ChartInterval>("5m");
-  const [intradayRange, setIntradayRange] = useState<IntradayRange>("5D");
+  const [intradayRange, setIntradayRange] = useState<IntradayRange>("1D");
   const [dailyRange, setDailyRange] = useState<DailyRange>("3M");
   const [bars, setBars] = useState<PriceBar[]>([]);
   const [source, setSource] = useState<string>("unavailable");
@@ -69,6 +69,18 @@ export function IntradayChartSidecar({
   const reqIdRef = useRef(0);
 
   const activeRange = interval === "1d" ? dailyRange : intradayRange;
+  const visibleTradingDays = useMemo(() => {
+    const map: Record<IntradayRange | DailyRange, number> = {
+      "1D": 1,
+      "3D": 3,
+      "5D": 5,
+      "1M": 22,
+      "3M": 63,
+      "6M": 126,
+      "1Y": 252,
+    };
+    return map[activeRange] ?? 1;
+  }, [activeRange]);
 
   const fetchCandles = useCallback(async (opts: { background?: boolean } = {}) => {
     if (!cleanSymbol) return;
@@ -239,7 +251,7 @@ export function IntradayChartSidecar({
               </span>
               <span className="font-mono tabular-nums">
                 {mergedBars.length} bars
-                {latestBar ? ` · Last ${latestBar.time}` : ""}
+                {latestBar ? ` · Last ${formatChartTimestamp(latestBar.time, interval !== "1d")}` : ""}
                 {lastFetchedAt ? ` · Synced ${lastFetchedAt} IST` : ""}
               </span>
             </div>
@@ -359,6 +371,7 @@ export function IntradayChartSidecar({
                 data={mergedBars}
                 height={520}
                 hideRangeSelector={interval !== "1d"}
+                visibleTradingDays={visibleTradingDays}
               />
             </div>
           )}

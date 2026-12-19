@@ -556,6 +556,159 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/brain/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Job */
+        post: operations["post_job_api_brain_jobs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/brain/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Job */
+        get: operations["get_job_api_brain_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/brain/menu": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Menu */
+        get: operations["get_menu_api_brain_menu_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/brain/proposals/{proposal_id}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Discard Proposal */
+        post: operations["discard_proposal_api_brain_proposals__proposal_id__discard_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/brain/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Runs */
+        get: operations["list_runs_api_brain_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/brain/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run */
+        get: operations["get_run_api_brain_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/brain/runs/{run_id}/cycles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Cycles */
+        get: operations["get_cycles_api_brain_runs__run_id__cycles_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/brain/runs/{run_id}/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run Jobs */
+        get: operations["get_run_jobs_api_brain_runs__run_id__jobs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/brain/runs/{run_id}/tried": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Tried */
+        get: operations["get_tried_api_brain_runs__run_id__tried_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/charts/workspace": {
         parameters: {
             query?: never;
@@ -590,6 +743,40 @@ export interface paths {
         post?: never;
         /** Delete Workspace */
         delete: operations["delete_workspace_api_charts_workspace__layout_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/desk/candidates/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Candidates */
+        post: operations["import_candidates_api_desk_candidates_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/desk/candidates/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh Candidates */
+        post: operations["refresh_candidates_api_desk_candidates_refresh_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -689,7 +876,8 @@ export interface paths {
         };
         /** Desk State */
         get: operations["desk_state_api_desk_state_get"];
-        put?: never;
+        /** Put Desk State */
+        put: operations["put_desk_state_api_desk_state_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -901,6 +1089,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market/depth/{instrument}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Market Depth
+         * @description Order book depth (1-30 levels; serves live cache for >5 levels when active).
+         */
+        get: operations["market_depth_api_market_depth__instrument__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/expired/candles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Market Expired Candles
+         * @description Historical candles for an expired contract key.
+         */
+        get: operations["market_expired_candles_api_market_expired_candles_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/expired/futures/{underlying}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Market Expired Futures
+         * @description Expired future contracts for an underlying and expiry date (YYYY-MM-DD).
+         */
+        get: operations["market_expired_futures_api_market_expired_futures__underlying__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/expired/options/{underlying}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Market Expired Options
+         * @description Expired option contracts for an underlying and expiry date (YYYY-MM-DD).
+         */
+        get: operations["market_expired_options_api_market_expired_options__underlying__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/fundamentals/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Market Fundamentals Batch
+         * @description Batch fundamentals with upfront field/size checks and per-instrument errors.
+         */
+        post: operations["market_fundamentals_batch_api_market_fundamentals_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/fundamentals/{instrument}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Market Fundamentals Single
+         * @description Company fundamentals with store-first caching and live LTP derivation.
+         */
+        get: operations["market_fundamentals_single_api_market_fundamentals__instrument__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/market/future-chain/{underlying}": {
         parameters: {
             query?: never;
@@ -932,6 +1240,26 @@ export interface paths {
         get: operations["indian_heatmap_api_market_heatmap_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/history/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Market History Batch
+         * @description Batch historical bars (up to 200 items) with per-item partial failure.
+         */
+        post: operations["market_history_batch_api_market_history_batch_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -971,6 +1299,46 @@ export interface paths {
          * @description Search instruments by query string.
          */
         get: operations["search_instruments_api_market_instruments_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/instruments/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Market Instrument Resolve
+         * @description Resolve a symbol or canonical instrument ID across configured brokers.
+         */
+        get: operations["market_instrument_resolve_api_market_instruments_resolve_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/live-sync/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Live Sync Status
+         * @description Status of startup historical catch-up and live 1-minute incremental sync.
+         */
+        get: operations["live_sync_status_api_market_live_sync_status_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1041,6 +1409,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market/quotes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Market Quotes
+         * @description Batch quotes for up to 500 instruments with per-instrument partial errors.
+         */
+        post: operations["market_quotes_api_market_quotes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/market/quotes/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Market Quotes Batch
+         * @description Batch quotes for up to 500 instruments, reusing fresh snapshots when available.
+         */
+        post: operations["market_quotes_batch_api_market_quotes_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/market/quotes/{instrument}": {
         parameters: {
             query?: never;
@@ -1075,6 +1483,26 @@ export interface paths {
         get: operations["get_restrictions_api_market_restrictions__exchange___symbol__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mcp Rpc
+         * @description Handle one JSON-RPC 2.0 MCP request or notification over loopback HTTP.
+         */
+        post: operations["mcp_rpc_api_mcp_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1677,6 +2105,123 @@ export interface components {
              */
             trades: unknown[];
         };
+        /** BatchFundamentalsRequest */
+        BatchFundamentalsRequest: {
+            /** Fields */
+            fields?: string | null;
+            /** Instruments */
+            instruments: string[];
+            /** Source */
+            source?: string | null;
+        };
+        /** BatchFundamentalsResponse */
+        BatchFundamentalsResponse: {
+            /** Items */
+            items: components["schemas"]["FundamentalsBatchItem"][];
+        };
+        /** BatchHistoryItem */
+        BatchHistoryItem: {
+            /** Bars */
+            bars?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Broker */
+            broker?: string | null;
+            /** Cached */
+            cached?: boolean | null;
+            /** Coverage */
+            coverage?: {
+                [key: string]: unknown;
+            } | null;
+            /** Degraded */
+            degraded?: boolean | null;
+            /** Error */
+            error?: {
+                [key: string]: unknown;
+            } | null;
+            /** Instrument */
+            instrument?: string | null;
+            /** Instrument Id */
+            instrument_id?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Timeframe */
+            timeframe?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** BatchHistoryItemRequest */
+        BatchHistoryItemRequest: {
+            /** Broker */
+            broker?: string | null;
+            /** Fill Gaps */
+            fill_gaps?: boolean | null;
+            /** From */
+            from?: number | string | null;
+            /** Instrument */
+            instrument?: string | null;
+            /** Instrument Id */
+            instrument_id?: string | null;
+            /**
+             * Source
+             * @default auto
+             */
+            source: string;
+            /**
+             * Timeframe
+             * @default 1m
+             */
+            timeframe: string;
+            /** To */
+            to?: number | string | null;
+        };
+        /** BatchHistoryRequest */
+        BatchHistoryRequest: {
+            /**
+             * Fill Gaps
+             * @default false
+             */
+            fill_gaps: boolean;
+            /** Requests */
+            requests: components["schemas"]["BatchHistoryItemRequest"][];
+        };
+        /**
+         * BatchQuotesRequest
+         * @description Batch quote request for up to 500 instruments.
+         */
+        BatchQuotesRequest: {
+            /** Broker */
+            broker?: string | null;
+            /** Instruments */
+            instruments: string[];
+            /**
+             * Max Age Seconds
+             * @default 4
+             */
+            max_age_seconds: number;
+        };
+        /**
+         * BatchQuotesResponse
+         * @description Batch quote response mapping instrument id -> MarketQuote.
+         */
+        BatchQuotesResponse: {
+            /** Count */
+            count: number;
+            /** Errors */
+            errors: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            /** Quotes */
+            quotes: {
+                [key: string]: components["schemas"]["MarketQuote"];
+            };
+            /** Ts */
+            ts: number;
+        } & {
+            [key: string]: unknown;
+        };
         /** BracketOrderRequestDto */
         BracketOrderRequestDto: {
             /** Exchange */
@@ -1863,6 +2408,45 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** CriterionDto */
+        CriterionDto: {
+            /** Name */
+            name: string;
+            /** Passed */
+            passed: boolean;
+            /** Threshold */
+            threshold: number;
+            /** Value */
+            value: number;
+        };
+        /** CycleDto */
+        CycleDto: {
+            /** Cycle Id */
+            cycle_id: string;
+            /** Drawdown */
+            drawdown: number;
+            /** Equity End */
+            equity_end: number;
+            /** Index */
+            index: number;
+            /** Proposals */
+            proposals: components["schemas"]["ProposalDto"][];
+            /** Rows */
+            rows: components["schemas"]["DiagnosticRowDto"][];
+            scorecard: components["schemas"]["Scorecard"];
+            /** Skipped By Reason */
+            skipped_by_reason: {
+                [key: string]: number;
+            };
+            /** Version */
+            version: number;
+            window: components["schemas"]["WindowDto"];
+        };
+        /** CyclesResponse */
+        CyclesResponse: {
+            /** Cycles */
+            cycles: components["schemas"]["CycleDto"][];
+        };
         /**
          * DayStateResponse
          * @description ``GET /day-state`` — trading-day machine state (or 503 when unbound).
@@ -1909,24 +2493,96 @@ export interface components {
             candidate: components["schemas"]["CandidateBody"];
             market: components["schemas"]["MarketViewBody"];
         };
+        /** DeskImportRequest */
+        DeskImportRequest: {
+            /** Catalyst Description */
+            catalyst_description?: string | null;
+            /** Catalyst Type */
+            catalyst_type?: string | null;
+            /**
+             * Orb Minutes
+             * @default 15
+             * @enum {integer}
+             */
+            orb_minutes: 15 | 30;
+            /** Sector */
+            sector?: string | null;
+            /** Source */
+            source: string;
+            /** Symbols */
+            symbols: string[];
+        };
         /** DeskProposeRequest */
         DeskProposeRequest: {
             /** Candidate Id */
             candidate_id: string;
+        };
+        /** DeskRefreshRequest */
+        DeskRefreshRequest: {
+            /** Ids */
+            ids?: string[] | null;
+        };
+        /** DeskStatePutRequest */
+        DeskStatePutRequest: {
+            /** Revision */
+            revision: number;
+            /** State */
+            state: {
+                [key: string]: unknown;
+            };
         };
         /**
          * DeskWorkspaceResponse
          * @description Hydrated desk workspace (state + re-evaluated candidates).
          */
         DeskWorkspaceResponse: {
+            /** Archived Days */
+            archived_days?: {
+                [key: string]: unknown;
+            }[];
             /** Candidates */
             candidates?: {
                 [key: string]: unknown;
             }[];
+            /** Guardrails */
+            guardrails?: {
+                [key: string]: unknown;
+            }[];
+            /** Import Errors */
+            import_errors?: {
+                [key: string]: string[];
+            };
             /** Is No Trade Day */
             is_no_trade_day?: boolean | null;
+            /** Journal Analytics */
+            journal_analytics?: {
+                [key: string]: unknown;
+            } | null;
+            /** Journal Entries */
+            journal_entries?: {
+                [key: string]: unknown;
+            }[];
+            /** Last Loss Symbol */
+            last_loss_symbol?: string | null;
+            /** News Events */
+            news_events?: unknown[];
+            /**
+             * No Trade Banner
+             * @default false
+             */
+            no_trade_banner: boolean;
             /** Passing Count */
             passing_count?: number | null;
+            /**
+             * Revenge Cooldown Active
+             * @default false
+             */
+            revenge_cooldown_active: boolean;
+            /**
+             * Revision
+             * @default 0
+             */
+            revision: number;
             /**
              * Schema Version
              * @default 1.0.0
@@ -1936,10 +2592,42 @@ export interface components {
             sectors?: {
                 [key: string]: unknown;
             }[];
+            /** Trading Day */
+            trading_day?: {
+                [key: string]: unknown;
+            } | null;
             /** Watchlist Count */
             watchlist_count?: number | null;
         } & {
             [key: string]: unknown;
+        };
+        /** DiagnosticRowDto */
+        DiagnosticRowDto: {
+            /** Avg Loss */
+            avg_loss: number | null;
+            /** Avg Win */
+            avg_win: number | null;
+            /** Bucket */
+            bucket: string;
+            /** Dimension */
+            dimension: string;
+            /** Fees */
+            fees: number;
+            /** N */
+            n: number;
+            /** Net Pnl */
+            net_pnl: number;
+            /** Wins */
+            wins: number;
+            /** Worst Mae */
+            worst_mae: number | null;
+        };
+        /** DiscardResponse */
+        DiscardResponse: {
+            /** Proposal Id */
+            proposal_id: string;
+            /** Status */
+            status: string;
         };
         /** EntityOut */
         EntityOut: {
@@ -1978,6 +2666,100 @@ export interface components {
             revision: number;
             /** Updated At */
             updated_at?: string | null;
+        };
+        /** EquityPoint */
+        EquityPoint: {
+            /** Time */
+            time: number;
+            /** Value */
+            value: number;
+        };
+        /** ExpiredCandlesResponse */
+        ExpiredCandlesResponse: {
+            /** Broker */
+            broker: string;
+            /** Candles */
+            candles: {
+                [key: string]: unknown;
+            }[];
+            /** From */
+            from: string;
+            /** Interval */
+            interval: string;
+            /** Key */
+            key: string;
+            /** To */
+            to: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ExpiredContractsResponse */
+        ExpiredContractsResponse: {
+            /** Broker */
+            broker: string;
+            /** Contracts */
+            contracts: {
+                [key: string]: unknown;
+            }[];
+            /** Expiry */
+            expiry: string;
+            /** Kind */
+            kind: string;
+            /** Underlying */
+            underlying: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** FinalReportDto */
+        FinalReportDto: {
+            /** Criteria */
+            criteria: components["schemas"]["CriterionDto"][];
+            /** Passed */
+            passed: boolean;
+        };
+        /** FundamentalsBatchItem */
+        FundamentalsBatchItem: {
+            /** Error */
+            error?: {
+                [key: string]: unknown;
+            } | null;
+            /** Fields */
+            fields?: {
+                [key: string]: unknown;
+            } | null;
+            /** Instrument */
+            instrument: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** FundamentalsResponse */
+        FundamentalsResponse: {
+            /**
+             * Cached
+             * @default false
+             */
+            cached: boolean;
+            /** Coverage */
+            coverage?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Degraded
+             * @default false
+             */
+            degraded: boolean;
+            /** Derived */
+            derived?: {
+                [key: string]: unknown;
+            } | null;
+            /** Fields */
+            fields: {
+                [key: string]: unknown;
+            };
+            /** Instrument */
+            instrument: string;
+        } & {
+            [key: string]: unknown;
         };
         /**
          * FutureChainResponse
@@ -2047,6 +2829,17 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HardRailsDto */
+        HardRailsDto: {
+            /** Capital */
+            capital: number;
+            /** Costs */
+            costs: string;
+            /** Max Drawdown */
+            max_drawdown: number;
+            /** Square Off */
+            square_off: string;
         };
         /** HealthResponse */
         HealthResponse: {
@@ -2173,6 +2966,47 @@ export interface components {
              * @default 1.0.0
              */
             schema_version: string;
+        };
+        /** JobAccepted */
+        JobAccepted: {
+            /** Job Id */
+            job_id: string;
+        };
+        /** JobDto */
+        JobDto: {
+            /** Created At */
+            created_at: string;
+            /** Error */
+            error: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Job Id */
+            job_id: string;
+            /** Kind */
+            kind: string;
+            /** Run Id */
+            run_id: string | null;
+            /** State */
+            state: string;
+        };
+        /** JobRequest */
+        JobRequest: {
+            /** Kind */
+            kind: string;
+            /**
+             * Payload
+             * @default {}
+             */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Run Id */
+            run_id?: string | null;
+        };
+        /** JobsResponse */
+        JobsResponse: {
+            /** Jobs */
+            jobs: components["schemas"]["JobDto"][];
         };
         /** KeyState */
         KeyState: {
@@ -2896,6 +3730,89 @@ export interface components {
              */
             action: "arm" | "disarm";
         };
+        /**
+         * LiveSyncStatusResponse
+         * @description Status of startup catch-up and live 1-minute incremental sync.
+         */
+        LiveSyncStatusResponse: {
+            /**
+             * Bars Pending
+             * @default 0
+             */
+            bars_pending: number;
+            /**
+             * Bars Rejected
+             * @default 0
+             */
+            bars_rejected: number;
+            /**
+             * Bars Skipped Incomplete
+             * @default 0
+             */
+            bars_skipped_incomplete: number;
+            /**
+             * Bars Written Total
+             * @default 0
+             */
+            bars_written_total: number;
+            /** Broker */
+            broker?: string | null;
+            /** Catchup Cutoff Ist */
+            catchup_cutoff_ist?: string | null;
+            /** Catchup Error */
+            catchup_error?: string | null;
+            /** Catchup Finished At */
+            catchup_finished_at?: string | null;
+            /**
+             * Catchup In Progress
+             * @default false
+             */
+            catchup_in_progress: boolean;
+            /** Catchup Report */
+            catchup_report?: {
+                [key: string]: unknown;
+            } | null;
+            /** Catchup Retry At */
+            catchup_retry_at?: string | null;
+            /** Catchup Started At */
+            catchup_started_at?: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Last Bar Minute */
+            last_bar_minute?: string | null;
+            /** Last Error */
+            last_error?: string | null;
+            /**
+             * Last Quote Count
+             * @default 0
+             */
+            last_quote_count: number;
+            /**
+             * Last Quote Error Count
+             * @default 0
+             */
+            last_quote_error_count: number;
+            /** Last Quote Poll At */
+            last_quote_poll_at?: string | null;
+            /**
+             * Poll Interval S
+             * @default 5
+             */
+            poll_interval_s: number;
+            /** Quote Error */
+            quote_error?: string | null;
+            /** State */
+            state: string;
+            /**
+             * Universe Count
+             * @default 0
+             */
+            universe_count: number;
+            /** Write Error */
+            write_error?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** LlmSettingsIn */
         LlmSettingsIn: {
             /** Api Key */
@@ -2924,6 +3841,30 @@ export interface components {
             error?: string | null;
             /** Ok */
             ok: boolean;
+        };
+        /** MarketDepthResponse */
+        MarketDepthResponse: {
+            /** Asks */
+            asks: (number | null)[][];
+            /** Bids */
+            bids: (number | null)[][];
+            /** Broker */
+            broker?: string | null;
+            /**
+             * Degraded
+             * @default false
+             */
+            degraded: boolean;
+            /** Delivered Levels */
+            delivered_levels: number;
+            /** Instrument */
+            instrument: string;
+            /** Requested Levels */
+            requested_levels: number;
+            /** Source */
+            source: string;
+            /** Ts */
+            ts?: number | null;
         };
         /**
          * MarketHistory
@@ -3053,6 +3994,32 @@ export interface components {
             day_change_pct: number;
             /** Price */
             price: number;
+        };
+        /** MenuFieldDto */
+        MenuFieldDto: {
+            /** Choices */
+            choices: string[];
+            /** High */
+            high: number | null;
+            /** Kind */
+            kind: string;
+            /** Low */
+            low: number | null;
+            /** Off Allowed */
+            off_allowed: boolean;
+        };
+        /** MenuResponse */
+        MenuResponse: {
+            /** Grids */
+            grids: {
+                [key: string]: {
+                    [key: string]: unknown[];
+                };
+            };
+            /** Menu */
+            menu: {
+                [key: string]: components["schemas"]["MenuFieldDto"];
+            };
         };
         /** MessageIn */
         MessageIn: {
@@ -3444,6 +4411,26 @@ export interface components {
              */
             schema_version: string;
         };
+        /** ProposalDto */
+        ProposalDto: {
+            /** Diagnosis */
+            diagnosis: string;
+            /** Diff */
+            diff: {
+                [key: string]: unknown;
+            } | null;
+            /** Hypothesis */
+            hypothesis: string;
+            /** Proposal Id */
+            proposal_id: string;
+            /** Reason */
+            reason: string;
+            /** Source */
+            source: string;
+            /** Status */
+            status: string;
+            trial: components["schemas"]["TrialDto"] | null;
+        };
         /** ProposalResponse */
         ProposalResponse: {
             /** Candidate Id */
@@ -3473,6 +4460,24 @@ export interface components {
             models: components["schemas"]["ModelEntry"][];
             /** Provider */
             provider: string;
+        };
+        /** QuotesRequest */
+        QuotesRequest: {
+            /** Instruments */
+            instruments: string[];
+        };
+        /** QuotesResponse */
+        QuotesResponse: {
+            /** Errors */
+            errors: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            /** Quotes */
+            quotes: {
+                [key: string]: components["schemas"]["MarketQuote"];
+            };
         };
         /** ReportCreatedOut */
         ReportCreatedOut: {
@@ -3804,6 +4809,37 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** ResolvedInstrumentResponse */
+        ResolvedInstrumentResponse: {
+            /** Asset Class */
+            asset_class: string;
+            /** Brokers */
+            brokers: string[];
+            /** Exchange */
+            exchange: string;
+            /** Expiry */
+            expiry?: string | null;
+            /** Instrument Id */
+            instrument_id: string;
+            /** Lot Sizes */
+            lot_sizes?: {
+                [key: string]: number | null;
+            } | null;
+            /** Per Broker */
+            per_broker: {
+                [key: string]: string | null;
+            };
+            /** Right */
+            right?: string | null;
+            /** Strike */
+            strike?: string | null;
+            /** Symbol */
+            symbol: string;
+            /** Tick Size */
+            tick_size?: number | null;
+        } & {
+            [key: string]: unknown;
+        };
         /**
          * RestrictionsResponse
          * @description ``GET /api/intraday/restrictions/{exchange}:{symbol}`` — restriction
@@ -3837,6 +4873,87 @@ export interface components {
             /** Ticksize */
             tickSize?: number | null;
         };
+        /**
+         * RuleSetDto
+         * @description ``RuleSet.to_dict()``: its decimals travel as strings, as the ledger stores them.
+         */
+        RuleSetDto: {
+            /** Entry Window */
+            entry_window: string[];
+            /** Gap Max Pct */
+            gap_max_pct: string | null;
+            /** Loss Cooldown Bars */
+            loss_cooldown_bars: number;
+            /** Min Rel Volume */
+            min_rel_volume: string | null;
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /** Regime Filter */
+            regime_filter: string;
+            /** Risk Fraction */
+            risk_fraction: string;
+            /** Side */
+            side: string;
+            /** Strategy Id */
+            strategy_id: string;
+            /** Time Exit Bars */
+            time_exit_bars: number;
+            /** Version */
+            version: number;
+            /** Vwap Side */
+            vwap_side: string;
+        };
+        /** RunConfigDto */
+        RunConfigDto: {
+            /** End */
+            end: string;
+            /** Holdout Days */
+            holdout_days: number;
+            /** Max Proposals */
+            max_proposals: number;
+            /** Min Round Trips */
+            min_round_trips: number;
+            /** Slice Days */
+            slice_days: number;
+            /** Start */
+            start: string;
+            /** Symbols */
+            symbols: string[];
+            /** Timeframe */
+            timeframe: string;
+            /** Train Days */
+            train_days: number;
+        };
+        /** RunDetail */
+        RunDetail: {
+            config: components["schemas"]["RunConfigDto"];
+            /** Equity */
+            equity: components["schemas"]["EquityPoint"][];
+            /** Error */
+            error: string | null;
+            final_report: components["schemas"]["FinalReportDto"] | null;
+            /** Finished At */
+            finished_at: number | null;
+            hard_rails: components["schemas"]["HardRailsDto"];
+            /** Holdout Used */
+            holdout_used: boolean;
+            /** Run Id */
+            run_id: string;
+            /** Started At */
+            started_at: number;
+            /** State */
+            state: string;
+            /** Strategy Id */
+            strategy_id: string;
+            /** Survivorship Note */
+            survivorship_note: string;
+            /** Versions */
+            versions: components["schemas"]["VersionDto"][];
+            /** Wall Seconds */
+            wall_seconds: number | null;
+        };
         /** RunOut */
         RunOut: {
             /** Args */
@@ -3862,6 +4979,25 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** RunSummary */
+        RunSummary: {
+            /** Current Version */
+            current_version: number;
+            /** Cycles */
+            cycles: number;
+            /** Error */
+            error: string | null;
+            /** Promotable */
+            promotable: boolean;
+            /** Run Id */
+            run_id: string;
+            /** Started At */
+            started_at: number;
+            /** State */
+            state: string;
+            /** Strategy Id */
+            strategy_id: string;
+        };
         /** RunSummaryOut */
         RunSummaryOut: {
             /** Args */
@@ -3872,6 +5008,11 @@ export interface components {
             created_at: string;
             /** Run Id */
             run_id: string;
+        };
+        /** RunsResponse */
+        RunsResponse: {
+            /** Runs */
+            runs: components["schemas"]["RunSummary"][];
         };
         /**
          * SafetyKillSwitchResponse
@@ -3997,6 +5138,23 @@ export interface components {
             schema_version: string;
             /** Window Days */
             window_days: number;
+        };
+        /** Scorecard */
+        Scorecard: {
+            /** Expectancy */
+            expectancy: number | null;
+            /** Fees */
+            fees: number | null;
+            /** Max Drawdown Pct */
+            max_drawdown_pct: number | null;
+            /** Net Pnl */
+            net_pnl: number | null;
+            /** Profit Factor */
+            profit_factor: number | null;
+            /** Round Trips */
+            round_trips: number;
+            /** Win Rate */
+            win_rate: number | null;
         };
         /**
          * SearchResultItem
@@ -4173,6 +5331,35 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
+        /** TrialDto */
+        TrialDto: {
+            scorecard: components["schemas"]["Scorecard"];
+            /** Sharpe */
+            sharpe: number;
+            stress_scorecard: components["schemas"]["Scorecard"];
+        };
+        /** TriedDto */
+        TriedDto: {
+            /** Cycle */
+            cycle: number | null;
+            /** Diff */
+            diff: {
+                [key: string]: unknown;
+            } | null;
+            /** Net Pnl */
+            net_pnl: number | null;
+            /** Reason */
+            reason: string;
+            /** Rule Hash */
+            rule_hash: string;
+            /** Status */
+            status: string;
+        };
+        /** TriedResponse */
+        TriedResponse: {
+            /** Tried */
+            tried: components["schemas"]["TriedDto"][];
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -4185,6 +5372,14 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** VersionDto */
+        VersionDto: {
+            /** Rule Hash */
+            rule_hash: string;
+            rule_set: components["schemas"]["RuleSetDto"];
+            /** Version */
+            version: number;
         };
         /** VolSurfaceDiagnosticsRequest */
         VolSurfaceDiagnosticsRequest: {
@@ -4267,6 +5462,13 @@ export interface components {
             strikes?: number[] | null;
         } & {
             [key: string]: unknown;
+        };
+        /** WindowDto */
+        WindowDto: {
+            /** End */
+            end: string;
+            /** Start */
+            start: string;
         };
         /** WorkspaceDetail */
         WorkspaceDetail: {
@@ -5269,6 +6471,265 @@ export interface operations {
             };
         };
     };
+    post_job_api_brain_jobs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JobRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_job_api_brain_jobs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDto"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_menu_api_brain_menu_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MenuResponse"];
+                };
+            };
+        };
+    };
+    discard_proposal_api_brain_proposals__proposal_id__discard_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscardResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_runs_api_brain_runs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunsResponse"];
+                };
+            };
+        };
+    };
+    get_run_api_brain_runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_cycles_api_brain_runs__run_id__cycles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CyclesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_jobs_api_brain_runs__run_id__jobs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_tried_api_brain_runs__run_id__tried_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_workspaces_api_charts_workspace_get: {
         parameters: {
             query?: never;
@@ -5372,6 +6833,72 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_candidates_api_desk_candidates_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeskImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeskWorkspaceResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_candidates_api_desk_candidates_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeskRefreshRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeskWorkspaceResponse"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -5563,6 +7090,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeskWorkspaceResponse"];
+                };
+            };
+        };
+    };
+    put_desk_state_api_desk_state_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeskStatePutRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeskWorkspaceResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -5950,6 +7510,211 @@ export interface operations {
             };
         };
     };
+    market_depth_api_market_depth__instrument__get: {
+        parameters: {
+            query?: {
+                levels?: number;
+                broker?: string | null;
+            };
+            header?: never;
+            path: {
+                instrument: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketDepthResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    market_expired_candles_api_market_expired_candles_get: {
+        parameters: {
+            query: {
+                key: string;
+                interval?: string;
+                from?: string | null;
+                to?: string | null;
+                broker?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpiredCandlesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    market_expired_futures_api_market_expired_futures__underlying__get: {
+        parameters: {
+            query: {
+                expiry: string;
+                broker?: string | null;
+            };
+            header?: never;
+            path: {
+                underlying: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpiredContractsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    market_expired_options_api_market_expired_options__underlying__get: {
+        parameters: {
+            query: {
+                expiry: string;
+                broker?: string | null;
+            };
+            header?: never;
+            path: {
+                underlying: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpiredContractsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    market_fundamentals_batch_api_market_fundamentals_batch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchFundamentalsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchFundamentalsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    market_fundamentals_single_api_market_fundamentals__instrument__get: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                fields?: string | null;
+                refresh?: boolean;
+            };
+            header?: never;
+            path: {
+                instrument: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FundamentalsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_future_chain_api_market_future_chain__underlying__get: {
         parameters: {
             query?: never;
@@ -6001,6 +7766,39 @@ export interface operations {
             };
         };
     };
+    market_history_batch_api_market_history_batch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchHistoryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchHistoryItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     market_history_api_market_history__instrument__get: {
         parameters: {
             query?: {
@@ -6010,6 +7808,8 @@ export interface operations {
                 /** @description epoch ms; default now */
                 to?: number | null;
                 source?: string;
+                broker?: string | null;
+                fill_gaps?: boolean;
             };
             header?: never;
             path: {
@@ -6066,6 +7866,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    market_instrument_resolve_api_market_instruments_resolve_get: {
+        parameters: {
+            query: {
+                q: string;
+                asset_class?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolvedInstrumentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    live_sync_status_api_market_live_sync_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveSyncStatusResponse"];
                 };
             };
         };
@@ -6169,9 +8021,80 @@ export interface operations {
             };
         };
     };
-    market_quote_api_market_quotes__instrument__get: {
+    market_quotes_api_market_quotes_post: {
+        parameters: {
+            query?: {
+                broker?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuotesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    market_quotes_batch_api_market_quotes_batch_post: {
         parameters: {
             query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchQuotesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchQuotesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    market_quote_api_market_quotes__instrument__get: {
+        parameters: {
+            query?: {
+                broker?: string | null;
+                allow_stale?: boolean;
+            };
             header?: never;
             path: {
                 instrument: string;
@@ -6228,6 +8151,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mcp_rpc_api_mcp_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };

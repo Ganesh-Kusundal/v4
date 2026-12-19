@@ -1445,7 +1445,18 @@ export const api = {
   getSectorHeatmap: () => getJson<Record<string, unknown>>("/api/market/heatmap"),
   getLakeBreadth: (body: S["LakeBreadthRequest"]) =>
     postJson<Record<string, unknown>>("/api/lake/breadth", body),
-  runIntradayScreener: () => postJson<Record<string, unknown>>("/api/lake/intraday-screener", {}),
+  runIntradayScreener: (params: { limit?: number; min_price?: number; min_avg_volume?: number } = { limit: 500 }) =>
+    postJson<Record<string, unknown>>("/api/lake/intraday-screener", params),
+  getBatchQuotes: (instruments: string[], maxAgeSeconds = 4) =>
+    postJson<{
+      quotes: Record<string, Record<string, unknown>>;
+      errors: Record<string, { code?: string; message?: string }>;
+      count: number;
+      ts: number;
+    }>("/api/market/quotes/batch", {
+      instruments,
+      max_age_seconds: maxAgeSeconds,
+    }),
 
   /* desk confirm (chat proposal -> core desk proposal confirm) */
   confirmOrderProposal: async (proposal: ChatOrderProposal | string) => {

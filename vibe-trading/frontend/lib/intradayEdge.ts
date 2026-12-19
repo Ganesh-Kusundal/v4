@@ -799,30 +799,51 @@ export async function fetchIndianScreener(): Promise<IndianScreenerResponse> {
       nifty50: bench(benchmarks.nifty50),
       sensex: bench(benchmarks.sensex),
     },
-    items: rows.map((r) => ({
-      symbol: wireStr(r.symbol),
-      yahooSymbol: wireStr(r.symbol),
-      name: wireStr(r.name ?? r.symbol),
-      sector: wireStr(r.sector),
-      exchange: "NSE",
-      currency: "INR",
-      lastPrice: wireNum(r.lastPrice ?? r.last_price ?? r.last_close ?? r.close),
-      formattedPrice: "",
-      prevClose: wireNum(r.prevClose ?? r.prev_close),
-      dayChangePct: typeof r.dayChangePct === "number" ? r.dayChangePct : typeof r.day_change_pct === "number" ? r.day_change_pct : 0,
-      gapPct: 0,
-      avgDailyVolume: wireNum(r.avgDailyVolume ?? r.avg_daily_volume),
-      latestVolume: wireNum(r.latestVolume ?? r.volume),
-      volumeRatio: wireNum(r.volumeRatio ?? r.volume_ratio),
-      paceRatio: null,
-      paceMethod: null,
-      atr14: wireNum(r.atr14),
-      atrPctOfPrice: wireNum(r.atrPctOfPrice ?? r.atr_pct_of_price ?? r.atr_pct),
-      beta: r.beta === null || r.beta === undefined ? null : wireNum(r.beta),
-      near52WeekExtreme: r.near52WeekExtreme === true || r.near_52_week_extreme === true,
-      bucket: (wireStr(r.bucket) || "Top Gainers") as IndianScreenerItem["bucket"],
-      source: wireStr(r.source) || wireStr(wire.source),
-    })),
+    items: rows.map((r) => {
+      const dayChangePct = typeof r.dayChangePct === "number" ? r.dayChangePct : typeof r.day_change_pct === "number" ? r.day_change_pct : 0;
+      const gapPct = typeof r.gapPct === "number" ? r.gapPct : typeof r.gap_pct === "number" ? r.gap_pct : 0;
+      const volumeRatio = wireNum(r.volumeRatio ?? r.volume_ratio);
+      const near52WeekExtreme =
+        r.near52WeekExtreme === true ||
+        r.near_52_week_extreme === true ||
+        r.near_52w_extreme === true;
+      const rawBucket = wireStr(r.bucket);
+      const derivedBucket: IndianScreenerItem["bucket"] = rawBucket
+        ? (rawBucket as IndianScreenerItem["bucket"])
+        : volumeRatio >= 2
+          ? "Volume Shockers"
+          : Math.abs(gapPct) >= 1
+            ? "Gap-Up / Gap-Down"
+            : near52WeekExtreme
+              ? "52W High / Low"
+              : dayChangePct < 0
+                ? "Top Losers"
+                : "Top Gainers";
+      return {
+        symbol: wireStr(r.symbol),
+        yahooSymbol: wireStr(r.symbol),
+        name: wireStr(r.name ?? r.symbol),
+        sector: wireStr(r.sector),
+        exchange: "NSE",
+        currency: "INR",
+        lastPrice: wireNum(r.lastPrice ?? r.last_price ?? r.last_close ?? r.close),
+        formattedPrice: "",
+        prevClose: wireNum(r.prevClose ?? r.prev_close),
+        dayChangePct,
+        gapPct,
+        avgDailyVolume: wireNum(r.avgDailyVolume ?? r.avg_daily_volume),
+        latestVolume: wireNum(r.latestVolume ?? r.volume),
+        volumeRatio,
+        paceRatio: null,
+        paceMethod: null,
+        atr14: wireNum(r.atr14),
+        atrPctOfPrice: wireNum(r.atrPctOfPrice ?? r.atr_pct_of_price ?? r.atr_pct),
+        beta: r.beta === null || r.beta === undefined ? null : wireNum(r.beta),
+        near52WeekExtreme,
+        bucket: derivedBucket,
+        source: wireStr(r.source) || wireStr(wire.source),
+      };
+    }),
   };
 }
 
