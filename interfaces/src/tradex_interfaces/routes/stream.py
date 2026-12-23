@@ -301,6 +301,7 @@ class _WsClientSession:
         log.info("stream opened client=%s resumed=%s", self.stream.holder, not stream_created)
         if self.registry is not None:
             self.registry.acquire()
+            self._publish_client_gauge()
         # Registry-owned selection + queues + shared cells (T1): producers built
         # for this stream enqueue here across reattachments during the grace.
         self.wanted = self.stream.wanted
@@ -540,6 +541,12 @@ class _WsClientSession:
                 stream_store.detach(self.stream)
             except Exception:  # pragma: no cover – defensive
                 log.exception("stream detach failed")
+            self._publish_client_gauge()
+
+    def _publish_client_gauge(self) -> None:
+        metrics = getattr(self.session, "metrics", None)
+        if metrics is not None and self.registry is not None:
+            metrics.gauge("stream_clients").set(self.registry.connection_count)
 
     def _track_drop(self, n: int) -> int:
         if n > 0 and self._drops_counter is not None:

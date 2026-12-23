@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from tradex_interfaces.fastapi_app import create_app
 from tradex_interfaces.routes import stream as stream_module
 from tradex_market_data.feed.service import MarketFeed
+from tradex_runtime.metrics import MetricsRegistry
 
 from interfaces.tests.test_stream_registry_resume import _publish_quote, _read_until
 from runtime.tests.test_market_feed import _FakeBroker, _make
@@ -138,18 +139,22 @@ def test_clients_are_told_when_depth_stops(monkeypatch) -> None:
 
 def test_log_names_the_client(caplog) -> None:
     app, _ = _feed_app(grace=0.05)
+    app.state.session.metrics = metrics = MetricsRegistry()
     with caplog.at_level("INFO"), TestClient(app) as client:
         with client.websocket_connect("/api/stream?stream=orderflow-book") as ws:
             _subscribe(ws, "30")
+            assert metrics.get("stream_clients") == 1
             ws.send_json({"type": "unsubscribe", "instruments": ["NSE:RELIANCE"]})
             _read_until(ws, lambda f: f["type"] == "unsubscribed")
         time.sleep(0.4)
+    assert metrics.get("stream_clients") == 0
     for event in ("opened", "subscribed", "unsubscribed", "detached", "released"):
         assert f"stream {event} client=orderflow-book" in caplog.text
 
 
 def test_takeover_is_logged_and_the_old_socket_does_not_detach(caplog) -> None:
     app, _ = _feed_app()
+    app.state.session.metrics = metrics = MetricsRegistry()
     with caplog.at_level("INFO"), TestClient(app) as client:
         with client.websocket_connect("/api/stream?stream=a") as old:
             _subscribe(old, "off")
@@ -160,3 +165,4 @@ def test_takeover_is_logged_and_the_old_socket_does_not_detach(caplog) -> None:
                 assert "stream superseded client=a#" in caplog.text
                 assert "resumed=True" in caplog.text
                 assert "stream detached" not in caplog.text
+                assert metrics.get("stream_clients") == 1

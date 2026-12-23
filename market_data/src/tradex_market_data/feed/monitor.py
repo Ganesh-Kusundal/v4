@@ -336,6 +336,13 @@ class FeedStaleMonitor:
         )
         self._metrics.gauge("feed_state").set(_STATE_CODES.get(str(state), -1.0))
         self._metrics.gauge("feed_generation").set(float(snapshot["generation"] or 0))
+        streams = getattr(self._feed, "subscription_count", None)
+        if streams is None:  # no feed, or one that only reports health
+            return
+        self._metrics.gauge("feed_broker_streams").set(streams)
+        subscribed = self._metrics.gauge("feed_subscribed_instruments")
+        subscribed.set(len(self._feed.instruments), channel="quote")
+        subscribed.set(self._feed.depth_instrument_count, channel="depth")
 
     def _notify_status(self) -> None:
         if self._on_status is None:

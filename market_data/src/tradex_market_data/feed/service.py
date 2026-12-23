@@ -293,6 +293,11 @@ class FeedService:
         """Number of active broker stream subscriptions (0-2)."""
         return int(self._quote_sub is not None) + int(self._depth_sub is not None)
 
+    @property
+    def depth_instrument_count(self) -> int:
+        """Instruments on the depth stream."""
+        return len(self._depth_instruments)
+
     def set_recovery(self, recovery: Any) -> None:
         """Wire the fail-closed reconnect recovery coordinator.
 

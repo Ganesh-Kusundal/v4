@@ -14,6 +14,7 @@ from tradex_domain.errors import CapabilityNotSupportedError
 from tradex_domain.instruments import Equity, Index, Instrument
 from tradex_domain.market import Depth, Quote
 from tradex_domain.value_objects import Price, Quantity
+from tradex_market_data.feed.monitor import FeedStaleMonitor
 from tradex_market_data.feed.service import FeedRegistry, MarketFeed
 from tradex_reactive.bus import ReactiveBus
 from tradex_runtime.metrics import MetricsRegistry
@@ -1135,3 +1136,14 @@ class TestStreamFailover:
         b.subscribe_quotes = refuse  # type: ignore[method-assign]
         feed.check_stale()
         assert feed.source == "dhan" and a.unsubscribed == []
+
+
+def test_monitor_publishes_stream_gauges() -> None:
+    metrics = MetricsRegistry()
+    feed, _, _ = _make(_FakeBroker(has_depth_30=True))
+    feed.subscribe([_reliance(), _tcs()])
+    feed.subscribe([_reliance()], depth="30")
+    FeedStaleMonitor(feed, metrics=metrics).poll_once()
+    assert metrics.get("feed_broker_streams") == 2
+    assert metrics.get("feed_subscribed_instruments", channel="quote") == 2
+    assert metrics.get("feed_subscribed_instruments", channel="depth") == 1
