@@ -1337,7 +1337,11 @@ class _WsClientSession:
                     # Asking one by one would only deepen the limit.
                     log.warning("snapshot quotes skipped: %s", type(exc).__name__)
                     return []
-                except Exception:  # noqa: BLE001 — no batch support: ask singly
+                except Exception as exc:  # noqa: BLE001 — any other failure: ask singly
+                    if not isinstance(exc, CapabilityNotSupportedError):
+                        log.warning(
+                            "snapshot batch failed, asking singly: %s", type(exc).__name__
+                        )
                     quotes = {}
                 for inst in chunk:
                     quote = quotes.get(inst.instrument_id)

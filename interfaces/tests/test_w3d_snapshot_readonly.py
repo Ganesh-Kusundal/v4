@@ -19,7 +19,11 @@ import pytest
 from fastapi.testclient import TestClient
 from tradex_brokers.paper.adapter import PaperBroker
 from tradex_domain import BrokerId
-from tradex_domain.errors import BudgetExhaustedError, RateLimitError
+from tradex_domain.errors import (
+    BudgetExhaustedError,
+    CapabilityNotSupportedError,
+    RateLimitError,
+)
 from tradex_domain.instruments import Equity
 from tradex_domain.market import Quote
 from tradex_domain.value_objects import Price
@@ -143,11 +147,22 @@ def test_snapshot_asks_singly_only_for_what_the_batch_left_out() -> None:
     assert len(sent) == 3
 
 
-def test_snapshot_without_batch_support_asks_one_by_one() -> None:
-    broker = _BatchBroker(error=NotImplementedError())
+@pytest.mark.parametrize(
+    ("error", "logged"),
+    [
+        (CapabilityNotSupportedError("secret-token"), 0),
+        (ConnectionError("secret-token"), 1),
+    ],
+)
+def test_failed_batch_asks_one_by_one(error: Exception, logged: int, caplog) -> None:
+    broker = _BatchBroker(error=error)
     sent = _run_snapshot(broker, 3)
     assert broker.quote_calls == 3
     assert len(sent) == 3
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == logged
+    assert all("ConnectionError" in w for w in warnings)
+    assert "secret-token" not in caplog.text
 
 
 @pytest.mark.parametrize("error", [RateLimitError("x"), BudgetExhaustedError("x")])

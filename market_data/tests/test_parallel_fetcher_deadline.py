@@ -7,6 +7,7 @@ the attribute, and the deadline was lost in exactly those tests.
 
 from __future__ import annotations
 
+import logging
 import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -72,7 +73,10 @@ def _fetch(broker: _BudgetBroker, days: int = 1, deadline: float | None = None):
 
 # 1 day goes to the broker directly; 45 days are chunked and stitched.
 @pytest.mark.parametrize("days", [1, 45])
-def test_history_waits_for_the_budget_then_succeeds(slept, monkeypatch, days) -> None:
+def test_history_waits_for_the_budget_then_succeeds(
+    slept, monkeypatch, caplog, days
+) -> None:
+    caplog.set_level(logging.INFO, logger=parallel_fetcher.__name__)
     monkeypatch.setattr(
         parallel_fetcher, "HistoricalSeries", lambda **kw: SimpleNamespace(**kw)
     )
@@ -81,6 +85,9 @@ def test_history_waits_for_the_budget_then_succeeds(slept, monkeypatch, days) ->
     assert slept == [45.8]
     assert "NSE:RELIANCE" in results
     assert errors == []
+    waits = [m for m in caplog.messages if "NSE:RELIANCE" in m and "45.8" in m]
+    assert len(waits) == len(slept)
+    assert "spent" not in caplog.text
 
 
 @pytest.mark.parametrize(

@@ -463,6 +463,8 @@ class LiveMarketSyncer:
         self._retry_symbols: set[str] | None = set()
         self._full_run_at: datetime | None = None
         self._large_run_at: datetime | None = None
+        # Put back when the sync lock refuses a large run: it made no call.
+        self._prev_large_run_at: datetime | None = None
         self._catchup_error: str | None = None
         self._quote_error: str | None = None
         self._write_error: str | None = None
@@ -639,7 +641,8 @@ class LiveMarketSyncer:
             )
         ]
 
-    def _write_unstored(self, df: pd.DataFrame) -> int:
+    def _write_unstored(self, df: pd.DataFrame) -> int | None:
+        """Write what the lake lacks after a refusal. None when that failed too."""
         try:
             rest = self._drop_stored(df)
             if rest.empty or len(rest) == len(df):
@@ -647,7 +650,7 @@ class LiveMarketSyncer:
             return int(self._store.upsert(rest, conflict=CONFLICT_REJECT))
         except Exception as exc:  # noqa: BLE001 — the refusal is already reported
             log.warning("live_sync: could not write bars beside conflict: %s", exc)
-            return 0
+            return None
 
     def _start_catchup(
         self, now_ist: datetime, symbols: set[str] | None = None
@@ -759,6 +762,7 @@ class LiveMarketSyncer:
                 if retry_at is None:
                     end = repair_end
             if self._is_large(symbols):
+                self._prev_large_run_at = self._large_run_at
                 self._large_run_at = now_ist
         self._start_catchup(end, symbols)
 
@@ -866,6 +870,8 @@ class LiveMarketSyncer:
                 self._catchup_finished_at = finished.isoformat()
                 self._catchup_retry_at = retry_at
                 self._retry_symbols = symbols
+                if self._is_large(symbols):
+                    self._large_run_at = self._prev_large_run_at
                 self._catchup_error = f"sync_locked: {exc}"
             log.warning("live_sync: startup catch-up locked (%s)", exc)
         except Exception as exc:  # noqa: BLE001 — keep polling alive
@@ -1004,6 +1010,10 @@ class LiveMarketSyncer:
         except ConflictingObservationError as exc:
             report = exc.report
             accepted = int(report.rows_written) or self._write_unstored(df)
+            if accepted is None:  # retried: no row is written or refused yet
+                with self._lock:
+                    self._write_error = "bar_flush_failed: conflict"
+                return False
             rejected = int(report.conflicts) + int(report.rejected)
             latest_ts = pd.to_datetime(df["timestamp"]).max()
             with self._lock:
@@ -1126,6 +1136,7 @@ class LiveMarketSyncer:
         with self._lock:
             self._full_run_at = boot_ist
             if self._is_large(None):
+                self._prev_large_run_at = self._large_run_at
                 self._large_run_at = boot_ist
         self._start_catchup(boot_ist)
         session_day = boot_ist.date()

@@ -1710,6 +1710,72 @@ def test_history_write_racing_a_live_flush_loses_nothing(tmp_path):
     assert _closes(store) == {"09:20": 2500.0, "09:21": 2502.0}
 
 
+def test_second_history_write_during_the_rescue_loses_nothing(tmp_path):
+    from datetime import timedelta
+
+    from tradex_market_data.parquet_storage import ParquetStorage
+
+    store = ParquetStorage(tmp_path)
+    real_upsert = store.upsert
+    history = [{**_live_bar(20, 2500.0), "symbol": s} for s in ("A", "B")]
+
+    def history_first(df, **kwargs):
+        if history:
+            bar = history.pop(0)
+            del bar["provisional"], bar["source"]
+            real_upsert(pd.DataFrame([bar]))
+        return real_upsert(df, **kwargs)
+
+    store.upsert = history_first
+    now = [datetime(2026, 12, 16, 10, 0, tzinfo=IST)]
+    syncer = _flush_syncer(store, now)
+
+    syncer._submit_flush([
+        {**_live_bar(minute, 2600.0), "symbol": s} for s in "ABCD" for minute in (20, 21)
+    ])
+    status = syncer.status()
+    assert history == []
+    assert (status["bars_pending"], status["bars_rejected"]) == (8, 0)
+    assert status["bars_written_total"] == 0
+
+    now[0] += timedelta(seconds=6)
+    syncer._kick_flush()
+
+    df = store.read(
+        symbols=list("ABCD"), start=datetime(2026, 12, 16),
+        end=datetime(2026, 12, 17), timeframe="1m",
+    )
+    closes = {
+        (s, ts.minute): close
+        for s, ts, close in zip(df["symbol"], df["timestamp"], df["close"], strict=True)
+    }
+    expected = {(s, minute): 2600.0 for s in "ABCD" for minute in (20, 21)}
+    assert closes == {**expected, ("A", 20): 2500.0, ("B", 20): 2500.0}
+    status = syncer.status()
+    assert (status["bars_pending"], status["bars_rejected"]) == (0, 0)
+    assert status["bars_written_total"] == 6
+    assert status["write_error"] is None
+
+
+def test_batch_queued_during_a_write_is_written_once():
+    store = MagicMock()
+    syncer = _flush_syncer(store, [datetime(2026, 12, 16, 10, 0, tzinfo=IST)])
+    written = []
+
+    def upsert(df, conflict):
+        if not written:
+            syncer._submit_flush([_live_bar(22)])
+        written.extend(_written_minutes(df))
+        return len(df)
+
+    store.upsert.side_effect = upsert
+    _queue_waiting(syncer, 20, 21)
+    syncer._kick_flush()
+
+    assert written == ["09:20", "09:21", "09:22"]
+    assert syncer.status()["bars_pending"] == 0
+
+
 def test_repeated_catchup_failures_back_off_and_hold_other_triggers(monkeypatch):
     now = [datetime(2026, 12, 16, 10, 0, tzinfo=IST)]
     converged = [False]
@@ -1781,6 +1847,27 @@ _INDEX_SOURCE = {
     "benchmark_broker_name": "dhan",
     "benchmark_symbols": {"NIFTY": ("IDX", "NIFTY")},
 }
+
+
+def test_large_run_refused_by_the_lock_does_not_delay_the_retry(tmp_path, monkeypatch):
+    now = [datetime(2026, 12, 16, 8, 0, tzinfo=IST)]
+    syncer, started = _repair_syncer(monkeypatch, now, *(f"S{i}" for i in range(150)))
+    syncer._stop_event = _ClockStop(now, [])
+    syncer._run_loop()  # the boot run
+    with sync_lock(tmp_path):
+        syncer._run_catchup(*started[0])
+
+    retry = datetime(2026, 12, 16, 8, 0, 30)
+    syncer._maybe_retry_catchup(retry)
+    assert started[1:] == [(retry, None)]
+
+    # That run went ahead; a later refused one leaves its spacing in place.
+    syncer._catchup_retry_at = datetime(2026, 12, 16, 8, 11)
+    now[0] = datetime(2026, 12, 16, 8, 11)
+    syncer._maybe_retry_catchup(now[0])
+    with sync_lock(tmp_path):
+        syncer._run_catchup(*started[2])
+    assert syncer._large_run_at == retry
 
 
 def _fake_converge(monkeypatch, **report):

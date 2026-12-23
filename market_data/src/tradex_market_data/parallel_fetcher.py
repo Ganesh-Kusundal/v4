@@ -368,6 +368,9 @@ class ParallelHistoryFetcher:
                     self._deadline is not None and time.monotonic() + wait >= self._deadline
                 ):
                     raise
+                log.info(
+                    "history: %s waits %.1fs for the rate budget", inst.instrument_id, wait
+                )
                 time.sleep(wait)
 
     def _stitch_windows(
