@@ -500,3 +500,102 @@ def test_authoritative_promotes_same_values_and_clears_provisional_flag(tmp_path
     stored = store.read(symbols=["RELIANCE"])
     assert len(stored) == 1
     assert not bool(stored.iloc[0].get("provisional", False))
+
+
+# ------------------------------------------------- merge cost (hand-written cases)
+
+
+def _month(store: ParquetStorage) -> pd.DataFrame:
+    """One stored month: 3 sessions of 100 bars, the 09:17 bar provisional."""
+    rows = [
+        _row(str(stamp))
+        for day in ("2026-07-01", "2026-07-02", "2026-07-03")
+        for stamp in pd.date_range(f"{day} 09:15:00", periods=100, freq="min")
+    ]
+    month, _ = store._prepare_frame(pd.DataFrame(rows))
+    month["provisional"] = month["timestamp"] == pd.Timestamp("2026-07-01 09:17:00")
+    return month
+
+
+_CASES = {
+    "new": [_row("2026-07-06 09:15:00")],
+    "duplicate": [_row("2026-07-01 09:15:00")],
+    "conflict": [_row("2026-07-01 09:16:00", close=100.5)],
+    "promotion": [_row("2026-07-01 09:17:00", close=100.5)],
+}
+_CASES["mixed"] = [row for rows in list(_CASES.values()) for row in rows]
+
+
+@pytest.mark.parametrize("policy", [CONFLICT_REPLACE, CONFLICT_REJECT])
+@pytest.mark.parametrize("case", list(_CASES))
+def test_merge_outcome_is_the_same_beside_a_full_month(tmp_path, policy, case):
+    store = ParquetStorage(tmp_path)
+    month = _month(store)
+    incoming, _ = store._prepare_frame(pd.DataFrame(_CASES[case]))
+    colliding = month["timestamp"].isin(incoming["timestamp"])
+
+    def merge(existing):
+        return store._merge_partition(existing, incoming, conflict=policy, symbol="RELIANCE")
+
+    small, big = merge(month[colliding]), merge(month)
+
+    assert (big.written, big.duplicates, big.conflicts) == (
+        small.written,
+        small.duplicates,
+        small.conflicts,
+    )
+    assert big.to_write.equals(small.to_write)
+    assert big.refused.equals(small.refused)
+    new_rows = 1 if case in ("new", "mixed") else 0
+    assert len(big.merged) == len(month) + new_rows
+
+    def content(frame):
+        columns = [*_values(frame).columns, "provisional"]
+        out = frame.sort_values("timestamp")[columns].reset_index(drop=True)
+        out["provisional"] = out["provisional"].eq(True)
+        return out
+
+    expected = pd.concat([month[~colliding], small.merged], ignore_index=True)
+    pd.testing.assert_frame_equal(content(big.merged), content(expected))
+
+
+@pytest.mark.parametrize("stamp", ["2026-07-06 09:15:00", "2026-07-01 09:17:00"])
+def test_one_bar_does_not_inspect_the_whole_month(tmp_path, monkeypatch, stamp):
+    store = ParquetStorage(tmp_path)
+    month = _month(store)
+    incoming, _ = store._prepare_frame(pd.DataFrame([_row(stamp, close=100.5)]))
+    inspected: list[int] = []
+    real = ParquetStorage._signatures
+
+    def counting(df):
+        inspected.append(len(df))
+        return real(df)
+
+    monkeypatch.setattr(ParquetStorage, "_signatures", staticmethod(counting))
+    outcome = store._merge_partition(
+        month, incoming, conflict=CONFLICT_REPLACE, symbol="RELIANCE"
+    )
+
+    assert outcome.written == 1
+    assert sum(inspected) <= 2
+
+
+@pytest.mark.parametrize("stored_unit", ["s", "ms", "us", "ns"])
+@pytest.mark.parametrize("incoming_unit", ["s", "ms", "us", "ns", "text"])
+def test_merge_finds_the_stored_row_whatever_the_timestamp_dtype(
+    tmp_path, stored_unit, incoming_unit
+):
+    store = ParquetStorage(tmp_path)
+    month = _month(store)
+    month["timestamp"] = month["timestamp"].astype(f"datetime64[{stored_unit}]")
+    incoming = pd.DataFrame([_row("2026-07-01 09:15:00")])
+    if incoming_unit != "text":
+        incoming["timestamp"] = pd.to_datetime(incoming["timestamp"]).astype(
+            f"datetime64[{incoming_unit}]"
+        )
+
+    outcome = store._merge_partition(
+        month, incoming, conflict=CONFLICT_REPLACE, symbol="RELIANCE"
+    )
+
+    assert (outcome.written, outcome.duplicates) == (0, 1)

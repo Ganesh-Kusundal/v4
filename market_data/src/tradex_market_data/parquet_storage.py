@@ -991,10 +991,14 @@ class ParquetStorage:
         stored: dict[tuple, tuple] = {}
         stored_provisional: dict[tuple, bool] = {}
         if existing is not None and not existing.empty:
-            for key, signature in zip(self._keys(existing), self._signatures(existing)):
+            # Only a stored row sharing a timestamp can share a key; walking the
+            # whole month in Python made every live bar write slow.
+            hit = existing["timestamp"].isin(pd.to_datetime(incoming["timestamp"]))
+            near = existing[hit]
+            for key, signature in zip(self._keys(near), self._signatures(near)):
                 stored.setdefault(key, signature)
             for key, provisional in zip(
-                self._keys(existing), self._provisional_flags(existing)
+                self._keys(near), self._provisional_flags(near)
             ):
                 stored_provisional.setdefault(key, provisional)
 
@@ -1044,7 +1048,8 @@ class ParquetStorage:
         elif to_write.empty:
             merged = existing
         elif replaced:
-            keep_mask = [key not in replaced for key in self._keys(existing)]
+            keep_mask = ~hit.to_numpy()
+            keep_mask[~keep_mask] = [key not in replaced for key in self._keys(near)]
             merged = pd.concat(
                 [existing[keep_mask], to_write], ignore_index=True
             )
