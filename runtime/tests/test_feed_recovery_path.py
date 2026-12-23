@@ -30,10 +30,15 @@ from __future__ import annotations
 
 import time
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import pandas as pd
 from tradex_brokers.paper import PaperBroker
+from tradex_domain.events import FeedGapDetected
 from tradex_domain.instruments import Equity
+from tradex_domain.market import Quote
+from tradex_domain.value_objects import Price
+from tradex_market_data.feed.integrity import FeedIntegrityTracker
 from tradex_market_data.feed.monitor import FeedStaleMonitor
 from tradex_market_data.feed.readiness import FeedState, FeedSupervisor
 from tradex_market_data.feed.recovery import FeedRecoveryCoordinator, ParquetHistoryProvider
@@ -403,3 +408,192 @@ def test_live_compose_wires_the_coordinator_into_the_monitor(tmp_path) -> None:
 
     assert bundle.feed_recovery is not None
     assert bundle.feed_monitor._feed_recovery is bundle.feed_recovery
+
+
+# ---------------------------------------------------------------------------
+# One quiet symbol is not a dead feed
+# ---------------------------------------------------------------------------
+
+_TCS = Equity.of("NSE", "TCS")
+
+
+class _NoHistory:
+    """History that must not be asked: counts calls and answers nothing."""
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+
+    def fetch_bars(self, instrument, timeframe, start, end):
+        self.asked.append(str(instrument.instrument_id))
+        return []
+
+
+def _two_symbol_feed() -> MarketFeed:
+    feed = _ready_feed(stale_after=30.0)
+    feed._instruments[_TCS.instrument_id] = _TCS
+    _tick(feed, _RELIANCE, _TCS)
+    return feed
+
+
+def _tick(feed: MarketFeed, *instruments: Equity, seconds_ago: float = 0) -> None:
+    for inst in instruments:
+        feed._last_tick[inst.instrument_id] = datetime.now(UTC) - timedelta(seconds=seconds_ago)
+
+
+def test_one_quiet_symbol_leaves_the_feed_ready_and_is_named() -> None:
+    """The evening shape too: NSE symbols silent while MCX ones still tick."""
+    feed = _two_symbol_feed()
+    monitor = FeedStaleMonitor(feed, interval_seconds=0.05)
+    _tick(feed, _RELIANCE, seconds_ago=60)
+
+    assert [e.instrument for e in monitor.poll_once()] == [_RELIANCE]
+    assert feed.supervisor.state is FeedState.READY
+    assert feed.supervisor.ready_for(_RELIANCE.instrument_id) is False
+    assert feed.supervisor.ready_for(_TCS.instrument_id) is True
+
+    _tick(feed, _RELIANCE)
+    monitor.poll_once()
+    assert feed.supervisor.ready_for(_RELIANCE.instrument_id) is True
+
+
+def test_a_silent_tape_recovers_when_ticks_are_back_before_the_next_poll(tmp_path) -> None:
+    feed = _ready_feed()
+    coordinator = FeedRecoveryCoordinator(
+        feed,
+        supervisor=feed.supervisor,
+        history_provider=_history_provider(tmp_path),
+        clock=lambda: _RECOVERY_NOW,
+    )
+    feed.set_recovery(coordinator)
+    monitor = FeedStaleMonitor(feed, interval_seconds=0.05, feed_recovery=coordinator)
+    _make_stale(feed)
+    monitor.poll_once()
+    assert feed.supervisor.state is FeedState.DEGRADED
+
+    _tick(feed, _RELIANCE, seconds_ago=-60)  # fresh for the whole poll
+    assert monitor.poll_once() == []
+    assert _wait_until(lambda: feed.supervisor.state is FeedState.READY)
+
+
+def test_one_quiet_symbol_does_not_hold_the_order_stream_degraded() -> None:
+    feed = _two_symbol_feed()
+    watchdog = OrderStreamWatchdog(feed.supervisor, stale_after=5.0)
+    watchdog.record_frame(at=datetime.now(UTC) - timedelta(seconds=30))
+    monitor = FeedStaleMonitor(feed, interval_seconds=0.05, order_watchdog=watchdog)
+    _tick(feed, _RELIANCE, seconds_ago=60)
+    monitor.poll_once()
+    assert feed.supervisor.state is FeedState.DEGRADED
+
+    watchdog.record_frame()
+    monitor.poll_once()
+    assert feed.supervisor.state is FeedState.READY
+
+
+# ---------------------------------------------------------------------------
+# Recovery reads history only for what strategies trade
+# ---------------------------------------------------------------------------
+
+
+def test_recovery_asks_only_for_the_traded_tape() -> None:
+    feed = _two_symbol_feed()
+    history = _NoHistory()
+    coordinator = FeedRecoveryCoordinator(
+        feed, supervisor=feed.supervisor, history_provider=history,
+        clock=lambda: _RECOVERY_NOW,
+    )
+    coordinator.set_tape([_TCS])
+    assert coordinator.recover().ok
+    assert history.asked == ["NSE:TCS"]
+
+
+def test_with_no_traded_tape_only_ticks_bring_the_feed_back() -> None:
+    feed = _two_symbol_feed()
+    history = _NoHistory()
+    coordinator = FeedRecoveryCoordinator(
+        feed, supervisor=feed.supervisor, history_provider=history,
+    )
+    coordinator.set_tape(())
+    feed.set_recovery(coordinator)
+    monitor = FeedStaleMonitor(feed, interval_seconds=0.05, feed_recovery=coordinator)
+    _tick(feed, _RELIANCE, _TCS, seconds_ago=60)
+
+    monitor.poll_once()
+    monitor.poll_once()
+    time.sleep(0.1)  # give any (wrong) daemon recovery time to land
+    assert feed.supervisor.state is FeedState.DEGRADED  # still silent: not READY
+
+    _tick(feed, _TCS)
+    monitor.poll_once()
+    assert _wait_until(lambda: feed.supervisor.state is FeedState.READY)
+    assert history.asked == []
+
+
+def test_an_empty_feed_still_fails_with_no_traded_tape() -> None:
+    feed = _ready_feed()
+    coordinator = FeedRecoveryCoordinator(feed, supervisor=feed.supervisor)
+    coordinator.set_tape(())
+    feed._instruments.clear()
+    outcome = coordinator.recover()
+    assert not outcome.ok and outcome.error == "no instruments subscribed"
+
+
+# ---------------------------------------------------------------------------
+# A gap in one symbol's ticks matters only if something trades that symbol
+# ---------------------------------------------------------------------------
+
+
+def _gap_feed(*tape: Equity) -> tuple[MarketFeed, _NoHistory, list[str]]:
+    """Two subscribed symbols, *tape* traded; plus the history asked and gaps seen."""
+    feed = _two_symbol_feed()
+    feed._integrity = FeedIntegrityTracker()
+    history = _NoHistory()
+    coordinator = FeedRecoveryCoordinator(
+        feed, supervisor=feed.supervisor, history_provider=history,
+        clock=lambda: _RECOVERY_NOW,
+    )
+    coordinator.set_tape(tape)
+    feed.set_recovery(coordinator)
+    gaps: list[str] = []
+    feed._bus.of_type(FeedGapDetected).subscribe(lambda gap: gaps.append(gap.kind))
+    return feed, history, gaps
+
+
+def _quote_with_gap(feed: MarketFeed, inst: Equity) -> None:
+    """Two ticks of one symbol, two minutes apart."""
+    for minutes in (0, 2):
+        feed._on_quote(
+            Quote(
+                instrument=inst,
+                ltp=Price(value=Decimal("100")),
+                timestamp=_EVENT_AT + timedelta(minutes=minutes),
+            )
+        )
+
+
+def test_a_gap_in_a_symbol_nothing_trades_is_reported_but_starts_no_recovery() -> None:
+    feed, history, gaps = _gap_feed(_TCS)
+    _quote_with_gap(feed, _RELIANCE)
+
+    time.sleep(0.1)  # give any (wrong) daemon recovery time to land
+    assert gaps == ["large_jump"]
+    assert history.asked == []
+    assert feed.supervisor.state is FeedState.READY
+
+
+def test_a_gap_in_a_traded_symbol_still_starts_a_recovery() -> None:
+    feed, history, gaps = _gap_feed(_TCS)
+    _quote_with_gap(feed, _TCS)
+
+    assert _wait_until(lambda: history.asked == ["NSE:TCS"])
+    assert gaps == ["large_jump"]
+
+
+def test_the_first_tick_after_a_silent_tape_recovers_without_waiting_for_a_poll() -> None:
+    feed, _, _ = _gap_feed()
+    monitor = FeedStaleMonitor(feed, interval_seconds=0.05, feed_recovery=feed._recovery)
+    _tick(feed, _RELIANCE, _TCS, seconds_ago=60)
+    monitor.poll_once()
+    assert feed.supervisor.state is FeedState.DEGRADED
+
+    _quote_with_gap(feed, _RELIANCE)
+    assert _wait_until(lambda: feed.supervisor.state is FeedState.READY)

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal
+from unittest.mock import MagicMock
 
 import pytest
 from tradex_brokers.paper.adapter import PaperBroker
-from tradex_domain import BrokerId
+from tradex_domain import BrokerId, Equity
 from tradex_market_data.feed.readiness import FeedState
+from tradex_market_data.feed.recovery import HistoryServiceHistoryProvider
 from tradex_market_data.graph import FailoverBroker
 from tradex_runtime.startup import boot
 
@@ -76,6 +78,23 @@ def test_data_comes_from_the_data_broker_and_orders_stay_on_paper(tmp_path) -> N
     assert data.closes >= 1
 
 
+def test_recovery_reads_no_history_when_no_strategy_runs(tmp_path, monkeypatch) -> None:
+    asked: list[str] = []
+    monkeypatch.setattr(
+        HistoryServiceHistoryProvider, "fetch_bars",
+        lambda self, inst, *a: asked.append(str(inst.instrument_id)) or [],
+    )
+    data = _data_broker()
+    data._ws_backend = MagicMock()
+    session = boot(_cfg(tmp_path), wire_strategies=False, data_brokers={"dhan": data})
+    try:
+        session.start_market_feed([Equity.of("NSE", "RELIANCE")])
+        assert session.market_feed.supervisor.state is FeedState.READY
+        assert asked == []
+    finally:
+        session.stop()
+
+
 def test_without_a_data_broker_the_session_broker_is_the_data_source(tmp_path) -> None:
     session = boot(_cfg(tmp_path), wire_strategies=False)
     try:
@@ -93,7 +112,6 @@ def test_a_data_broker_is_refused_outside_paper(tmp_path) -> None:
 
 
 def test_a_data_call_fails_over_to_the_next_broker_and_benches_the_dead_one(tmp_path) -> None:
-    from tradex_domain import Equity
     from tradex_domain.errors import BrokerUnavailableError
 
     down = _data_broker(quote_error=BrokerUnavailableError("venue down"))

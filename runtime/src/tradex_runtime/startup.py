@@ -254,10 +254,10 @@ def _compose_live_feed(
     # wires strategies: the aggregator block is gated on `strategy_engine`,
     # so the serve shape with strategies unwired (`TradingSession.live()`,
     # `tradex serve` without strategy ids) has genuinely no aggregator and
-    # no bus-Candle consumer to deliver to. In that shape recovery still
-    # fail-closed gates READY on hole/tail continuity, and recovered bars
-    # are discarded — loudly, per recovery, in
-    # `FeedRecoveryCoordinator.recover`, never silently.
+    # no bus-Candle consumer to deliver to. In that shape a paper session
+    # recovers without reading history (`_wire_bar_aggregation` sets the
+    # tape), while a live one still gates READY on hole/tail continuity and
+    # discards the bars loudly in `FeedRecoveryCoordinator.recover`.
     feed_recovery = FeedRecoveryCoordinator(
         market_feed,
         supervisor=feed_supervisor,
@@ -1234,10 +1234,18 @@ def _wire_bar_aggregation(
     # The tape is the same ``cfg.feed_instruments`` the cold start resolves, so
     # one config field names the instruments rather than two lists drifting.
     bar_aggregator: Any = None
+    tape = cfg.feed_instruments if feed_instruments is None else feed_instruments
+    if feed_recovery is not None:
+        # Recovery reads history for the traded tape, not for every symbol a
+        # screen subscribed. A live session proves its tape even with no
+        # strategy, because orders can still be placed on it by hand.
+        if cfg.mode == Mode.LIVE:
+            feed_recovery.set_tape(tape or None)
+        else:
+            feed_recovery.set_tape(tape if strategy_engine is not None else ())
     if strategy_engine is not None:
         from tradex_runtime.bar_aggregator import wire_bar_aggregation
 
-        tape = cfg.feed_instruments if feed_instruments is None else feed_instruments
         if tape:
             bar_aggregator = wire_bar_aggregation(
                 bus,

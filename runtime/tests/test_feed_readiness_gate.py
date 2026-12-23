@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -42,6 +43,15 @@ def _request(cid: str) -> OrderRequest:
     )
 
 
+def _ready() -> FeedReadiness:
+    feed = FeedReadiness()
+    feed.connected()
+    feed.recovery_succeeded(
+        last_event_at=_NOW, recovered_through=_NOW, epoch=feed.recovery_started()
+    )
+    return feed
+
+
 def _reject_reasons(feed: FeedReadiness, cid: str) -> list[str]:
     bus = ReactiveBus()
     rejected: list[OrderRejected] = []
@@ -65,6 +75,31 @@ def test_stale_feed_blocks_entries() -> None:
     feed.mark_stale()
     assert feed.state is FeedState.DEGRADED
     assert _reject_reasons(feed, "stale") == ["feed_not_ready"]
+
+
+def test_a_quiet_symbol_refuses_entries_but_not_exits() -> None:
+    feed = _ready()
+    bus = ReactiveBus()
+    rejected: list[OrderRejected] = []
+    bus.of_type(OrderRejected).subscribe(rejected.append)
+    engine = ExecutionEngine(
+        bus=bus,
+        fill_source=SimulatedFillSource(clock=lambda: _NOW),
+        feed_supervisor=feed,
+        require_feed=True,
+    )
+    reliance = _request("x").instrument
+
+    feed.set_quiet([Equity.of("NSE", "TCS").instrument_id])
+    engine.submit(_request("open"))
+    assert engine.cache.get_position(reliance).quantity.value == 1
+
+    feed.set_quiet([reliance.instrument_id])
+    engine.submit(_request("add"))
+    assert [r.reason for r in rejected] == ["feed_not_ready"]
+    engine.submit(replace(_request("close"), side=OrderSide.SELL))
+    assert len(rejected) == 1
+    assert engine.cache.get_position(reliance).quantity.value == 0
 
 
 def test_ready_only_after_recovery() -> None:

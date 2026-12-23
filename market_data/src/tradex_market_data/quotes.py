@@ -420,10 +420,12 @@ class DepthService:
     ) -> dict[str, Any]:
         resolved = self._directory.resolve(instrument_id, capability="depth")
         preferred = self._directory.route(resolved, broker)
-        if levels > 5 and self._live_depth is not None:
+        if self._live_depth is not None:
             cached = self._live_depth(str(resolved.instrument_id))
-            if cached is not None and _fresh(
-                cached.received_at, self._clock(), self._live_depth_ttl
+            if (
+                cached is not None
+                and broker in (None, cached.broker)
+                and _fresh(cached.received_at, self._clock(), self._live_depth_ttl)
             ):
                 depth = cached.depth
                 return depth_payload(

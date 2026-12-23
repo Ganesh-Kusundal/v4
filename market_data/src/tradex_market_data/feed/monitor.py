@@ -128,6 +128,7 @@ class FeedStaleMonitor:
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._last_status: dict[str, Any] | None = None
+        self._quote_degraded = False
         self._lock = threading.Lock()
 
     # -- lifecycle ----------------------------------------------------------
@@ -192,6 +193,7 @@ class FeedStaleMonitor:
         steps, and the DEGRADED window is real rather than instantaneous.
         """
         stale: list[Any] = []
+        silent = False
         feed = self._feed
         supervisor = getattr(feed, "supervisor", None) if feed is not None else None
         was_degraded = (
@@ -203,6 +205,7 @@ class FeedStaleMonitor:
             if callable(check):
                 try:
                     stale = list(check())
+                    silent = bool(getattr(feed, "tape_silent", bool(stale)))
                 except Exception:  # noqa: BLE001 - monitoring must not crash
                     log.warning("feed check_stale failed", exc_info=True)
         # Recovery runs before the watchdog/cadence checks so a DEGRADED feed is
@@ -212,22 +215,26 @@ class FeedStaleMonitor:
         # one place. A coordinator that raises must not take the poll down.
         #
         # Recovery fires only on a DEGRADED cause the *quote* path owns: the
-        # supervisor must have been DEGRADED before this poll *and* this poll's
-        # `check_stale()` must have returned stale events. `check_stale()` is the
-        # only thing that writes a quote-side DEGRADED; the order-stream watchdog
-        # marks the same supervisor through a different door, and recovering that
-        # would silently flip a dead order socket to READY — the one failure the
-        # watchdog exists to prevent. Requiring a fresh `StaleFeed` is also what
-        # keeps a healthy-but-previously-degraded tape from being recovered on
-        # state alone.
+        # supervisor must have been DEGRADED before this poll *and* the whole
+        # tape must be silent now, or have been silent when it was degraded
+        # (`_quote_degraded`: ticks that resume between two polls leave nothing
+        # stale, and nothing else would bring the feed back). One quiet symbol
+        # is not a cause. The order-stream watchdog marks the same supervisor
+        # through a different door, and recovering that would silently flip a
+        # dead order socket to READY — the one failure the watchdog exists to
+        # prevent.
+        #
+        # With no traded symbol on the feed there is no history to prove, so
+        # only returning ticks can end a silent tape: recovering it here would
+        # flip READY/DEGRADED on every poll of a closed market.
         #
         # The `feed.active` check prevents recovery after a deliberate stop:
         # `MarketFeed.stop()`/`unsubscribe` set DEGRADED via `disconnected()`,
         # and recovering an empty feed would fail closed to HALTED (sticky).
         #
         # The order-socket check closes the co-occurring-cause hole in the
-        # `stale` gate above: if the quote tape is stale *and* the order stream
-        # is dead, the quote-side StaleFeed would otherwise authorize a recovery
+        # gate above: if the quote tape is silent *and* the order stream is
+        # dead, the quote-side cause would otherwise authorize a recovery
         # that writes READY while the order socket is still silent, and the
         # watchdog's one-shot latch would never re-degrade it. The watchdog is
         # consulted live here rather than by its return value, because its
@@ -241,9 +248,15 @@ class FeedStaleMonitor:
         watchdog = self._order_watchdog
         is_stale_fn = getattr(watchdog, "is_stale", None) if watchdog is not None else None
         order_stream_stale = bool(callable(is_stale_fn) and is_stale_fn())
+        if not was_degraded:
+            self._quote_degraded = False
+        nothing_to_recover = (
+            getattr(self._feed_recovery, "nothing_to_recover", False) is True
+        )
         if (
             was_degraded
-            and bool(stale)
+            and (silent or self._quote_degraded)
+            and not (silent and nothing_to_recover)
             and not order_stream_stale
             and feed is not None
             and bool(getattr(feed, "active", False))
@@ -257,10 +270,12 @@ class FeedStaleMonitor:
                     self._feed_recovery.recover()
             except Exception:  # noqa: BLE001 - monitoring must not crash
                 log.warning("feed recovery failed", exc_info=True)
+        if silent:
+            self._quote_degraded = True
         watchdog = self._order_watchdog
         if watchdog is not None:
             try:
-                watchdog.check(quote_stale=bool(stale))
+                watchdog.check(quote_stale=silent)
             except Exception:  # noqa: BLE001 - monitoring must not crash
                 log.warning("order stream watchdog check failed", exc_info=True)
         cadence = self._cadence_monitor

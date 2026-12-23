@@ -103,6 +103,12 @@ _QUOTE_BATCH = 500
 # ---------------------------------------------------------------------------
 
 
+def _book_side(levels: Any) -> list[dict[str, float]]:
+    return [
+        {"price": float(price.value), "qty": float(qty.value)} for price, qty in levels
+    ]
+
+
 def _seed_number(raw: Any, name: str, *, default: float | None = None) -> float:
     if raw is None and default is not None:
         raw = default
@@ -596,14 +602,21 @@ class _WsClientSession:
     def _send_quote(self, quote: Quote) -> None:
         if quote.instrument.instrument_id not in self.wanted:
             return
-        self.last_ltp[quote.instrument.instrument_id] = float(quote.ltp.value)
-        self.dropped[0] += self._track_drop(self._enqueue_tick({
+        iid = quote.instrument.instrument_id
+        self.last_ltp[iid] = float(quote.ltp.value)
+        frame: dict[str, Any] = {
             "type": "quote",
-            "instrument": str(quote.instrument.instrument_id),
+            "instrument": str(iid),
             "ltp": str(quote.ltp.value),
             "bid": str(quote.bid.value) if quote.bid is not None else None,
             "ask": str(quote.ask.value) if quote.ask is not None else None,
-        }))
+        }
+        if quote.depth is not None and self.depth_mode.get(iid) != "off":
+            frame["depth"] = {
+                "buy": _book_side(quote.depth.bids),
+                "sell": _book_side(quote.depth.asks),
+            }
+        self.dropped[0] += self._track_drop(self._enqueue_tick(frame))
 
     def _send_depth(self, depth: Depth) -> None:
         # Engine MarketDepth contract (openalgo-charts src/feed/types.ts:28):
@@ -612,14 +625,8 @@ class _WsClientSession:
         iid = depth.instrument.instrument_id
         if iid not in self.wanted or self.depth_mode.get(iid) == "off":
             return
-        bids = [
-            {"price": float(price.value), "qty": float(qty.value)}
-            for price, qty in depth.bids
-        ]
-        asks = [
-            {"price": float(price.value), "qty": float(qty.value)}
-            for price, qty in depth.asks
-        ]
+        bids = _book_side(depth.bids)
+        asks = _book_side(depth.asks)
         ltp = self.last_ltp.get(iid)
         if ltp is None:
             ltp = bids[0]["price"] if bids else (asks[0]["price"] if asks else 0.0)

@@ -1132,6 +1132,21 @@ class ExecutionEngine:
                 metric_suffix="feed_not_ready",
             )
 
+        # The feed is up but this symbol stopped ticking: no new exposure on a
+        # price nobody has seen move. Closing a position is still allowed.
+        ready_for = getattr(self._feed_supervisor, "ready_for", None)
+        if (
+            ready_for is not None
+            and not ready_for(request.instrument.instrument_id)
+            and self._is_risk_increasing(request)
+        ):
+            return self._reject_intake(
+                request,
+                "feed_not_ready",
+                sync=sync,
+                metric_suffix="feed_not_ready",
+            )
+
         if self._require_risk and self._risk is None:
             return self._reject_intake(
                 request,

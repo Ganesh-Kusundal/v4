@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 from tradex_domain import build_depth
+from tradex_domain.enums import ExchangeId
 from tradex_domain.errors import (
     CapabilityNotSupportedError,
     SessionStateError,
@@ -487,6 +488,10 @@ class DhanDepthStreamBackend(_DhanLedgerFeedMixin, AutoReconnectMixin):
         self, instruments: Sequence[Instrument], handler: Callable[[Depth], None]
     ) -> str:
         subscription_id = f"dhan-depth-{id(handler)}"
+        # MCX has no 20-level book; its five levels arrive with the quote ticks.
+        instruments = [i for i in instruments if i.exchange != ExchangeId.MCX]
+        if not instruments:
+            return subscription_id
         with self._state_lock:
             if self._closing:
                 raise SessionStateError("Dhan depth stream is closed")

@@ -135,6 +135,7 @@ class FeedService:
         # Whether the CURRENT broker has delivered a tick; a switch needs it,
         # so a silent standby is never left for another silent one.
         self._ticked = False
+        self._tape_silent = False
         self._bus = bus
         self._supervisor = supervisor or FeedReadiness()
         self._integrity = integrity
@@ -591,7 +592,8 @@ class FeedService:
         After publishing each event, checks whether any violation warrants an
         automatic recovery: ``LARGE_JUMP`` (quote-level gap) and ``MISSING_BAR``
         (bar-level gap) both indicate tape discontinuity and trigger the
-        fail-closed recovery coordinator in a daemon thread.
+        fail-closed recovery coordinator in a daemon thread. A gap in a symbol
+        nothing trades is reported only.
         """
         trigger_recovery = False
         for kind in violations:
@@ -604,8 +606,20 @@ class FeedService:
             )
             if kind_str in RECOVERY_TRIGGERS:
                 trigger_recovery = True
-        if trigger_recovery:
+        if trigger_recovery and self._gap_needs_recovery(instrument):
             self._trigger_recovery()
+
+    def _gap_needs_recovery(self, instrument: Instrument | None) -> bool:
+        """Whether a gap in *instrument* is more than one quiet, untraded symbol.
+
+        A thinly traded symbol goes a minute without a trade all day long. That
+        matters only when something trades it, or when the whole tape had gone
+        silent. A bar gap names no instrument; bars exist only for traded ones.
+        """
+        if instrument is None or self._tape_silent:
+            return True
+        on_tape = getattr(self._recovery, "on_tape", None)
+        return on_tape is None or bool(on_tape(instrument))
 
     def _run_recovery(self, recovery: Any) -> Any:
         """Run the claimed recovery under its captured epoch when supported."""
@@ -745,6 +759,11 @@ class FeedService:
     def check_stale(self) -> list[StaleFeed]:
         """Emit StaleFeed for instruments with no tick for longer than stale_after.
 
+        One quiet symbol is marked quiet and the feed stays READY: thin
+        contracts go silent in a normal market, and a whole exchange does when
+        it closes before another. Only a tape silent on every symbol degrades
+        the feed.
+
         Poll-driven: call ``check_stale()`` periodically (metrics tick or
         strategy watchdog). No background Timer — future: add Timer if needed.
         Thread-safe via ``_last_tick_lock``.
@@ -761,14 +780,23 @@ class FeedService:
             if age > self._stale_after:
                 evt = StaleFeed(instrument=inst, age_seconds=age, last_timestamp=last)
                 stale.append(evt)
-                self._supervisor.mark_stale()
-                self._bus.publish(evt)
+        ticked = sum(1 for iid, _ in snapshot if iid in self._instruments)
+        self._tape_silent = bool(stale) and len(stale) == ticked
+        self._supervisor.set_quiet(evt.instrument.instrument_id for evt in stale)
+        if self._tape_silent:
+            self._supervisor.mark_stale()
+        for evt in stale:
+            self._bus.publish(evt)
         # The whole tape is silent in market hours: the broker's stream is
         # dead, not one quiet symbol. Move to another connected broker.
-        ticked = sum(1 for iid, _ in snapshot if iid in self._instruments)
-        if stale and len(stale) == ticked and self._ticked and in_session_hours(now):
+        if self._tape_silent and self._ticked and in_session_hours(now):
             self._switch_broker()
         return stale
+
+    @property
+    def tape_silent(self) -> bool:
+        """Whether the last :meth:`check_stale` found every symbol silent."""
+        return self._tape_silent
 
     def set_brokers(self, brokers: Mapping[str, BrokerAdapter]) -> None:
         """Name every connected broker the stream may run on (the current one

@@ -23,7 +23,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, runtime_checkable
@@ -221,6 +221,7 @@ class FeedRecoveryCoordinator:
         self._metrics = metrics
         self._clock = clock or (lambda: datetime.now(UTC))
         self._closed_bars: dict[str, Any] = {}
+        self._tape: frozenset[Any] | None = None
         self._lock = threading.RLock()
 
     # -- state fed by the live path -----------------------------------------
@@ -239,6 +240,30 @@ class FeedRecoveryCoordinator:
         seam rather than a constructor reshape.
         """
         self._on_history = on_history
+
+    def set_tape(self, instruments: Iterable[Any] | None) -> None:
+        """Name the instruments whose bars something trades on.
+
+        Recovery reads history for these only. ``None`` (the default) means
+        every subscribed instrument; an empty tape means nothing consumes the
+        bars, so a recovery succeeds without reading any history.
+        """
+        self._tape = (
+            None
+            if instruments is None
+            else frozenset(inst.instrument_id for inst in instruments)
+        )
+
+    @property
+    def nothing_to_recover(self) -> bool:
+        """Whether no subscribed instrument is on the traded tape."""
+        return self._tape is not None and not self._on_tape(
+            self._subscribed_instruments()
+        )
+
+    def on_tape(self, instrument: Any) -> bool:
+        """Whether *instrument* is on the traded tape."""
+        return bool(self._on_tape((instrument,)))
 
     def record_closed_bar(self, frame: Any) -> None:
         """Remember the newest closed bar so recovery knows where to resume.
@@ -385,11 +410,12 @@ class FeedRecoveryCoordinator:
         )
         started = time.monotonic()
         epoch, generation = self._capture_epoch(supervisor, epoch, generation)
-        instruments = self._subscribed_instruments()
-        names = tuple(str(getattr(i, "instrument_id", i)) for i in instruments)
-        if not instruments:
+        subscribed = self._subscribed_instruments()
+        if not subscribed:
             return self._fail(supervisor, "no instruments subscribed", started, epoch, generation)
-        if self._history_provider is None:
+        instruments = self._on_tape(subscribed)
+        names = tuple(str(getattr(i, "instrument_id", i)) for i in instruments)
+        if instruments and self._history_provider is None:
             return self._fail(
                 supervisor,
                 "no history provider: a reconnect alone cannot prove tape continuity",
@@ -419,7 +445,7 @@ class FeedRecoveryCoordinator:
                 worst, worst_name = count, str(inst.instrument_id)
         if errors:
             return self._fail(supervisor, "; ".join(errors), started, epoch, generation)
-        if not recovered and last_event_at is None:
+        if instruments and not recovered and last_event_at is None:
             return self._fail(
                 supervisor, "history replay returned no bars", started, epoch, generation
             )
@@ -464,9 +490,9 @@ class FeedRecoveryCoordinator:
                         supervisor, f"history seeding failed: {exc}", started, epoch, generation
                     )
             else:
-                # No delivery sink is wired in this boot shape (serve with
+                # No delivery sink is wired in this boot shape (live with
                 # strategies unwired: no bar aggregator, no Candle consumer
-                # — see startup._compose_live_feed). The continuity gate
+                # — see startup._wire_bar_aggregation). The continuity gate
                 # above still decides READY, but the recovered bars go
                 # nowhere: say so at WARNING on every such recovery rather
                 # than discarding them silently (Task 10 fix round 1, C1).
@@ -537,6 +563,12 @@ class FeedRecoveryCoordinator:
             except Exception:  # noqa: BLE001 - treat as nothing to recover
                 log.warning("feed instrument snapshot failed", exc_info=True)
         return ()
+
+    def _on_tape(self, instruments: tuple[Any, ...]) -> tuple[Any, ...]:
+        tape = self._tape
+        if tape is None:
+            return instruments
+        return tuple(i for i in instruments if i.instrument_id in tape)
 
     def _start_for(
         self, inst: Any, last_event_at: datetime | None, end: datetime

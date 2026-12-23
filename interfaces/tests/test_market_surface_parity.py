@@ -282,6 +282,44 @@ def test_depth_rest_degraded_live_cache_and_bounds() -> None:
         assert client.get("/api/market/depth/NSE:RELIANCE", params={"levels": 31}).status_code == 400
 
 
+def _book(inst: Equity, levels: int) -> Depth:
+    return Depth(
+        instrument=inst,
+        bids=tuple((Price(Decimal(200 - i)), Quantity(Decimal(5 + i))) for i in range(levels)),
+        asks=tuple((Price(Decimal(201 + i)), Quantity(Decimal(5 + i))) for i in range(levels)),
+        timestamp=datetime.now(UTC),
+    )
+
+
+def _quote_with_book(inst: Equity, levels: int) -> Quote:
+    return Quote(
+        instrument=inst, ltp=Price(Decimal(200)), depth=_book(inst, levels), provider="upstox"
+    )
+
+
+def test_a_streamed_quote_answers_the_five_level_depth_read() -> None:
+    app, _, bus = _make_app(with_bus=True)
+    assert bus is not None
+    with TestClient(app) as client:
+        bus.publish(_quote_with_book(Equity.of("NSE", "RELIANCE"), 5))
+        body = client.get("/api/market/depth/NSE:RELIANCE", params={"levels": 5}).json()
+        assert body["source"] == "ws_cache"
+        assert body["broker"] == "upstox"
+        assert body["delivered_levels"] == 5
+        assert body["bids"][0] == [200.0, 5.0]
+
+
+def test_a_quote_book_does_not_replace_a_fresh_deeper_book() -> None:
+    app, _, bus = _make_app(with_bus=True)
+    assert bus is not None
+    inst = Equity.of("NSE", "RELIANCE")
+    with TestClient(app) as client:
+        bus.publish(_book(inst, 20))
+        bus.publish(_quote_with_book(inst, 5))
+        body = client.get("/api/market/depth/NSE:RELIANCE", params={"levels": 20}).json()
+        assert body["delivered_levels"] == 20
+
+
 def test_expired_options_futures_and_candles() -> None:
     app, _, _ = _make_app()
     with TestClient(app) as client:

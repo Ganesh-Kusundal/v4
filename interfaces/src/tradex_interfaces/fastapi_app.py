@@ -259,12 +259,13 @@ async def _lifespan(app: FastAPI):  # noqa: ANN201 - Starlette lifespan signatur
             syncer.stop()
         # Compat-router teardown (W3B T10): shut its executors; the broker
         # session itself is stopped by _stop_bound_session below.
-        _depth_sub = getattr(app.state, "depth_subscription", None)
-        if _depth_sub is not None and callable(getattr(_depth_sub, "dispose", None)):
-            try:
-                _depth_sub.dispose()
-            except Exception:  # noqa: BLE001 - teardown must not mask shutdown
-                pass
+        for _name in ("depth_subscription", "quote_book_subscription"):
+            _depth_sub = getattr(app.state, _name, None)
+            if _depth_sub is not None and callable(getattr(_depth_sub, "dispose", None)):
+                try:
+                    _depth_sub.dispose()
+                except Exception:  # noqa: BLE001 - teardown must not mask shutdown
+                    pass
         for _name in ("batch_executor", "history_executor", "executor"):
             _ex = getattr(app.state, _name, None)
             if _ex is not None:
@@ -474,9 +475,9 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
         live_depth = None
         bus = session_own(session, "bus") or getattr(session, "bus", None)
         if bus is not None and callable(getattr(bus, "of_type", None)):
-            from datetime import UTC, datetime
+            from datetime import UTC, datetime, timedelta
 
-            from tradex_domain.market import Depth
+            from tradex_domain.market import Depth, Quote
             from tradex_market_data.quotes import CachedDepth
 
             depth_cache: dict[str, CachedDepth] = {}
@@ -493,7 +494,27 @@ def _wire_compat(app: FastAPI, session: Any) -> None:
                     received_at=datetime.now(UTC),
                 )
 
+            def _record_quote_book(quote: Any) -> None:
+                book = quote.depth
+                if book is None:
+                    return
+                iid = str(quote.instrument.instrument_id)
+                now = datetime.now(UTC)
+                held = depth_cache.get(iid)
+                # A fresh 20-level book outranks the tick's five levels.
+                if (
+                    held is not None
+                    and len(held.depth.bids) + len(held.depth.asks)
+                    > len(book.bids) + len(book.asks)
+                    and now - held.received_at < timedelta(seconds=5)
+                ):
+                    return
+                depth_cache[iid] = CachedDepth(
+                    depth=book, broker=quote.provider or depth_broker, received_at=now
+                )
+
             app.state.depth_subscription = bus.of_type(Depth).subscribe(_record_depth)
+            app.state.quote_book_subscription = bus.of_type(Quote).subscribe(_record_quote_book)
             live_depth = depth_cache.get
         wire_compat_state(app, graph, live_depth=live_depth)
         # One Yahoo client: the overview loader uses the graph's, so its

@@ -142,6 +142,40 @@ def test_depth_uses_live_cache_for_deep_books():
     assert result["degraded"] is False
 
 
+def _five_level_service(directory, router, *, age_seconds: float) -> DepthService:
+    cached = CachedDepth(
+        depth=make_depth(directory.resolve("IDX:NIFTY").instrument, levels=5),
+        broker="dhan",
+        received_at=datetime.now(UTC) - timedelta(seconds=age_seconds),
+    )
+    return DepthService(directory, router, live_depth=lambda _: cached)
+
+
+def test_five_level_read_is_answered_from_the_streamed_book():
+    dhan, upstox = FakeBroker("dhan"), FakeBroker("upstox")
+    directory, router = _setup(dhan, upstox)
+    result = _five_level_service(directory, router, age_seconds=1).depth("IDX:NIFTY", 5)
+    assert result["source"] == "ws_cache"
+    assert result["delivered_levels"] == 5
+    assert result["degraded"] is False
+    assert [call for broker in (dhan, upstox) for call in broker.calls if call[0] == "depth"] == []
+
+
+def test_five_level_read_asks_the_broker_when_the_streamed_book_is_old():
+    directory, router = _setup(FakeBroker("dhan"), FakeBroker("upstox"))
+    result = _five_level_service(directory, router, age_seconds=6).depth("IDX:NIFTY", 5)
+    assert result["source"] == "rest"
+    assert result["delivered_levels"] == 5
+
+
+def test_a_pinned_broker_is_not_answered_from_another_brokers_book():
+    directory, router = _setup(FakeBroker("dhan"), FakeBroker("upstox"))
+    service = _five_level_service(directory, router, age_seconds=1)
+    assert service.depth("IDX:NIFTY", 5, broker="dhan")["source"] == "ws_cache"
+    pinned = service.depth("IDX:NIFTY", 5, broker="upstox")
+    assert (pinned["source"], pinned["broker"]) == ("rest", "upstox")
+
+
 def test_depth_freshness_uses_receipt_time_not_exchange_timestamp():
     directory, router = _setup(FakeBroker("dhan"), FakeBroker("upstox"))
     illiquid = dataclasses.replace(

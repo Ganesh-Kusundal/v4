@@ -20,11 +20,12 @@ from __future__ import annotations
 
 import json
 import threading
+from datetime import date
 from typing import Any
 
 import pytest
 from tradex_domain.errors import BrokerUnavailableError
-from tradex_domain.instruments import Equity
+from tradex_domain.instruments import Equity, Future
 from tradex_domain.value_objects import InstrumentId
 from tradex_domain.wire import InstrumentRegistry
 
@@ -432,3 +433,23 @@ class TestNamedUnsubscribeInstruments:
         broker.unsubscribe_instruments([RELIANCE], subscription=quotes)
         assert market._subscriptions.wire() == []
         assert depth._subscriptions.wire() == [RELIANCE]
+
+
+# ---------------------------------------------------------------------------
+# MCX has no 20-level book
+# ---------------------------------------------------------------------------
+
+
+def test_mcx_is_kept_off_the_twenty_level_stream(dhan_depth) -> None:
+    """MCX carries five levels only; those arrive with its quote ticks."""
+    backend, opened = dhan_depth
+    crude = Future.of("MCX", "CRUDEOIL", date(2027, 1, 19))
+    backend._registry.register(  # noqa: SLF001
+        crude.instrument_id, {"key": "MCX:464926", "asset_class": "FUTURE"}
+    )
+
+    backend.subscribe_depth([crude], lambda _depth: None)
+    assert opened == [], "an MCX-only request must not open the 20-level socket"
+
+    backend.subscribe_depth([crude, RELIANCE], lambda _depth: None)
+    assert _dhan_ids(opened[0]) == {"2885"}

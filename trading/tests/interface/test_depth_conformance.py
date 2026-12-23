@@ -108,6 +108,41 @@ def test_depth_ltp_prefers_quote_stream():
         assert msg["ltp"] == 1321.75
 
 
+def _quote_frame(depth_mode: str) -> dict:
+    """The quote frame a client in *depth_mode* gets for a tick with a book."""
+    from tradex_domain.instruments import Equity
+    from tradex_domain.market import Depth, Quote
+    from tradex_domain.value_objects import Price, Quantity
+
+    session, bus = _make_session()
+    inst = Equity.of("NSE", "RELIANCE")
+    with TestClient(create_app(session=session)).websocket_connect("/api/stream") as ws:
+        _subscribe_depth(ws, depth=depth_mode)
+        bus.publish(Quote(
+            instrument=inst,
+            ltp=Price(Decimal("1321.75")),
+            depth=Depth(
+                instrument=inst,
+                bids=((Price(Decimal("1321.5")), Quantity(Decimal(40))),),
+                asks=((Price(Decimal("1322")), Quantity(Decimal(75))),),
+            ),
+        ))
+        frame = ws.receive_json()
+    assert frame["type"] == "quote"
+    return frame
+
+
+def test_quote_frame_carries_the_book_of_its_tick():
+    assert _quote_frame("20")["depth"] == {
+        "buy": [{"price": 1321.5, "qty": 40.0}],
+        "sell": [{"price": 1322.0, "qty": 75.0}],
+    }
+
+
+def test_depth_off_keeps_the_book_out_of_quote_frames():
+    assert "depth" not in _quote_frame("off")
+
+
 def test_depth_off_silences_depth_frames():
     """depth:"off" mutes depth forwarding; an unsubscribe still works, proving
     the socket stays healthy with depth muted (the muted frame is dropped)."""

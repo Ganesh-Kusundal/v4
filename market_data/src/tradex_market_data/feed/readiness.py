@@ -15,9 +15,11 @@ as before.
 from __future__ import annotations
 
 import threading
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 
 
 class FeedState(StrEnum):
@@ -56,6 +58,7 @@ class FeedReadiness:
         self._current_epoch: int | None = None
         self._last_event_at: datetime | None = None
         self._recovered_through: datetime | None = None
+        self._quiet: frozenset[Any] = frozenset()
         self._lock = threading.RLock()
 
     @property
@@ -67,6 +70,16 @@ class FeedReadiness:
     def ready(self) -> bool:
         with self._lock:
             return self._state is FeedState.READY
+
+    def set_quiet(self, instrument_ids: Iterable[Any]) -> None:
+        """Replace the set of instruments that have stopped ticking."""
+        with self._lock:
+            self._quiet = frozenset(instrument_ids)
+
+    def ready_for(self, instrument_id: Any) -> bool:
+        """Whether the feed is READY and *instrument_id* is still ticking."""
+        with self._lock:
+            return self._state is FeedState.READY and instrument_id not in self._quiet
 
     @property
     def generation(self) -> int:
