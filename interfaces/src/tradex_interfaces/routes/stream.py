@@ -523,7 +523,7 @@ class _WsClientSession:
                     pass
             if self.registry is not None:
                 try:
-                    self.registry.release()  # last attached client stops the shared feed
+                    self.registry.release()  # connection count only; holdings go at eviction
                 except Exception:  # pragma: no cover – defensive
                     pass
             # Detach, do not tear down: producers + buffer persist for the grace
@@ -733,6 +733,9 @@ class _WsClientSession:
 
     async def _subscribe(self, instruments: list[Any], depth: str) -> None:
         """Subscribe a connection; roll back on any subscribe failure."""
+        ids = [inst.instrument_id for inst in instruments]
+        earlier_wanted = {i: self.wanted[i] for i in ids if i in self.wanted}
+        earlier_depth = {i: self.depth_mode[i] for i in ids if i in self.depth_mode}
         for inst in instruments:
             iid = inst.instrument_id
             self.wanted[iid] = inst
@@ -745,7 +748,10 @@ class _WsClientSession:
                 # event loop, or one cold subscription freezes every other
                 # client and every HTTP request on this worker.
                 await asyncio.to_thread(
-                    self.registry.subscribe, instruments, depth=depth
+                    self.registry.subscribe,
+                    instruments,
+                    depth=depth,
+                    client=self.stream.holder,
                 )
         except StreamBackendMissing:
             # The broker has no tick stream (paper). Keep the selection so
@@ -757,9 +763,11 @@ class _WsClientSession:
             # feed (NSE only), or a broker/socket failure: roll back the
             # connection's local state and surface a loud error instead of
             # silently dropping keys or tearing down the connection.
-            for inst in instruments:
-                self.wanted.pop(inst.instrument_id, None)
-                self.depth_mode.pop(inst.instrument_id, None)
+            for iid in ids:
+                self.wanted.pop(iid, None)
+                self.depth_mode.pop(iid, None)
+            self.wanted.update(earlier_wanted)
+            self.depth_mode.update(earlier_depth)
             self.stream.note_selection_change()
             if isinstance(exc, (ValueError, CapabilityNotSupportedError)):
                 message = str(exc)
@@ -830,7 +838,9 @@ class _WsClientSession:
                 self.wanted.pop(inst.instrument_id, None)
                 self.depth_mode.pop(inst.instrument_id, None)
             if self.registry is not None:
-                await asyncio.to_thread(self.registry.unsubscribe, instruments)
+                await asyncio.to_thread(
+                    self.registry.unsubscribe, instruments, client=self.stream.holder
+                )
             self.stream.note_selection_change()
             self._ack({
                 "type": "unsubscribed",
@@ -1404,12 +1414,11 @@ class _WsClientSession:
 
     def _stream_teardown(self) -> None:
         """Eviction teardown (detach grace expired): dispose producers."""
-        if self.registry is not None:
-            try:
-                if self.stream.wanted:
-                    self.registry.unsubscribe(list(self.stream.wanted.values()))
-            except Exception:  # noqa: BLE001 — defensive teardown
-                pass
+        if self.registry is not None and self.stream.wanted:
+            # Off the loop: the registry lock is held across other clients' broker calls.
+            self.loop.run_in_executor(
+                None, self._release_feed, list(self.stream.wanted.values())
+            )
         if self.stream.indicator_registry is not None:
             try:
                 self.stream.indicator_registry.close()
@@ -1439,6 +1448,12 @@ class _WsClientSession:
             except Exception:  # noqa: BLE001 — defensive teardown
                 pass
         self.disposables.clear()
+
+    def _release_feed(self, instruments: list[Any]) -> None:
+        try:
+            self.registry.unsubscribe(instruments, client=self.stream.holder)
+        except Exception:  # noqa: BLE001 — nothing awaits this worker
+            log.warning("stream release failed client=%s", self.stream.holder, exc_info=True)
 
 
 async def ws_stream(

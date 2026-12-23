@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import itertools
 import logging
 import re
 import threading
@@ -38,6 +39,9 @@ DEFAULT_DETACH_GRACE_SECONDS = 120.0
 STREAM_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 
 
+_HOLDER_SEQ = itertools.count(1)
+
+
 def _default_scheduler(delay: float, cb: Callable[[], Any]) -> Any:
     return asyncio.get_running_loop().call_later(delay, cb)
 
@@ -54,6 +58,8 @@ class LogicalStream:
         epoch: int = 1,
     ) -> None:
         self.stream_id = stream_id
+        # Unique per object, so a late release cannot touch a same-named successor.
+        self.holder = f"{stream_id}#{next(_HOLDER_SEQ)}"
         self.epoch = epoch
         self.serializer = StreamSerializer(buffer_frames=buffer_frames)
         # outbound lanes (moved from the connection closure: producers enqueue
@@ -209,7 +215,7 @@ class StreamRegistry:
             try:
                 stream.teardown_callback()
             except Exception:  # noqa: BLE001 — teardown must not leak others
-                pass
+                log.warning("stream teardown failed client=%s", stream.holder, exc_info=True)
 
     # -- replay run spaces ----------------------------------------------------
 
