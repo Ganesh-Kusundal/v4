@@ -8,17 +8,24 @@ state via ``broker.set_quote`` (a read path mutating the broker).
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
 from fastapi.testclient import TestClient
 from tradex_brokers.paper.adapter import PaperBroker
 from tradex_domain import BrokerId
+from tradex_domain.errors import BudgetExhaustedError, RateLimitError
+from tradex_domain.instruments import Equity
+from tradex_domain.market import Quote
+from tradex_domain.value_objects import Price
 from tradex_execution.engine import ExecutionEngine, RiskManager
 from tradex_interfaces.fastapi_app import create_app
+from tradex_interfaces.routes.stream import _WsClientSession
 from tradex_reactive.bus import ReactiveBus
 from tradex_runtime.metrics import MetricsRegistry
 from tradex_runtime.session_impl import TradingSession
@@ -74,6 +81,88 @@ def test_snapshot_does_not_write_quotes() -> None:
     assert Decimal(frame["ltp"]) == Decimal("250")
     # ...without writing it into broker state.
     assert set_quote_calls == []
+
+
+# ---------------------------------------------------------------------------
+# One batch call per snapshot
+# ---------------------------------------------------------------------------
+
+
+def _quote(inst):  # noqa: ANN001, ANN202
+    return Quote(instrument=inst, ltp=Price(Decimal("100")), timestamp=datetime.now(UTC))
+
+
+class _BatchBroker:
+    """Counts calls; the batch raises ``error`` or leaves out the last ``omit``."""
+
+    def __init__(self, *, error: Exception | None = None, omit: int = 0) -> None:
+        self.error, self.omit = error, omit
+        self.batch_calls = 0
+        self.quote_calls = 0
+
+    def quote_batch(self, instruments):  # noqa: ANN001, ANN202
+        self.batch_calls += 1
+        assert len(instruments) <= 500
+        if self.error is not None:
+            raise self.error
+        return {i.instrument_id: _quote(i) for i in instruments[: len(instruments) - self.omit]}
+
+    def get_quote(self, inst):  # noqa: ANN001, ANN202
+        self.quote_calls += 1
+        return _quote(inst)
+
+
+def _run_snapshot(broker: _BatchBroker, count: int) -> list:
+    instruments = [Equity.of("NSE", f"S{n}") for n in range(count)]
+    conn = _WsClientSession(None, None, SimpleNamespace(broker=broker), None, 16, None)
+    conn.wanted = {i.instrument_id: i for i in instruments}
+    conn.depth_mode = {}
+    sent: list = []
+    conn._send_quote = sent.append
+
+    async def _main() -> None:
+        conn.loop = asyncio.get_running_loop()
+        await conn._snapshot(instruments)
+        await asyncio.sleep(0)  # run the call_soon_threadsafe sends
+
+    asyncio.run(_main())
+    return sent
+
+
+def test_snapshot_uses_one_batch_call() -> None:
+    broker = _BatchBroker()
+    sent = _run_snapshot(broker, 60)
+    assert (broker.batch_calls, broker.quote_calls) == (1, 0)
+    assert len(sent) == 60
+
+
+def test_snapshot_asks_singly_only_for_what_the_batch_left_out() -> None:
+    broker = _BatchBroker(omit=1)
+    sent = _run_snapshot(broker, 3)
+    assert (broker.batch_calls, broker.quote_calls) == (1, 1)
+    assert len(sent) == 3
+
+
+def test_snapshot_without_batch_support_asks_one_by_one() -> None:
+    broker = _BatchBroker(error=NotImplementedError())
+    sent = _run_snapshot(broker, 3)
+    assert broker.quote_calls == 3
+    assert len(sent) == 3
+
+
+@pytest.mark.parametrize("error", [RateLimitError("x"), BudgetExhaustedError("x")])
+def test_rate_limited_snapshot_does_not_fan_out(error: Exception) -> None:
+    broker = _BatchBroker(error=error)
+    sent = _run_snapshot(broker, 3)
+    assert broker.quote_calls == 0
+    assert sent == []
+
+
+def test_large_selection_is_cut_into_calls_of_500() -> None:
+    broker = _BatchBroker()
+    sent = _run_snapshot(broker, 501)
+    assert broker.batch_calls == 2
+    assert len(sent) == 501
 
 
 # ---------------------------------------------------------------------------

@@ -33,7 +33,11 @@ from tradex_domain.constants import (
     WS_REPLAY_START,
     WS_SUBSCRIBE_BARS,
 )
-from tradex_domain.errors import CapabilityNotSupportedError
+from tradex_domain.errors import (
+    BudgetExhaustedError,
+    CapabilityNotSupportedError,
+    RateLimitError,
+)
 from tradex_domain.events import OrderFilled, PositionUpdated
 from tradex_domain.market import Depth, Quote
 from tradex_domain.timeframe import to_timeframe
@@ -87,6 +91,9 @@ log = logging.getLogger(__name__)
 #: ``feed_status`` push. Cheap (a supervisor read) and only a *transition*
 #: emits a frame.
 FEED_STATUS_POLL_SECONDS = 2.0
+
+#: Most instruments one ``quote_batch`` call may carry (Upstox's request limit).
+_QUOTE_BATCH = 500
 
 
 # ---------------------------------------------------------------------------
@@ -480,6 +487,11 @@ class _WsClientSession:
                 await self._handle_message(text)
         except WebSocketDisconnect:
             pass
+        except RuntimeError as exc:
+            # A superseded socket was closed under us while a message was being
+            # handled; the next receive raises this instead of a disconnect.
+            if not str(exc).startswith("WebSocket is not connected"):
+                raise
         finally:
             try:
                 await self.replay_controller.close()
@@ -1304,28 +1316,60 @@ class _WsClientSession:
         """Push one-shot REST quotes (and depth when requested).
 
         Opt-in (``"snapshot": true``) because a large set would hammer
-        the provider's REST endpoint. Fetches run concurrently; a
-        slow/failed fetch for one instrument never blocks the rest.
+        the provider's REST endpoint. Quotes come from one batch call per
+        500 instruments; a slow/failed fetch for one instrument never
+        blocks the rest.
         """
-        def _fetch(inst: Any) -> None:
-            iid = inst.instrument_id
+        def _push(inst: Any, quote: Any) -> None:
+            # A paper session answers with the lake's last close through
+            # the broker's own reference price (price_paper_from_lake).
+            if quote is not None and inst.instrument_id in self.wanted:
+                self.loop.call_soon_threadsafe(self._send_quote, quote)
+
+        def _batch() -> list[Any]:
+            """Send what the batch returns; give back what to ask singly."""
+            missing: list[Any] = []
+            for start in range(0, len(instruments), _QUOTE_BATCH):
+                chunk = instruments[start : start + _QUOTE_BATCH]
+                try:
+                    quotes = data_broker(self.session).quote_batch(chunk)
+                except (RateLimitError, BudgetExhaustedError) as exc:
+                    # Asking one by one would only deepen the limit.
+                    log.warning("snapshot quotes skipped: %s", type(exc).__name__)
+                    return []
+                except Exception:  # noqa: BLE001 — no batch support: ask singly
+                    quotes = {}
+                for inst in chunk:
+                    quote = quotes.get(inst.instrument_id)
+                    if quote is None:
+                        missing.append(inst)
+                    else:
+                        _push(inst, quote)
+            return missing
+
+        def _quote(inst: Any) -> None:
             try:
                 quote = data_broker(self.session).get_quote(inst)
             except Exception:  # noqa: BLE001 — best-effort snapshot
-                quote = None
-            # A paper session answers with the lake's last close through
-            # the broker's own reference price (price_paper_from_lake).
-            if quote is not None and iid in self.wanted:
-                self.loop.call_soon_threadsafe(self._send_quote, quote)
-            if self.depth_mode.get(iid, "off") != "off":
-                try:
-                    depth = data_broker(self.session).depth(inst)
-                except Exception:  # noqa: BLE001 — best-effort snapshot
-                    return
-                if iid in self.wanted:
-                    self.loop.call_soon_threadsafe(self._send_depth, depth)
+                return
+            _push(inst, quote)
 
-        await asyncio.gather(*(asyncio.to_thread(_fetch, inst) for inst in instruments))
+        def _depth(inst: Any) -> None:
+            try:
+                depth = data_broker(self.session).depth(inst)
+            except Exception:  # noqa: BLE001 — best-effort snapshot
+                return
+            if inst.instrument_id in self.wanted:
+                self.loop.call_soon_threadsafe(self._send_depth, depth)
+
+        missing = await asyncio.to_thread(_batch)
+        await asyncio.gather(*(asyncio.to_thread(_quote, inst) for inst in missing))
+        # Depth after quotes: _send_depth takes its ltp from the last quote.
+        await asyncio.gather(*(
+            asyncio.to_thread(_depth, inst)
+            for inst in instruments
+            if self.depth_mode.get(inst.instrument_id, "off") != "off"
+        ))
 
     async def _snapshot_batch(self) -> None:
         """Tap-first snapshot for the whole selection, then snapshot_complete."""

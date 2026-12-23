@@ -8,6 +8,7 @@ refcount/teardown), and the socket-level resume protocol
 
 from __future__ import annotations
 
+import threading
 import time
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -287,6 +288,38 @@ def test_double_subscribe_over_socket_delivers_one_quote() -> None:
             stats = _read_until(ws, lambda f: f["type"] == "stats")
             assert q["instrument"] == "NSE:RELIANCE"
             assert stats["seq"] > q["seq"]
+
+
+def test_replaced_socket_ends_without_a_traceback(caplog) -> None:  # noqa: ANN001
+    """The old handler is busy when superseded, then goes back to receive."""
+    app, _bus = _bus_app()
+    entered, release = threading.Event(), threading.Event()
+
+    def _slow_batch(_instruments):  # noqa: ANN001, ANN202
+        entered.set()
+        release.wait(5)
+        return {}
+
+    broker = app.state.session.broker
+    broker.quote_batch.side_effect = _slow_batch
+    broker.get_quote.return_value = None
+    with TestClient(app) as client:
+        with client.websocket_connect("/api/stream?stream=dupe") as old:
+            old.send_json(
+                {
+                    "type": "subscribe",
+                    "instruments": ["NSE:RELIANCE"],
+                    "depth": "off",
+                    "snapshot": True,
+                }
+            )
+            assert entered.wait(5)
+            with client.websocket_connect("/api/stream?stream=dupe") as new:
+                new.send_json({"type": "stats"})
+                _read_until(new, lambda f: f["type"] == "stats")
+                release.set()
+                time.sleep(0.2)
+    assert "Traceback" not in caplog.text
 
 
 # ---------------------------------------------------------------------------
