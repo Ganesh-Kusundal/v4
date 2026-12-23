@@ -572,8 +572,8 @@ class ParquetStorage:
 
         Takes the cross-process ``lake_lock`` for this store's root (W1B T1):
         the lake has one writer at a time, across processes as well as
-        threads. Re-entrant, so a caller already holding the lock (a sync
-        converge) nests without deadlocking.
+        threads. Re-entrant, so a caller already holding the lock (a
+        reconcile) nests without deadlocking.
         """
         with lake_lock(self._ohlcv_root.parent):
             return self._upsert_unlocked(df, conflict=conflict)

@@ -94,6 +94,8 @@ def _patch_both(tmp_path, monkeypatch):
     (store_dir / "ohlcv" / "symbol=AAA").mkdir(parents=True)
     (store_dir / "ohlcv" / "symbol=BBB").mkdir(parents=True)
     (store_dir / "ohlcv" / "symbol=CCC").mkdir(parents=True)
+    # The route takes the lake's sync lock: keep it off the real lake.
+    monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(store_dir))
 
     class _FakeStorage:
         def __init__(self, base_path):

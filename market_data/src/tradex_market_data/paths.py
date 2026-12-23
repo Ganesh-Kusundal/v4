@@ -19,8 +19,8 @@ shim when the last stale importer switches (latest 4c) — see W1B report.
 
 W1B T1: :func:`lake_lock` is the single-writer lock — cross-process
 (``flock`` on ``<root>/.lake.lock``) and re-entrant within one thread, so
-``SyncService.converge`` holding it can nest ``ParquetStorage.upsert``
-holding it again without deadlocking against itself.
+a caller holding it can nest ``ParquetStorage.upsert`` holding it again
+without deadlocking against itself.
 """
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ def store_lake_root(store: object) -> Path | None:
     """The lake root whose lock a store's writes take (I1/I2).
 
     ``ParquetStorage.upsert`` locks ``_ohlcv_root.parent`` — that is the
-    root ``SyncService.converge`` must lock too, even when the store was
+    root a multi-write caller (reconcile) must lock too, even when the store was
     built with an ohlcv-suffixed ``base_path`` (locking ``base_path`` would
     create a second, divergent lock file). Falls back to ``base_path``
     (dropping a trailing ``ohlcv`` segment). A duck-typed in-memory store

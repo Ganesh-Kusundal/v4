@@ -479,6 +479,44 @@ def test_lake_sync_locked_is_not_200(monkeypatch):
     assert resp.json()["error"] == "sync_locked"
 
 
+def test_gap_sync_refuses_while_another_sync_runs(tmp_path, monkeypatch):
+    from tradex_interfaces.fastapi_app import create_app
+    from tradex_interfaces.routes import lake_query as lake_route
+    from tradex_market_data.sync_service import SyncReport, SyncService, sync_lock
+    from tradex_runtime import live as runtime_live
+
+    calls = []
+    monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(tmp_path))
+    (tmp_path / "ohlcv" / "symbol=RELIANCE").mkdir(parents=True)
+    monkeypatch.setattr(lake_route, "_load_env_local", lambda: None)
+    monkeypatch.setattr(
+        runtime_live,
+        "build_broker_from_env",
+        lambda name: SimpleNamespace(connect=lambda: None),
+    )
+    monkeypatch.setattr(
+        "tradex_market_data.symbol_resolve.resolve_universe_symbols",
+        lambda broker, insts: SimpleNamespace(ok=insts, quarantine=[], renamed=[]),
+    )
+    # A report a real route can serialise, so an unlocked run fails on the assert.
+    monkeypatch.setattr(
+        SyncService,
+        "converge",
+        lambda self, instruments, start, end, **k: (
+            calls.append(instruments)
+            or SyncReport(requested=1, fetched=0, written=0, converged=True)
+        ),
+    )
+
+    with sync_lock(tmp_path):
+        resp = TestClient(create_app(session=None)).post(
+            "/api/lake/gap-sync", json={"wait": True}
+        )
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["error"] == "sync_locked"
+    assert calls == []
+
+
 def test_lake_simulator_unavailable_is_not_200(tmp_path, monkeypatch):
     from tradex_interfaces.fastapi_app import create_app
 

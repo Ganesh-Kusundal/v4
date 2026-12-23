@@ -252,7 +252,12 @@ def _run_gap_sync(args: dict[str, Any]) -> dict[str, Any]:
 
     from tradex_domain.market_calendar import NSE_HOLIDAYS_2026
     from tradex_market_data.parquet_storage import ParquetStorage
-    from tradex_market_data.sync_service import SyncConfig, SyncLocked, SyncService
+    from tradex_market_data.sync_service import (
+        SyncConfig,
+        SyncLocked,
+        SyncService,
+        sync_lock,
+    )
 
     end = datetime.now()
     start = end - timedelta(days=lookback_days)
@@ -324,7 +329,10 @@ def _run_gap_sync(args: dict[str, Any]) -> dict[str, Any]:
     )
 
     try:
-        report = svc.converge(active_instruments, start, end, holidays=NSE_HOLIDAYS_2026)
+        with sync_lock(_data_root()):
+            report = svc.converge(
+                active_instruments, start, end, holidays=NSE_HOLIDAYS_2026
+            )
     except SyncLocked as exc:
         return {
             "ok": False,

@@ -8,7 +8,6 @@ process exit drops it.
 
 from __future__ import annotations
 
-import contextlib
 import fcntl
 import logging
 import threading
@@ -42,7 +41,6 @@ from tradex_market_data.parquet_storage import (
     CONFLICT_REJECT,
     ConflictingObservationError,
 )
-from tradex_market_data.paths import lake_lock, store_lake_root
 
 log = logging.getLogger(__name__)
 
@@ -621,8 +619,7 @@ class SyncService:
 
         # The next batch is fetched while this one is validated and written
         # (measured 2026-12-13: ~3s of lake write per batch, ~75s of a 500-symbol
-        # run, with the venue idle). Writes stay on this thread — it holds the
-        # lake lock, and a writer thread would deadlock on it — so it is the
+        # run, with the venue idle). Writes stay on this thread; it is the
         # fetch that runs ahead, one batch at most.
         pending = launch(0)
         for bi, batch in enumerate(batches_list, 1):
@@ -704,24 +701,12 @@ class SyncService:
         )
 
     def converge(self, instruments, start, end, *, holidays=None, now=None) -> SyncReport:
-        """Converge the lake under the single-writer lake lock (W1B T1).
+        """Scan, fetch the holes and re-scan until clean or out of budget.
 
-        The lock is re-entrant in this thread, so the per-batch
-        ``ParquetStorage.upsert`` lock nests inside it; another process's
-        writer waits for the whole converge instead of racing partitions.
+        Takes no lock of its own, so live writes proceed while this waits on
+        the broker: each batch ``upsert`` takes the lake lock for its write.
+        Callers take :func:`sync_lock` so only one sync runs per lake.
         """
-        # I1/I2: lock the root upsert locks (_ohlcv_root.parent via
-        # store_lake_root), never a divergent base_path lock file; an
-        # unrooted duck-typed store (in-memory) needs no cross-process lock
-        # and must never fall back to the real datalake_root().
-        root = store_lake_root(self._store)
-        lock_ctx = lake_lock(root) if root is not None else contextlib.nullcontext()
-        with lock_ctx:
-            return self._converge_unlocked(
-                instruments, start, end, holidays=holidays, now=now
-            )
-
-    def _converge_unlocked(self, instruments, start, end, *, holidays=None, now=None) -> SyncReport:
         inst_list = list(instruments)
         clock = now or datetime.now(IST)
         t0 = time.monotonic()

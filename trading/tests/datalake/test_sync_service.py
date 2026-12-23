@@ -676,8 +676,8 @@ def test_the_next_batch_is_fetched_while_this_one_is_written() -> None:
 
     Measured 2026-12-13 on 500 symbols: ~3s of lake write per 20-symbol batch,
     ~75s of every run, during which nothing was being fetched. The write stays
-    on the calling thread (it holds the lake lock); the *next fetch* runs
-    beside it. The store here blocks its first write until the broker has been
+    on the calling thread; the *next fetch* runs beside it. The store here
+    blocks its first write until the broker has been
     asked for the second symbol — sequential code never asks, and times out."""
     import threading
 
@@ -706,3 +706,38 @@ def test_the_next_batch_is_fetched_while_this_one_is_written() -> None:
     assert overlapped == [True]
     assert report.failed == {}
     assert report.fetched == 3
+
+
+def test_live_write_finishes_while_a_sync_waits_on_the_broker(tmp_path) -> None:
+    """A converge stuck on the network must not hold the lake lock: the live
+    feed's one-bar write for another symbol has to land meanwhile."""
+    import threading
+
+    from tradex_market_data.parquet_storage import ParquetStorage
+
+    waiting, release = threading.Event(), threading.Event()
+
+    class _Broker(FakeBroker):
+        def history(self, inst, timeframe, start, end):
+            waiting.set()
+            release.wait(timeout=10)
+            return super().history(inst, timeframe, start, end)
+
+    store = ParquetStorage(tmp_path)
+    svc = SyncService(_Broker(), store, SyncConfig(timeframe="1m"))
+    bar = series_to_frame(_full_series(_eq("Y"), START, START), "Y")
+    syncer = threading.Thread(
+        target=svc.converge, args=([_eq("X")], START, END), daemon=True
+    )
+    writer = threading.Thread(target=store.upsert, args=(bar,), daemon=True)
+    try:
+        syncer.start()
+        assert waiting.wait(timeout=5)
+        writer.start()
+        writer.join(timeout=2)
+        assert not writer.is_alive()
+    finally:
+        release.set()
+    syncer.join(timeout=10)
+    assert not syncer.is_alive()
+    assert set(store.symbols()) == {"X", "Y"}

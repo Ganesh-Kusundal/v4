@@ -7,10 +7,17 @@ from decimal import Decimal
 from unittest.mock import MagicMock
 
 import pandas as pd
+import pytest
 from tradex_domain.instruments import Equity
 from tradex_domain.market_calendar import IST
 from tradex_market_data.live_sync import LiveMarketSyncer, MinuteBarAggregator, rows_to_frame
-from tradex_market_data.sync_service import SyncReport, SyncService
+from tradex_market_data.sync_service import SyncReport, SyncService, sync_lock
+
+
+@pytest.fixture(autouse=True)
+def _scratch_lake(tmp_path, monkeypatch):
+    """Catch-up takes the lake's sync lock: keep it off the real lake."""
+    monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(tmp_path))
 
 
 def _epoch_ms(day: str, clock: str) -> int:
@@ -1539,3 +1546,19 @@ def test_repeated_catchup_failures_back_off_and_hold_other_triggers(monkeypatch)
     syncer._run_catchup(now[0])
     converged[0] = False
     assert pause() == 30
+
+
+def test_catchup_reports_sync_locked_when_another_sync_runs(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(SyncService, "converge", lambda self, *a, **k: calls.append(a))
+    now = datetime(2026, 12, 16, 9, 20, 10, tzinfo=IST)
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=MagicMock(),
+        store=MagicMock(), instruments=[Equity.of("NSE", "RELIANCE")],
+        clock=lambda: now,
+    )
+    with sync_lock(tmp_path):
+        syncer._run_catchup(now)
+    assert calls == []
+    assert syncer.status()["catchup_error"].startswith("sync_locked:")
+    assert syncer.status()["catchup_retry_at"] is not None

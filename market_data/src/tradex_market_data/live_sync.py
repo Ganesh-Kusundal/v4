@@ -40,12 +40,14 @@ from tradex_market_data.parquet_storage import (
     CONFLICT_REJECT,
     ConflictingObservationError,
 )
+from tradex_market_data.paths import datalake_root
 from tradex_market_data.sync_service import (
     SyncConfig,
     SyncLocked,
     SyncService,
     last_closed,
     series_to_frame,
+    sync_lock,
 )
 
 log = logging.getLogger(__name__)
@@ -719,9 +721,10 @@ class LiveMarketSyncer:
             broker_name=self._broker_name,
         )
         try:
-            report = svc.converge(
-                active_instruments, start_ist, catchup_end, holidays=holidays
-            )
+            with sync_lock(datalake_root()):
+                report = svc.converge(
+                    active_instruments, start_ist, catchup_end, holidays=holidays
+                )
             benchmarks_written, benchmark_error = self._run_benchmark_catchup(
                 catchup_end
             )
