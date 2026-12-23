@@ -529,8 +529,8 @@ launchctl kickstart -k gui/$(id -u)/com.tradex.backend
 | `/api/stream` accepts per minute | up to 513 | under 5 per open tab |
 | Age of `last_bar_minute` | 18 min | 2 min or less |
 | `bars_pending` | 7,096 | back under 600 each minute |
-| Upstox history calls in 30 min | 1,576 and rising | under 1,000 after the boot run |
-| 500-stock runs after boot | every 6–10 min | none without an Upstox outage |
+| Upstox history calls in 30 min | 1,576 and rising | about 1,000 in the first 10 minutes (boot run plus one repair), then flat |
+| 500-stock runs after boot | every 6–10 min | one, about 10 minutes after boot (the first bar of every stock has no volume), then none without an Upstox outage |
 | "Circuit breaker is OPEN" for history | 180 | 0 |
 
 - [ ] **Step 4: Check after 15:36 IST** that one full run finished and no provisional bar of today is left.
