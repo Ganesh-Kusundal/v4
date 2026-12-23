@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 import time
 
+import pytest
 from tradex_domain.rate_limiting import (
     AcquireResult,
     MultiBucketRateLimiter,
@@ -13,6 +14,7 @@ from tradex_domain.rate_limiting import (
     registered_limiter,
 )
 
+from tradex_brokers.common.rate_table import DHAN_RATE_TABLE
 from tradex_brokers.common.resilience import limiter_for_provider
 
 
@@ -156,3 +158,13 @@ def test_limiter_for_provider_registers_for_budget_reporting() -> None:
     limiter = limiter_for_provider("upstox")
     assert registered_limiter("upstox") is limiter
     clear_registered_limiters()
+
+
+@pytest.mark.parametrize("bucket", ["quotes", "option_chain", "options_historical"])
+def test_dhan_data_cooldown_is_short(bucket: str) -> None:
+    assert DHAN_RATE_TABLE[bucket]["cooldown_seconds"] == 5.0
+
+
+@pytest.mark.parametrize("bucket", ["orders", "admin"])
+def test_dhan_order_and_admin_cooldown_is_unchanged(bucket: str) -> None:
+    assert DHAN_RATE_TABLE[bucket]["cooldown_seconds"] == 130.0

@@ -12,6 +12,8 @@ from __future__ import annotations
 
 RateTable = dict[str, dict[str, float | int | tuple[tuple[int, float], ...]]]
 
+# Dhan asks for a retry after 1 second; the 5 s cooldown on the data buckets
+# leaves room for a second client on the same account.
 DHAN_RATE_TABLE: RateTable = {
     "orders": {
         "rate_per_second": 10.0,
@@ -28,7 +30,7 @@ DHAN_RATE_TABLE: RateTable = {
         "rate_per_second": 0.8,
         "capacity": 2,
         "min_interval": 1.25,
-        "cooldown_seconds": 130.0,
+        "cooldown_seconds": 5.0,
     },
     "historical": {
         # DhanHQ documented limit (docs.dhanhq.co/api/v2/guides/rate-limits):
@@ -52,7 +54,7 @@ DHAN_RATE_TABLE: RateTable = {
         "rate_per_second": 2.0,
         "capacity": 3,
         "min_interval": 0.5,
-        "cooldown_seconds": 130.0,
+        "cooldown_seconds": 5.0,
         "wait_cooldown": True,
     },
     "expired_historical": {
@@ -66,7 +68,7 @@ DHAN_RATE_TABLE: RateTable = {
         "rate_per_second": 0.34,
         "capacity": 1,
         "min_interval": 3.0,
-        "cooldown_seconds": 130.0,
+        "cooldown_seconds": 5.0,
     },
     "admin": {
         "rate_per_second": 20.0,
