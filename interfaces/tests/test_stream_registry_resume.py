@@ -8,6 +8,7 @@ refcount/teardown), and the socket-level resume protocol
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 from datetime import UTC, datetime
@@ -15,6 +16,7 @@ from decimal import Decimal
 from unittest.mock import MagicMock
 
 import pytest
+from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 from tradex_interfaces.fastapi_app import create_app
 from tradex_interfaces.routes.stream_registry import (
@@ -237,6 +239,93 @@ def test_resume_from_seq_has_no_gap() -> None:
             seen.append(q2["seq"])
         assert seen == sorted(seen)
         assert len(seen) == len(set(seen))  # no dup
+
+
+def _subscribe_and_quote(ws, bus: ReactiveBus) -> tuple[int, int]:
+    """Subscribe, take one quote; returns (ack seq, quote seq)."""
+    ws.send_json({"type": "subscribe", "instruments": ["NSE:RELIANCE"], "depth": "off"})
+    ack = _read_until(ws, lambda f: f["type"] == "subscribed")
+    _publish_quote(bus)
+    return ack["seq"], _read_until(ws, lambda f: f["type"] == "quote")["seq"]
+
+
+@pytest.mark.parametrize("replay", [True, False])
+def test_takeover_loses_no_frame(replay: bool) -> None:
+    app, bus = _bus_app()
+    with TestClient(app) as client, client.websocket_connect("/api/stream?stream=to") as old:
+        ack, last = _subscribe_and_quote(old, bus)
+        query = f"&from_seq={ack}" if replay else ""
+        with client.websocket_connect(f"/api/stream?stream=to{query}") as new:
+            _publish_quote(bus, ltp="101")
+            _publish_quote(bus, ltp="102")  # so a lost frame fails instead of blocking
+            if replay:
+                assert new.receive_json()["seq"] == last
+            opened = new.receive_json()
+            assert (opened["type"], opened["seq"]) == ("stream_opened", last + 1)
+            assert opened["resumed"] is True
+            quote = new.receive_json()
+            assert (quote["type"], quote["seq"]) == ("quote", last + 2)
+
+
+def test_takeover_keeps_the_stream_with_no_grace(caplog) -> None:  # noqa: ANN001
+    app, bus = _bus_app(grace=0)
+    with caplog.at_level("INFO"), TestClient(app) as client:
+        with client.websocket_connect("/api/stream?stream=g0") as old:
+            _subscribe_and_quote(old, bus)
+            stream = app.state.stream_registry.get("g0")
+            caplog.clear()
+            with client.websocket_connect("/api/stream?stream=g0") as new:
+                closed = old.receive()
+                assert (closed["code"], closed["reason"]) == (1000, "superseded")
+                old.close()
+                deadline = time.monotonic() + 2
+                while stream.attach_count > 1 and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                assert stream.attach_count == 1
+                assert app.state.stream_registry.get("g0") is stream
+                _publish_quote(bus, ltp="101")
+                _publish_quote(bus, ltp="102")
+                _read_until(new, lambda f: f["type"] == "quote" and f["ltp"] == "102")
+                assert "stream detached" not in caplog.text
+                assert caplog.text.count("stream superseded client=g0#") == 1
+                assert caplog.text.index("stream superseded") < caplog.text.index("stream opened")
+
+
+def test_takeover_does_not_wait_for_a_stalled_close() -> None:
+    app, bus = _bus_app()
+    release, closed = threading.Event(), threading.Event()
+    with TestClient(app) as client, client.websocket_connect("/api/stream?stream=st") as old:
+        _subscribe_and_quote(old, bus)
+        old_ws = app.state.stream_registry.get("st").attached_ws
+
+        async def _stalled_close(**_kwargs) -> None:  # noqa: ANN003
+            await asyncio.to_thread(release.wait, 2)
+            closed.set()
+
+        old_ws.close = _stalled_close
+        try:
+            with client.websocket_connect("/api/stream?stream=st") as new:
+                new.send_json({"type": "stats"})  # so a lost frame fails instead of blocking
+                opened = _read_until(new, lambda f: f["type"] in ("stream_opened", "stats"))
+                assert opened["type"] == "stream_opened"
+                assert opened["resumed"] is True
+                assert not closed.is_set()
+        finally:
+            release.set()
+
+
+def test_takeover_survives_a_dead_old_socket() -> None:
+    app, bus = _bus_app()
+    with TestClient(app) as client, client.websocket_connect("/api/stream?stream=dd") as old:
+        _subscribe_and_quote(old, bus)
+
+        async def _dead_close(**_kwargs) -> None:  # noqa: ANN003
+            raise WebSocketDisconnect(code=1006)  # what starlette raises on a dead peer
+
+        app.state.stream_registry.get("dd").attached_ws.close = _dead_close
+        with client.websocket_connect("/api/stream?stream=dd") as new:
+            new.send_json({"type": "stats"})
+            _read_until(new, lambda f: f["type"] == "stats")
 
 
 def test_resume_with_changed_selection_forces_resnapshot() -> None:

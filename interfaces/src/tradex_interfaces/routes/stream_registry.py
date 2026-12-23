@@ -91,6 +91,7 @@ class LogicalStream:
         # attachment bookkeeping
         self.attach_count = 0
         self.attached_ws: Any = None
+        self.writer_task: Any = None
         self._fingerprint_history: list[tuple[int, str]] = [(0, self.fingerprint)]
 
     # -- selection fingerprint -------------------------------------------

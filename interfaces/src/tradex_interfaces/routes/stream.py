@@ -290,18 +290,20 @@ class _WsClientSession:
         self.stream, stream_created = stream_store.get_or_create(
             stream_id, outbound_max=self.outbound_max
         )
-        if self.stream.attached_ws is not None and self.stream.attached_ws is not self.ws:
+        previous_ws = self.stream.attached_ws
+        if previous_ws is not None:
             log.info("stream superseded client=%s", self.stream.holder)
-            try:
-                await self.stream.attached_ws.close(code=1000, reason="superseded")
-            except (OSError, RuntimeError):  # old socket already gone
-                pass
+        # Claim the stream before any await, so the old session cannot detach or evict it.
         stream_store.attach(self.stream)
         self.stream.attached_ws = self.ws
         log.info("stream opened client=%s resumed=%s", self.stream.holder, not stream_created)
         if self.registry is not None:
             self.registry.acquire()
             self._publish_client_gauge()
+        if self.stream.writer_task is not None:
+            # Waited for, not only cancelled: its pending get() could still take a frame.
+            self.stream.writer_task.cancel()
+            await asyncio.wait({self.stream.writer_task})
         # Registry-owned selection + queues + shared cells (T1): producers built
         # for this stream enqueue here across reattachments during the grace.
         self.wanted = self.stream.wanted
@@ -393,6 +395,7 @@ class _WsClientSession:
                 is_current=lambda: self.stream.attached_ws is self.ws,
             )
         )
+        self.stream.writer_task = writer_task
         status_tasks: list[asyncio.Task[Any]] = []
 
         try:
@@ -481,6 +484,13 @@ class _WsClientSession:
                 self.replay_controller = self.stream.replay_controller
 
             status_tasks.append(asyncio.create_task(self._feed_status_watch()))
+
+            # Closed only now: a half-open peer must not delay the new client's replay.
+            if previous_ws is not None:
+                try:
+                    await previous_ws.close(code=1000, reason="superseded")
+                except (OSError, RuntimeError, WebSocketDisconnect):  # already gone
+                    pass
 
             if needs_cold_snapshot and self.stream.wanted:
                 await self._snapshot(list(self.stream.wanted.values()))
