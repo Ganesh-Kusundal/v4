@@ -18,6 +18,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocket
 from tradex_interfaces.fastapi_app import create_app
 from tradex_interfaces.routes.stream_connection import run_writer
 from tradex_interfaces.routes.stream_registry import (
@@ -343,6 +344,52 @@ def test_takeover_logs_an_unexpected_close_error(caplog) -> None:  # noqa: ANN00
             new.send_json({"type": "stats"})
             _read_until(new, lambda f: f["type"] == "stats")
     assert "superseded socket close failed" in caplog.text
+
+
+@pytest.mark.parametrize("kind", ["drop", "takeover"])
+def test_unsent_resume_marker_never_reaches_the_next_client(kind: str, monkeypatch) -> None:  # noqa: ANN001
+    app, bus = _bus_app()
+    blocked = threading.Event()
+    real_send = WebSocket.send_json
+
+    async def _send(ws, data, mode="text") -> None:  # noqa: ANN001
+        if data.get("replayed") and not blocked.is_set():
+            blocked.set()
+            await asyncio.Event().wait()  # a full transport: the replay never gets further
+        await real_send(ws, data, mode)
+
+    with TestClient(app) as client:
+        with client.websocket_connect("/api/stream?stream=um") as ws:
+            ack, _ = _subscribe_and_quote(ws, bus)
+        url = f"/api/stream?stream=um&from_seq={ack}"
+        monkeypatch.setattr(WebSocket, "send_json", _send)
+        mid = client.websocket_connect(url)
+        mid.__enter__()
+        assert blocked.wait(2)
+        mid.send_json({"type": "stats"})
+        control = app.state.stream_registry.get("um").control
+        deadline = time.monotonic() + 2
+        while control.qsize() < 2 and time.monotonic() < deadline:  # marker and answer
+            time.sleep(0.01)
+        assert control.qsize() == 2
+        if kind == "drop":
+            mid.__exit__(None, None, None)
+        with client.websocket_connect(url) as new:
+            untagged = []
+
+            def _collect(frame: dict) -> None:
+                if not frame.get("replayed"):
+                    untagged.append(frame["type"])
+
+            _read_until(
+                new, lambda f: _collect(f) or "stats" in untagged and f["type"] == "stream_opened"
+            )
+            _publish_quote(bus, ltp="999")
+            _read_until(new, lambda f: _collect(f) or f.get("ltp") == "999")
+        if kind == "takeover":
+            mid.__exit__(None, None, None)
+    assert untagged.count("stream_opened") == 1
+    assert untagged.index("stats") < untagged.index("stream_opened")
 
 
 def test_only_the_current_resume_marker_is_not_tagged_replayed() -> None:

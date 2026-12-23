@@ -366,6 +366,11 @@ class _WsClientSession:
                 })
         elif client_supplied_id and not stream_created:
             # A replay goes first, tagged: this untagged frame marks where it ends.
+            # An unsent marker from an earlier connection would pass for this one.
+            for _ in range(self.control.qsize()):
+                frame = self.control.get_nowait()
+                if frame.get("type") != "stream_opened":
+                    self.control.put_nowait(frame)
             self._control({
                 "type": "stream_opened",
                 "stream": self.stream.stream_id,
