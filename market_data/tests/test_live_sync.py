@@ -359,6 +359,8 @@ def test_minute_bar_aggregator_supports_benchmark_symbols():
 
 def test_live_market_syncer_runs_benchmark_catchup(monkeypatch):
     from datetime import UTC
+
+    import pandas as pd
     from tradex_domain import HistoricalSeries, Timeframe
     from tradex_domain.market import Candle, OHLC
     from tradex_domain.value_objects import Price, Quantity
@@ -397,6 +399,7 @@ def test_live_market_syncer_runs_benchmark_catchup(monkeypatch):
 
     store = MagicMock()
     store.upsert.return_value = 2
+    store.read.return_value = pd.DataFrame()
     syncer = LiveMarketSyncer(
         broker=MagicMock(),
         broker_name="upstox",
@@ -414,6 +417,58 @@ def test_live_market_syncer_runs_benchmark_catchup(monkeypatch):
     assert store.upsert.call_count == 1
     assert "IDX:NIFTY" in syncer._instrument_ids
     assert "NSE:GOLDBEES" in syncer._instrument_ids
+
+
+def test_benchmark_catchup_writes_new_minutes_beside_a_differing_stored_bar(
+    tmp_path, monkeypatch
+):
+    import pandas as pd
+    from tradex_domain import HistoricalSeries, Timeframe
+    from tradex_domain.market import OHLC, Candle
+    from tradex_domain.value_objects import Price, Quantity
+    from tradex_market_data.parallel_fetcher import ParallelHistoryFetcher
+    from tradex_market_data.parquet_storage import ParquetStorage
+
+    def fake_fetch(self, instruments, timeframe, start, end):
+        def series(inst):
+            price = Price(Decimal("25700"))
+            return HistoricalSeries(
+                instrument=inst, timeframe=Timeframe.M1, start=start, end=end,
+                candles=[
+                    Candle(
+                        instrument=inst, timeframe=Timeframe.M1,
+                        timestamp=datetime(2026, 12, 16, 9, minute, tzinfo=IST),
+                        ohlc=OHLC(open=price, high=price, low=price, close=price),
+                        volume=Quantity(Decimal("0")),
+                    )
+                    for minute in (17, 18)
+                ],
+            )
+
+        return {str(i.instrument_id): series(i) for i in instruments}, []
+
+    monkeypatch.setattr(ParallelHistoryFetcher, "fetch", fake_fetch)
+    store = ParquetStorage(tmp_path)
+    store.upsert(pd.DataFrame([{
+        "timestamp": datetime(2026, 12, 16, 9, 17), "symbol": "NIFTY",
+        "exchange": "IDX", "timeframe": "1m", "kind": "index",
+        "open": 25000.0, "high": 25000.0, "low": 25000.0, "close": 25000.0,
+        "volume": 0,
+    }]))
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=MagicMock(),
+        store=store, instruments=[Equity.of("NSE", "RELIANCE")],
+        benchmark_broker=MagicMock(), benchmark_broker_name="dhan",
+        benchmark_symbols={"NIFTY": ("IDX", "NIFTY")},
+    )
+
+    written, error = syncer._run_benchmark_catchup(
+        datetime(2026, 12, 16, 9, 30, tzinfo=IST)
+    )
+
+    assert (written, error) == (1, None)
+    stored = store.read(symbols=["NIFTY"]).sort_values("timestamp")
+    assert list(stored["close"]) == [25000.0, 25700.0]
 
 
 class _RecordingQuotes:
@@ -737,6 +792,82 @@ def test_submit_flush_skips_incomplete_volume_bars():
     written = store.upsert.call_args[0][0]
     assert list(written["volume"]) == [50]
     assert syncer.status()["bars_skipped_incomplete"] == 1
+
+
+def test_failed_quote_group_is_repaired_from_history(monkeypatch, caplog):
+    def quotes(ids, broker=None, **_):
+        if broker == "dhan":
+            raise RuntimeError("Invalid TOTP")
+        return {"quotes": {i: {"broker": broker} for i in ids}, "errors": {}}
+
+    now = [datetime(2026, 12, 16, 12, 56, 10, tzinfo=IST)]
+    service = MagicMock()
+    service.quotes.side_effect = quotes
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=service,
+        store=MagicMock(), instruments=[Equity.of("NSE", "RELIANCE")],
+        benchmark_broker=MagicMock(), benchmark_broker_name="dhan",
+        benchmark_symbols={"NIFTY": ("IDX", "NIFTY")},
+        clock=lambda: now[0],
+    )
+    started = []
+    monkeypatch.setattr(syncer, "_start_catchup", started.append)
+
+    syncer._schedule_repair(datetime(2026, 12, 16, 12, 55))  # one already waiting
+    syncer._poll_once()
+    now[0] = datetime(2026, 12, 16, 12, 57, 10, tzinfo=IST)
+    syncer._poll_once()
+    syncer._maybe_retry_catchup(datetime(2026, 12, 16, 13, 3, tzinfo=IST))
+
+    assert started == [datetime(2026, 12, 16, 12, 58)]
+    assert caplog.text.count("Invalid TOTP") == 1  # said once, not every poll
+
+
+def test_skipped_live_bar_is_repaired_from_history(monkeypatch):
+    now = [datetime(2026, 12, 16, 9, 18, tzinfo=IST)]
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=MagicMock(),
+        store=MagicMock(), instruments=[Equity.of("NSE", "RELIANCE")],
+        clock=lambda: now[0],
+    )
+    started = []
+    monkeypatch.setattr(syncer, "_start_catchup", started.append)
+    syncer._submit_flush([{
+        "symbol": "RELIANCE", "exchange": "NSE", "kind": "equity",
+        "timeframe": "1m", "timestamp": datetime(2026, 12, 16, 9, 17),
+        "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
+        "volume": None, "provisional": True, "source": "upstox",
+    }])
+
+    syncer._maybe_retry_catchup(now[0])
+    assert started == []  # the venue has not published the minute yet
+
+    now[0] = datetime(2026, 12, 16, 9, 23, 1, tzinfo=IST)
+    syncer._maybe_retry_catchup(now[0])
+    syncer._maybe_retry_catchup(now[0])
+    # ends right after the lost minute: later minutes still belong to the live writer
+    assert started == [datetime(2026, 12, 16, 9, 18)]
+
+
+def test_bar_skipped_while_a_repair_waits_gets_its_own_repair(monkeypatch):
+    now = [datetime(2026, 12, 16, 9, 23, tzinfo=IST)]
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=MagicMock(),
+        store=MagicMock(), instruments=[Equity.of("NSE", "RELIANCE")],
+        clock=lambda: now[0],
+    )
+    started = []
+    monkeypatch.setattr(syncer, "_start_catchup", started.append)
+
+    for minute in (17, 21):
+        syncer._submit_flush(
+            [{"timestamp": datetime(2026, 12, 16, 9, minute), "volume": None}]
+        )
+    syncer._maybe_retry_catchup(now[0])
+    now[0] = datetime(2026, 12, 16, 9, 27, tzinfo=IST)
+    syncer._maybe_retry_catchup(now[0])
+
+    assert started == [datetime(2026, 12, 16, 9, 19), datetime(2026, 12, 16, 9, 22)]
 
 
 def test_catchup_cutoff_uses_verified_end_not_completion_clock(monkeypatch):
@@ -1338,3 +1469,73 @@ def test_flush_queue_is_bounded(monkeypatch):
     assert st["bars_rejected"] == 1
     assert st["write_error"] is not None
     assert "flush_queue_full" in st["write_error"]
+
+
+def test_flush_writes_new_bars_beside_one_history_wrote_first(tmp_path):
+    import pandas as pd
+    from tradex_market_data.parquet_storage import ParquetStorage
+
+    def bar(symbol, price):
+        return {
+            "timestamp": datetime(2026, 12, 16, 9, 17), "symbol": symbol,
+            "exchange": "NSE", "timeframe": "1m", "kind": "equity",
+            "open": price, "high": price, "low": price, "close": price,
+            "volume": 10,
+        }
+
+    store = ParquetStorage(tmp_path)
+    store.upsert(pd.DataFrame([bar("NIFTY", 25000.0)]))
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), quote_service=MagicMock(), store=store,
+        instruments=[], broker_name="upstox",
+    )
+
+    assert syncer._write_rows(
+        pd.DataFrame([bar("NIFTY", 25700.0), bar("RELIANCE", 1500.0)])
+    )
+
+    df = store.read(
+        symbols=["NIFTY", "RELIANCE"], start=datetime(2026, 12, 16),
+        end=datetime(2026, 12, 17), timeframe="1m",
+    )
+    assert dict(zip(df["symbol"], df["close"], strict=True)) == {
+        "NIFTY": 25000.0, "RELIANCE": 1500.0,
+    }
+    status = syncer.status()
+    assert "conflict" in status["write_error"]
+    assert status["bars_written_total"] == 1
+
+
+def test_repeated_catchup_failures_back_off_and_hold_other_triggers(monkeypatch):
+    now = [datetime(2026, 12, 16, 10, 0, tzinfo=IST)]
+    converged = [False]
+
+    def fake_converge(self, instruments, start, end, *, holidays=None):
+        return SyncReport(
+            requested=1, fetched=0, written=0, failed={}, converged=converged[0]
+        )
+
+    monkeypatch.setattr(SyncService, "converge", fake_converge)
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=MagicMock(),
+        store=MagicMock(), instruments=[Equity.of("NSE", "RELIANCE")],
+        catchup_retry_s=30.0, clock=lambda: now[0],
+    )
+
+    def pause() -> float:
+        syncer._run_catchup(now[0])
+        retry_at = datetime.fromisoformat(syncer.status()["catchup_retry_at"])
+        return (retry_at - now[0].replace(tzinfo=None)).total_seconds()
+
+    assert [pause() for _ in range(7)] == [30, 60, 120, 240, 480, 480, 480]
+
+    started = []
+    monkeypatch.setattr(syncer, "_start_catchup", started.append)
+    syncer._schedule_repair(datetime(2026, 12, 16, 9, 50))
+    syncer._maybe_retry_catchup(now[0])  # repair is due, the backoff is not
+    assert started == []
+
+    converged[0] = True
+    syncer._run_catchup(now[0])
+    converged[0] = False
+    assert pause() == 30

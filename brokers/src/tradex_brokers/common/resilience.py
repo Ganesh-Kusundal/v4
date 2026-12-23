@@ -796,6 +796,14 @@ class ResiliencePipeline:
         # fast instead of hammering the endpoint.  The breaker already counted
         # it as a failure (spec error-handling contract).
         if isinstance(result, dict) and result.get("_http_status") == 429:
+            # The only record of why a bucket went into cooldown; query dropped.
+            log.warning(
+                "broker 429 on %s bucket: %s %s -> %.300s",
+                bucket,
+                method,
+                url.split("?", 1)[0],
+                {k: v for k, v in result.items() if not k.startswith("_")},
+            )
             self._rate_limiter.trigger_cooldown(bucket)
 
         return result

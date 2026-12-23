@@ -68,6 +68,10 @@ _OHLCV_COLUMNS = [
 _CLOSE_FLUSH_GRACE = dt_time(15, 30, 10)
 _MAX_FLUSH_ATTEMPTS = 5
 _MAX_PENDING_BATCHES = 120
+# A live bar we had to drop is refetched from history after this long; it also
+# bounds how often an illiquid symbol can trigger a repair.
+_REPAIR_DELAY = timedelta(minutes=5)
+_RETRY_CAP_S = 480.0
 
 
 @dataclass
@@ -434,6 +438,10 @@ class LiveMarketSyncer:
         self._catchup_cutoff_ist: datetime | None = None
         self._catchup_report: dict[str, Any] | None = None
         self._catchup_retry_at: datetime | None = None
+        self._catchup_failures = 0
+        self._silent_sources: list[str] = []
+        self._repair_at: datetime | None = None
+        self._repair_through: datetime | None = None
         self._last_catchup_success_date: date | None = None
         self._catchup_error: str | None = None
         self._quote_error: str | None = None
@@ -579,6 +587,9 @@ class LiveMarketSyncer:
             combined = clip_to_closed(pd.concat(frames, ignore_index=True), now_ist)
             if combined.empty:
                 return 0, None
+            combined = self._drop_stored(combined)
+            if combined.empty:
+                return 0, None
             return int(self._store.upsert(combined, conflict=CONFLICT_REJECT)), None
         except ConflictingObservationError as exc:
             log.warning("live_sync: benchmark catch-up conflict: %s", exc)
@@ -586,6 +597,37 @@ class LiveMarketSyncer:
         except Exception as exc:  # noqa: BLE001 — non-fatal
             log.warning("live_sync: benchmark catch-up upsert failed: %s", exc)
             return 0, f"benchmark_catchup_failed: {exc}"
+
+    def _drop_stored(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Rows of *df* not yet in the lake. Stored minutes stand.
+
+        Offering one again with different prices makes CONFLICT_REJECT refuse the
+        whole batch, new minutes included.
+        """
+        stored = self._store.read(
+            symbols=sorted(set(df["symbol"])),
+            start=df["timestamp"].min(),
+            end=df["timestamp"].max(),
+            timeframe="1m",
+        )
+        if stored.empty:
+            return df
+        keys = ["symbol", "timestamp"]
+        return df[
+            ~pd.MultiIndex.from_frame(df[keys]).isin(
+                pd.MultiIndex.from_frame(stored[keys])
+            )
+        ]
+
+    def _write_unstored(self, df: pd.DataFrame) -> int:
+        try:
+            rest = self._drop_stored(df)
+            if rest.empty or len(rest) == len(df):
+                return 0
+            return int(self._store.upsert(rest, conflict=CONFLICT_REJECT))
+        except Exception as exc:  # noqa: BLE001 — the refusal is already reported
+            log.warning("live_sync: could not write bars beside conflict: %s", exc)
+            return 0
 
     def _start_catchup(self, now_ist: datetime) -> None:
         with self._lock:
@@ -608,13 +650,44 @@ class LiveMarketSyncer:
             with self._lock:
                 self._catchup_in_progress = False
 
+    def _next_retry(self, finished: datetime) -> datetime:
+        """Double the pause per failed run, so a rate limit can clear."""
+        with self._lock:
+            delay = self._catchup_retry_s * 2 ** min(self._catchup_failures, 10)
+            self._catchup_failures += 1
+        cap = max(_RETRY_CAP_S, self._catchup_retry_s)
+        return finished + timedelta(seconds=min(delay, cap))
+
+    def _schedule_repair(self, lost: datetime) -> bool:
+        """Refetch from history up to *lost*. True if none was already waiting."""
+        with self._lock:
+            self._repair_through = max(lost, self._repair_through or lost)
+            if self._repair_at is not None:
+                return False
+            self._repair_at = lost + _REPAIR_DELAY
+            return True
+
     def _maybe_retry_catchup(self, now_ist: datetime) -> None:
         now_ist = to_ist_naive(now_ist)
         with self._lock:
+            if self._catchup_in_progress:
+                return
             retry_at = self._catchup_retry_at
-            in_progress = self._catchup_in_progress
-        if retry_at is not None and not in_progress and now_ist >= retry_at:
+            if retry_at is not None and now_ist < retry_at:
+                return  # backing off; the retry covers any waiting repair
+            repair_end = None
+            if self._repair_at is not None and now_ist >= self._repair_at:
+                # Newer minutes are still queued for writing; refetching them
+                # would collide with the live writer.
+                through = self._repair_through
+                repair_end = min(through, now_ist - _REPAIR_DELAY) + timedelta(minutes=1)
+                self._repair_at = (
+                    through + _REPAIR_DELAY if through >= repair_end else None
+                )
+        if retry_at is not None:
             self._start_catchup(now_ist)
+        elif repair_end is not None:
+            self._start_catchup(repair_end)
 
     def _run_catchup(self, now_ist: datetime) -> None:
         catchup_end = to_ist_naive(now_ist)
@@ -672,7 +745,7 @@ class LiveMarketSyncer:
                 errors.append(benchmark_error)
             finished = to_ist_naive(self._clock())
             if errors:
-                retry_at = finished + timedelta(seconds=self._catchup_retry_s)
+                retry_at = self._next_retry(finished)
                 with self._lock:
                     self._catchup_finished_at = finished.isoformat()
                     self._catchup_report = summary
@@ -686,10 +759,11 @@ class LiveMarketSyncer:
                 return
             with self._lock:
                 self._catchup_finished_at = finished.isoformat()
-                self._catchup_cutoff_ist = cutoff
+                self._catchup_cutoff_ist = max(cutoff, self._catchup_cutoff_ist or cutoff)
                 self._catchup_report = summary
                 self._last_catchup_success_date = catchup_end.date()
                 self._catchup_retry_at = None
+                self._catchup_failures = 0
                 self._catchup_error = None
             if (report.written > 0 or benchmarks_written > 0) and self._on_bars_written is not None:
                 self._on_bars_written()
@@ -700,7 +774,7 @@ class LiveMarketSyncer:
             )
         except SyncLocked as exc:
             finished = to_ist_naive(self._clock())
-            retry_at = finished + timedelta(seconds=self._catchup_retry_s)
+            retry_at = self._next_retry(finished)
             with self._lock:
                 self._catchup_finished_at = finished.isoformat()
                 self._catchup_retry_at = retry_at
@@ -708,7 +782,7 @@ class LiveMarketSyncer:
             log.warning("live_sync: startup catch-up locked (%s)", exc)
         except Exception as exc:  # noqa: BLE001 — keep polling alive
             finished = to_ist_naive(self._clock())
-            retry_at = finished + timedelta(seconds=self._catchup_retry_s)
+            retry_at = self._next_retry(finished)
             with self._lock:
                 self._catchup_finished_at = finished.isoformat()
                 self._catchup_retry_at = retry_at
@@ -724,8 +798,10 @@ class LiveMarketSyncer:
             return
         incomplete = [r for r in rows if r.get("volume") is None]
         if incomplete:
+            skipped = max(r["timestamp"] for r in incomplete)
             with self._lock:
                 self._bars_skipped_incomplete += len(incomplete)
+            self._schedule_repair(skipped)
         rows = [r for r in rows if r.get("volume") is not None]
         if not rows:
             return
@@ -816,7 +892,7 @@ class LiveMarketSyncer:
             written = self._store.upsert(df, conflict=CONFLICT_REJECT)
         except ConflictingObservationError as exc:
             report = exc.report
-            accepted = int(report.rows_written)
+            accepted = int(report.rows_written) or self._write_unstored(df)
             rejected = int(report.conflicts) + int(report.rejected)
             latest_ts = pd.to_datetime(df["timestamp"]).max()
             with self._lock:
@@ -898,6 +974,22 @@ class LiveMarketSyncer:
                 "live_sync: quote poll returned no quotes with %d error(s)",
                 len(errors),
             )
+        # A source that returned nothing leaves holes no incomplete bar reports.
+        silent = [
+            source
+            for source, ids in self._quote_groups
+            if not any(iid in quotes for iid in ids)
+        ]
+        if silent:
+            self._schedule_repair(received_at.replace(second=0, microsecond=0))
+        # Said once per outage, not every poll.
+        if silent and silent != self._silent_sources:
+            log.warning(
+                "live_sync: no quotes from %s, history will be refetched: %s",
+                ", ".join(silent),
+                "; ".join(sorted({str(e.get("message")) for e in errors.values()})[:3]),
+            )
+        self._silent_sources = silent
         if received_at.time() < MARKET_CLOSE:
             completed = self._aggregator.ingest(quotes, received_at)
         else:
@@ -915,6 +1007,7 @@ class LiveMarketSyncer:
                 if (
                     self._last_catchup_success_date is not None
                     and now_ist.date() != self._last_catchup_success_date
+                    and self._catchup_retry_at is None
                 ):
                     self._aggregator.reset()
                     self._start_catchup(now_ist)
