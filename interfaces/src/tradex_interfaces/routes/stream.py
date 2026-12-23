@@ -354,17 +354,18 @@ class _WsClientSession:
                     "reason": "unknown_stream",
                 })
         elif client_supplied_id and not stream_created:
+            # Queued, so a replay (sent first) ends where this frame starts.
+            self._control({
+                "type": "stream_opened",
+                "stream": self.stream.stream_id,
+                "epoch": self.stream.epoch,
+                "resumed": True,
+            })
             if from_seq:
                 kind, decision = self.stream.resume_decision(from_seq)
                 if kind == "replay":
                     resume_prelude = decision
                 else:
-                    self._control({
-                        "type": "stream_opened",
-                        "stream": self.stream.stream_id,
-                        "epoch": self.stream.epoch,
-                        "resumed": True,
-                    })
                     self._control({
                         "type": "resync_required",
                         "stream": self.stream.stream_id,
@@ -377,13 +378,6 @@ class _WsClientSession:
                         "stream": self.stream.stream_id,
                     })
                     needs_cold_snapshot = True
-            else:
-                self._control({
-                    "type": "stream_opened",
-                    "stream": self.stream.stream_id,
-                    "epoch": self.stream.epoch,
-                    "resumed": True,
-                })
 
         writer_task = asyncio.create_task(
             run_writer(

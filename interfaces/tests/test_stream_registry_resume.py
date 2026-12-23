@@ -227,8 +227,12 @@ def test_resume_from_seq_has_no_gap() -> None:
         time.sleep(0.1)
         with client.websocket_connect(f"/api/stream?stream=client1&from_seq={last}") as ws:
             _publish_quote(bus, "TCS", "200")
+            opened = _read_until(ws, lambda f: f["type"] in ("stream_opened", "quote"))
+            assert opened["type"] == "stream_opened"
+            assert opened["resumed"] is True
+            assert opened["seq"] == last + 1
             q2 = _read_until(ws, lambda f: f["type"] == "quote")
-            assert q2["seq"] == last + 1
+            assert q2["seq"] == last + 2
             assert q2["stream"] == "client1"
             seen.append(q2["seq"])
         assert seen == sorted(seen)
