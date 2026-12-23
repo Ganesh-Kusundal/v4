@@ -818,7 +818,9 @@ def test_failed_quote_group_is_repaired_from_history(monkeypatch, caplog):
         clock=lambda: now[0],
     )
     started = []
-    monkeypatch.setattr(syncer, "_start_catchup", started.append)
+    monkeypatch.setattr(
+        syncer, "_start_catchup", lambda when, symbols=None: started.append(when)
+    )
 
     syncer._schedule_repair(datetime(2026, 12, 16, 12, 55))  # one already waiting
     syncer._poll_once()
@@ -838,7 +840,9 @@ def test_skipped_live_bar_is_repaired_from_history(monkeypatch):
         clock=lambda: now[0],
     )
     started = []
-    monkeypatch.setattr(syncer, "_start_catchup", started.append)
+    monkeypatch.setattr(
+        syncer, "_start_catchup", lambda when, symbols=None: started.append(when)
+    )
     syncer._submit_flush([{
         "symbol": "RELIANCE", "exchange": "NSE", "kind": "equity",
         "timeframe": "1m", "timestamp": datetime(2026, 12, 16, 9, 17),
@@ -864,11 +868,16 @@ def test_bar_skipped_while_a_repair_waits_gets_its_own_repair(monkeypatch):
         clock=lambda: now[0],
     )
     started = []
-    monkeypatch.setattr(syncer, "_start_catchup", started.append)
+    monkeypatch.setattr(
+        syncer, "_start_catchup", lambda when, symbols=None: started.append(when)
+    )
 
     for minute in (17, 21):
         syncer._submit_flush(
-            [{"timestamp": datetime(2026, 12, 16, 9, minute), "volume": None}]
+            [{
+                "symbol": "RELIANCE", "volume": None,
+                "timestamp": datetime(2026, 12, 16, 9, minute),
+            }]
         )
     syncer._maybe_retry_catchup(now[0])
     now[0] = datetime(2026, 12, 16, 9, 27, tzinfo=IST)
@@ -1661,6 +1670,7 @@ def test_bars_given_up_on_are_scheduled_for_repair():
     assert syncer.status()["bars_rejected"] == 2
     assert syncer._repair_at is not None
     assert syncer._repair_through == datetime(2026, 12, 16, 9, 21)
+    assert syncer._repair_symbols == {"RELIANCE"}
 
 
 def test_history_write_racing_a_live_flush_loses_nothing(tmp_path):
@@ -1731,3 +1741,271 @@ def test_catchup_reports_sync_locked_when_another_sync_runs(tmp_path, monkeypatc
     assert calls == []
     assert syncer.status()["catchup_error"].startswith("sync_locked:")
     assert syncer.status()["catchup_retry_at"] is not None
+
+
+def _repair_syncer(monkeypatch, now, *symbols, **kwargs):
+    """A syncer whose runs are recorded as ``(when, symbols)``, not started."""
+    syncer = LiveMarketSyncer(**{
+        "broker": MagicMock(), "broker_name": "upstox",
+        "quote_service": MagicMock(), "store": MagicMock(),
+        "instruments": [Equity.of("NSE", s) for s in symbols or ("RELIANCE",)],
+        "clock": lambda: now[0], **kwargs,
+    })
+    started = []
+    monkeypatch.setattr(
+        syncer, "_start_catchup",
+        lambda when, symbols=None: started.append((when, symbols)),
+    )
+    return syncer, started
+
+
+_INDEX_SOURCE = {
+    "benchmark_broker_name": "dhan",
+    "benchmark_symbols": {"NIFTY": ("IDX", "NIFTY")},
+}
+
+
+def _fake_converge(monkeypatch, **report):
+    calls = []
+
+    def converge(self, instruments, start, end, *, holidays=None):
+        calls.append([inst.symbol for inst in instruments])
+        return SyncReport(**{
+            "requested": len(instruments), "fetched": 0, "written": 0,
+            "converged": True, **report,
+        })
+
+    monkeypatch.setattr(SyncService, "converge", converge)
+    return calls
+
+
+class _ClockStop:
+    """Stop event whose waits move the clock through *times*, then stop the loop."""
+
+    def __init__(self, now, times):
+        self._now, self._times, self._stopped = now, iter(times), False
+
+    def is_set(self):
+        return self._stopped
+
+    def wait(self, _seconds):
+        when = next(self._times, None)
+        if when is None:
+            self._stopped = True
+        else:
+            self._now[0] = when
+
+
+def test_silent_index_source_repairs_no_stocks(monkeypatch):
+    def quotes(ids, broker=None, **_):
+        if broker == "dhan":
+            raise RuntimeError("down")
+        return {"quotes": {i: {"broker": broker} for i in ids}, "errors": {}}
+
+    now = [datetime(2026, 12, 16, 12, 57, 10, tzinfo=IST)]
+    service = MagicMock()
+    service.quotes.side_effect = quotes
+    syncer, started = _repair_syncer(
+        monkeypatch, now, quote_service=service, **_INDEX_SOURCE
+    )
+    syncer._poll_once()
+    syncer._maybe_retry_catchup(datetime(2026, 12, 16, 13, 3, tzinfo=IST))
+    assert started == [(datetime(2026, 12, 16, 12, 58), set())]
+
+
+def test_silent_stock_source_repairs_its_stocks(monkeypatch):
+    def quotes(ids, broker=None, **_):
+        if broker == "upstox":
+            raise RuntimeError("down")
+        return {"quotes": {i: {"broker": broker} for i in ids}, "errors": {}}
+
+    now = [datetime(2026, 12, 16, 12, 57, 10, tzinfo=IST)]
+    service = MagicMock()
+    service.quotes.side_effect = quotes
+    syncer, started = _repair_syncer(
+        monkeypatch, now, "RELIANCE", "TCS", quote_service=service, **_INDEX_SOURCE
+    )
+    syncer._poll_once()
+    syncer._maybe_retry_catchup(datetime(2026, 12, 16, 13, 3, tzinfo=IST))
+    assert started == [(datetime(2026, 12, 16, 12, 58), {"RELIANCE", "TCS"})]
+
+
+def test_benchmark_only_repair_makes_no_stock_history_call(monkeypatch):
+    now = [datetime(2026, 12, 16, 10, 0, tzinfo=IST)]
+    converge_calls = _fake_converge(monkeypatch)
+    syncer, started = _repair_syncer(monkeypatch, now)
+    benchmark_calls = []
+    results = iter([(0, "benchmark_catchup_failed: down"), (1, None)])
+    monkeypatch.setattr(
+        syncer, "_run_benchmark_catchup",
+        lambda when: benchmark_calls.append(when) or next(results),
+    )
+
+    syncer._run_catchup(now[0], symbols=set())
+    assert converge_calls == []
+    assert len(benchmark_calls) == 1
+
+    # only the benchmarks failed, so only they are retried
+    now[0] = datetime(2026, 12, 16, 10, 1, tzinfo=IST)
+    syncer._maybe_retry_catchup(now[0])
+    assert started[-1][1] == set()
+    syncer._run_catchup(now[0], symbols=set())
+    assert syncer.status()["catchup_error"] is None
+
+
+def test_repair_fetches_only_the_stocks_with_a_lost_bar(monkeypatch):
+    now = [datetime(2026, 12, 16, 9, 18, tzinfo=IST)]
+    converge_calls = _fake_converge(monkeypatch)
+    store = MagicMock()
+    store.upsert.side_effect = lambda df, conflict: len(df)
+    syncer, started = _repair_syncer(
+        monkeypatch, now, "RELIANCE", "TCS", "INFY", store=store
+    )
+    syncer._submit_flush([
+        {**_live_bar(17), "volume": None},
+        {**_live_bar(17), "symbol": "TCS"},
+        {**_live_bar(17), "symbol": "INFY"},
+    ])
+    syncer._maybe_retry_catchup(datetime(2026, 12, 16, 9, 23, tzinfo=IST))
+    assert started[0][1] == {"RELIANCE"}
+
+    syncer._run_catchup(*started[0])
+    assert converge_calls == [["RELIANCE"]]
+
+
+def test_waiting_repairs_add_their_stocks_together(monkeypatch):
+    now = [datetime(2026, 12, 16, 9, 23, tzinfo=IST)]
+    syncer, started = _repair_syncer(monkeypatch, now)
+    lost = datetime(2026, 12, 16, 9, 17)
+    syncer._schedule_repair(lost, {"TCS"})
+    syncer._schedule_repair(lost, {"INFY"})
+    syncer._maybe_retry_catchup(now[0])
+    assert started[-1][1] == {"TCS", "INFY"}
+
+    syncer._schedule_repair(lost, {"SBIN"})  # the finished set is not carried over
+    syncer._maybe_retry_catchup(now[0])
+    assert started[-1][1] == {"SBIN"}
+
+    syncer._schedule_repair(lost, {"TCS"})
+    syncer._schedule_repair(lost, None)
+    syncer._schedule_repair(lost, {"INFY"})
+    syncer._maybe_retry_catchup(now[0])
+    assert started[-1][1] is None
+    assert len(started) == 3
+
+
+def test_retry_covers_only_the_stocks_that_failed(monkeypatch):
+    now = [datetime(2026, 12, 16, 10, 0, tzinfo=IST)]
+    _fake_converge(monkeypatch, converged=False, failed={"TCS": "budget_exhausted"})
+    syncer, started = _repair_syncer(monkeypatch, now, "RELIANCE", "TCS", "INFY")
+    syncer._run_catchup(now[0])
+    now[0] = datetime(2026, 12, 16, 10, 0, 30, tzinfo=IST)
+    syncer._maybe_retry_catchup(now[0])
+    assert started[-1][1] == {"TCS"}
+
+    syncer._schedule_repair(datetime(2026, 12, 16, 9, 50), {"INFY"})
+    syncer._maybe_retry_catchup(now[0])  # a due repair rides along
+    assert started[-1] == (datetime(2026, 12, 16, 10, 0, 30), {"TCS", "INFY"})
+
+
+def test_run_that_raised_is_retried_for_the_same_stocks(monkeypatch):
+    now = [datetime(2026, 12, 16, 10, 0, tzinfo=IST)]
+
+    def boom(self, *args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(SyncService, "converge", boom)
+    syncer, started = _repair_syncer(monkeypatch, now, "RELIANCE", "TCS")
+    syncer._run_catchup(now[0], {"TCS"})
+    syncer._maybe_retry_catchup(datetime(2026, 12, 16, 10, 1, tzinfo=IST))
+    assert started[-1][1] == {"TCS"}
+
+
+def test_hour_long_outage_stays_inside_the_upstox_window(monkeypatch):
+    from datetime import timedelta
+
+    now = [datetime(2026, 12, 16, 10, 0, tzinfo=IST)]
+    converge_calls = _fake_converge(monkeypatch, converged=False)
+    service = MagicMock()
+    service.quotes.side_effect = RuntimeError("down")
+    syncer, _ = _repair_syncer(
+        monkeypatch, now, *(f"S{i}" for i in range(500)), quote_service=service
+    )
+    large_runs = []
+
+    def run_now(when, symbols=None):
+        syncer._run_catchup(when, symbols)
+        if len(converge_calls[-1]) > 100:
+            large_runs.append(now[0])
+
+    monkeypatch.setattr(syncer, "_start_catchup", run_now)
+    start = now[0]
+    syncer._stop_event = _ClockStop(
+        now, [start + timedelta(seconds=5 * i) for i in range(1, 721)]
+    )
+    syncer._run_loop()
+
+    max_large_runs_in_any_30_minutes = max(
+        sum(t <= other < t + timedelta(minutes=30) for other in large_runs)
+        for t in large_runs
+    )
+    assert max_large_runs_in_any_30_minutes <= 3
+    assert len(large_runs) >= 5  # spaced, not stopped
+
+
+def test_backoff_still_holds_a_due_full_run(monkeypatch):
+    now = [datetime(2026, 12, 17, 9, 15, tzinfo=IST)]
+    syncer, started = _repair_syncer(monkeypatch, now)
+    syncer._full_run_at = datetime(2026, 12, 16, 15, 36)
+    syncer._catchup_retry_at = datetime(2026, 12, 17, 9, 16)
+    syncer._maybe_retry_catchup(now[0])
+    assert started == []
+
+
+def test_narrow_run_does_not_move_the_cutoff(monkeypatch):
+    now = [datetime(2026, 12, 16, 9, 20, 10, tzinfo=IST)]
+    _fake_converge(monkeypatch)
+    syncer, _ = _repair_syncer(monkeypatch, now, "RELIANCE", "TCS")
+    syncer._run_catchup(now[0])
+    before = syncer.status()["catchup_cutoff_ist"]
+    assert before == "2026-12-16T09:19:00"
+    now[0] = datetime(2026, 12, 16, 9, 40, tzinfo=IST)
+    syncer._run_catchup(now[0], {"TCS"})
+    assert syncer.status()["catchup_cutoff_ist"] == before
+
+
+def test_always_failing_stock_does_not_block_the_next_days_full_run(monkeypatch):
+    now = [datetime(2026, 12, 16, 15, 40, tzinfo=IST)]
+    _fake_converge(monkeypatch, converged=False, failed={"BOSCHLTD": "no_data"})
+    syncer, started = _repair_syncer(monkeypatch, now, "RELIANCE", "BOSCHLTD")
+    syncer._full_run_at = datetime(2026, 12, 16, 15, 36)
+    syncer._aggregator = MagicMock()
+    syncer._run_catchup(now[0], {"BOSCHLTD"})
+
+    syncer._maybe_retry_catchup(datetime(2026, 12, 17, 9, 14, tzinfo=IST))
+    assert started[-1][1] == {"BOSCHLTD"}
+    syncer._aggregator.reset.assert_not_called()
+
+    syncer._maybe_retry_catchup(datetime(2026, 12, 17, 9, 15, tzinfo=IST))
+    assert started[-1][1] is None
+    syncer._aggregator.reset.assert_called_once()
+
+
+def test_one_full_run_after_the_close(monkeypatch):
+    now = [datetime(2026, 12, 24, 15, 34, tzinfo=IST)]
+    syncer, started = _repair_syncer(monkeypatch, now)
+    syncer._aggregator = MagicMock()
+    syncer._aggregator.flush_due.return_value = []
+    syncer._stop_event = _ClockStop(now, [
+        datetime(2026, 12, 24, 15, 35, tzinfo=IST),
+        datetime(2026, 12, 24, 15, 36, tzinfo=IST),
+        datetime(2026, 12, 24, 15, 40, tzinfo=IST),
+        datetime(2026, 12, 25, 15, 40, tzinfo=IST),  # holiday
+    ])
+    syncer._run_loop()
+    boot, *later = started
+    assert boot == (datetime(2026, 12, 24, 15, 34), None)
+    full_runs = sum(symbols is None for _, symbols in later)
+    assert full_runs == 1
+    assert later == [(datetime(2026, 12, 24, 15, 36), None)]
+    syncer._aggregator.reset.assert_not_called()  # same day

@@ -19,7 +19,7 @@ import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from datetime import time as dt_time
 from typing import Any
 
@@ -44,6 +44,7 @@ from tradex_market_data.paths import datalake_root
 from tradex_market_data.sync_service import (
     SyncConfig,
     SyncLocked,
+    SyncReport,
     SyncService,
     last_closed,
     series_to_frame,
@@ -74,6 +75,12 @@ _MAX_PENDING_BATCHES = 120
 # bounds how often an illiquid symbol can trigger a repair.
 _REPAIR_DELAY = timedelta(minutes=5)
 _RETRY_CAP_S = 480.0
+# Upstox allows 2,000 calls per 30 minutes: runs over this many stocks keep this
+# far apart, so three runs of 500 stay under it.
+_LARGE_REPAIR = 100
+_REPAIR_SPACING = timedelta(minutes=10)
+# One full run after the close collects whatever the day's repairs left out.
+_CLOSE_RUN = dt_time(15, 36)
 
 
 @dataclass
@@ -91,6 +98,11 @@ class _ActiveMinuteBar:
     exchange: str = "NSE"
     kind: str = "equity"
     source: str = ""
+
+
+def _join_symbols(a: set[str] | None, b: set[str] | None) -> set[str] | None:
+    """Union of two stock sets, where ``None`` means every stock."""
+    return None if a is None or b is None else a | b
 
 
 def _finite_positive(value: Any) -> float | None:
@@ -444,7 +456,11 @@ class LiveMarketSyncer:
         self._silent_sources: list[str] = []
         self._repair_at: datetime | None = None
         self._repair_through: datetime | None = None
-        self._last_catchup_success_date: date | None = None
+        # Stocks to refetch: None is every stock, empty is the benchmarks only.
+        self._repair_symbols: set[str] | None = set()
+        self._retry_symbols: set[str] | None = set()
+        self._full_run_at: datetime | None = None
+        self._large_run_at: datetime | None = None
         self._catchup_error: str | None = None
         self._quote_error: str | None = None
         self._write_error: str | None = None
@@ -631,23 +647,25 @@ class LiveMarketSyncer:
             log.warning("live_sync: could not write bars beside conflict: %s", exc)
             return 0
 
-    def _start_catchup(self, now_ist: datetime) -> None:
+    def _start_catchup(
+        self, now_ist: datetime, symbols: set[str] | None = None
+    ) -> None:
         with self._lock:
             if self._catchup_in_progress:
                 return
             self._catchup_in_progress = True
         thread = threading.Thread(
             target=self._catchup_worker,
-            args=(now_ist,),
+            args=(now_ist, symbols),
             name="live-catchup",
             daemon=True,
         )
         self._catchup_thread = thread
         thread.start()
 
-    def _catchup_worker(self, now_ist: datetime) -> None:
+    def _catchup_worker(self, now_ist: datetime, symbols: set[str] | None) -> None:
         try:
-            self._run_catchup(now_ist)
+            self._run_catchup(now_ist, symbols)
         finally:
             with self._lock:
                 self._catchup_in_progress = False
@@ -660,38 +678,81 @@ class LiveMarketSyncer:
         cap = max(_RETRY_CAP_S, self._catchup_retry_s)
         return finished + timedelta(seconds=min(delay, cap))
 
-    def _schedule_repair(self, lost: datetime) -> bool:
-        """Refetch from history up to *lost*. True if none was already waiting."""
+    def _schedule_repair(
+        self, lost: datetime, symbols: set[str] | None = None
+    ) -> bool:
+        """Refetch *symbols* up to *lost*. True if no repair was already waiting."""
         with self._lock:
             self._repair_through = max(lost, self._repair_through or lost)
+            self._repair_symbols = _join_symbols(self._repair_symbols, symbols)
             if self._repair_at is not None:
                 return False
             self._repair_at = lost + _REPAIR_DELAY
             return True
 
+    def _full_run_due(self, now_ist: datetime) -> bool:
+        """A new trading day, or today's close, without a full run. Hold the lock."""
+        last = self._full_run_at
+        day = now_ist.date()
+        if last is None or not is_trading_day(day) or day in NSE_HOLIDAYS_2026:
+            return False
+        if last.date() < day and now_ist.time() >= MARKET_OPEN:
+            return True
+        return now_ist.time() >= _CLOSE_RUN and last < datetime.combine(day, _CLOSE_RUN)
+
+    def _is_large(self, symbols: set[str] | None) -> bool:
+        count = len(self._instruments) if symbols is None else len(symbols)
+        return count > _LARGE_REPAIR
+
     def _maybe_retry_catchup(self, now_ist: datetime) -> None:
         now_ist = to_ist_naive(now_ist)
+        new_day = False
+        end = now_ist
+        symbols: set[str] | None = None
         with self._lock:
             if self._catchup_in_progress:
                 return
             retry_at = self._catchup_retry_at
             if retry_at is not None and now_ist < retry_at:
-                return  # backing off; the retry covers any waiting repair
-            repair_end = None
-            if self._repair_at is not None and now_ist >= self._repair_at:
-                # Newer minutes are still queued for writing; refetching them
-                # would collide with the live writer.
-                through = self._repair_through
-                repair_end = min(through, now_ist - _REPAIR_DELAY) + timedelta(minutes=1)
-                self._repair_at = (
-                    through + _REPAIR_DELAY if through >= repair_end else None
-                )
-        if retry_at is not None:
-            self._start_catchup(now_ist)
-        elif repair_end is not None:
-            self._start_catchup(repair_end)
+                return  # backing off holds every trigger
+            if self._full_run_due(now_ist):
+                new_day = self._full_run_at.date() < now_ist.date()
+                self._full_run_at = now_ist
+                self._retry_symbols = set()
+            else:
+                repair_due = self._repair_at is not None and now_ist >= self._repair_at
+                if retry_at is None and not repair_due:
+                    return
+                symbols = self._repair_symbols if repair_due else set()
+                if retry_at is not None:
+                    symbols = _join_symbols(symbols, self._retry_symbols)
+                if (
+                    self._is_large(symbols)
+                    and self._large_run_at is not None
+                    and now_ist < self._large_run_at + _REPAIR_SPACING
+                ):
+                    return
+                if repair_due:
+                    # Newer minutes are still queued for writing; refetching them
+                    # would collide with the live writer.
+                    through = self._repair_through
+                    repair_end = min(through, now_ist - _REPAIR_DELAY) + timedelta(minutes=1)
+                    if through >= repair_end:
+                        self._repair_at = through + _REPAIR_DELAY
+                    else:
+                        self._repair_at = None
+                        self._repair_symbols = set()
+                    if retry_at is None:
+                        end = repair_end
+            if self._is_large(symbols):
+                self._large_run_at = now_ist
+        if new_day:
+            self._aggregator.reset()
+        self._start_catchup(end, symbols)
 
-    def _run_catchup(self, now_ist: datetime) -> None:
+    def _run_catchup(
+        self, now_ist: datetime, symbols: set[str] | None = None
+    ) -> None:
         catchup_end = to_ist_naive(now_ist)
         with self._lock:
             self._state = "catching_up"
@@ -707,6 +768,10 @@ class LiveMarketSyncer:
                 active_instruments = list(resolved.ok)
         except Exception as exc:  # noqa: BLE001 — fallback to raw instruments
             log.warning("live_sync: symbol resolution skipped (%s)", exc)
+        if symbols is not None:
+            active_instruments = [
+                inst for inst in active_instruments if inst.symbol in symbols
+            ]
 
         svc = SyncService(
             self._broker,
@@ -721,10 +786,13 @@ class LiveMarketSyncer:
             broker_name=self._broker_name,
         )
         try:
-            with sync_lock(datalake_root()):
-                report = svc.converge(
-                    active_instruments, start_ist, catchup_end, holidays=holidays
-                )
+            if active_instruments:
+                with sync_lock(datalake_root()):
+                    report = svc.converge(
+                        active_instruments, start_ist, catchup_end, holidays=holidays
+                    )
+            else:
+                report = SyncReport(requested=0, fetched=0, written=0, converged=True)
             benchmarks_written, benchmark_error = self._run_benchmark_catchup(
                 catchup_end
             )
@@ -740,7 +808,9 @@ class LiveMarketSyncer:
                 "elapsed_s": round(report.elapsed_s, 2),
             }
             errors: list[str] = []
+            retry_symbols: set[str] | None = set()
             if not report.converged:
+                retry_symbols = set(report.failed) or symbols
                 errors.append(
                     f"catchup_incomplete: {len(report.failed)} failed"
                 )
@@ -753,6 +823,7 @@ class LiveMarketSyncer:
                     self._catchup_finished_at = finished.isoformat()
                     self._catchup_report = summary
                     self._catchup_retry_at = retry_at
+                    self._retry_symbols = retry_symbols
                     self._catchup_error = "; ".join(errors)
                 log.warning(
                     "live_sync: catch-up did not converge (%s); retry at %s",
@@ -762,18 +833,19 @@ class LiveMarketSyncer:
                 return
             with self._lock:
                 self._catchup_finished_at = finished.isoformat()
-                self._catchup_cutoff_ist = max(cutoff, self._catchup_cutoff_ist or cutoff)
+                if symbols is None:
+                    self._catchup_cutoff_ist = max(
+                        cutoff, self._catchup_cutoff_ist or cutoff
+                    )
+                cutoff = self._catchup_cutoff_ist
                 self._catchup_report = summary
-                self._last_catchup_success_date = catchup_end.date()
                 self._catchup_retry_at = None
                 self._catchup_failures = 0
                 self._catchup_error = None
             if (report.written > 0 or benchmarks_written > 0) and self._on_bars_written is not None:
                 self._on_bars_written()
             log.info(
-                "live_sync: startup catch-up complete (%s, cutoff=%s)",
-                summary,
-                cutoff.isoformat(),
+                "live_sync: catch-up complete (%s, cutoff=%s)", summary, cutoff
             )
         except SyncLocked as exc:
             finished = to_ist_naive(self._clock())
@@ -781,6 +853,7 @@ class LiveMarketSyncer:
             with self._lock:
                 self._catchup_finished_at = finished.isoformat()
                 self._catchup_retry_at = retry_at
+                self._retry_symbols = symbols
                 self._catchup_error = f"sync_locked: {exc}"
             log.warning("live_sync: startup catch-up locked (%s)", exc)
         except Exception as exc:  # noqa: BLE001 — keep polling alive
@@ -789,6 +862,7 @@ class LiveMarketSyncer:
             with self._lock:
                 self._catchup_finished_at = finished.isoformat()
                 self._catchup_retry_at = retry_at
+                self._retry_symbols = symbols
                 self._catchup_error = f"catchup_failed: {exc}"
             log.warning("live_sync: startup catch-up failed: %s", exc, exc_info=True)
 
@@ -804,7 +878,7 @@ class LiveMarketSyncer:
             skipped = max(r["timestamp"] for r in incomplete)
             with self._lock:
                 self._bars_skipped_incomplete += len(incomplete)
-            self._schedule_repair(skipped)
+            self._schedule_repair(skipped, {r["symbol"] for r in incomplete})
         rows = [r for r in rows if r.get("volume") is not None]
         if not rows:
             return
@@ -905,7 +979,7 @@ class LiveMarketSyncer:
                         )
                         lost = df["timestamp"].max()
                 if lost is not None:  # outside the lock: _schedule_repair takes it
-                    self._schedule_repair(lost.to_pydatetime())
+                    self._schedule_repair(lost.to_pydatetime(), set(df["symbol"]))
         finally:
             with self._lock:
                 self._flush_scheduled = False
@@ -1006,7 +1080,17 @@ class LiveMarketSyncer:
             if not any(iid in quotes for iid in ids)
         ]
         if silent:
-            self._schedule_repair(received_at.replace(second=0, microsecond=0))
+            silent_ids = {
+                iid for source, ids in self._quote_groups if source in silent for iid in ids
+            }
+            self._schedule_repair(
+                received_at.replace(second=0, microsecond=0),
+                {
+                    inst.symbol
+                    for inst in self._instruments
+                    if str(inst.instrument_id) in silent_ids
+                },
+            )
         # Said once per outage, not every poll.
         if silent and silent != self._silent_sources:
             log.warning(
@@ -1023,19 +1107,17 @@ class LiveMarketSyncer:
             self._submit_flush(completed)
 
     def _run_loop(self) -> None:
-        self._start_catchup(to_ist_naive(self._clock()))
+        boot_ist = to_ist_naive(self._clock())
+        with self._lock:
+            self._full_run_at = boot_ist
+            if self._is_large(None):
+                self._large_run_at = boot_ist
+        self._start_catchup(boot_ist)
         while not self._stop_event.is_set():
             now_ist = to_ist_naive(self._clock())
             self._kick_flush()
             self._maybe_retry_catchup(now_ist)
             if self._is_live_session(now_ist):
-                if (
-                    self._last_catchup_success_date is not None
-                    and now_ist.date() != self._last_catchup_success_date
-                    and self._catchup_retry_at is None
-                ):
-                    self._aggregator.reset()
-                    self._start_catchup(now_ist)
                 with self._lock:
                     self._state = "live"
                 started = datetime.now()
