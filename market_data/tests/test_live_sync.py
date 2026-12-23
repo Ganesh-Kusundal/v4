@@ -1670,7 +1670,7 @@ def test_bars_given_up_on_are_scheduled_for_repair():
     assert syncer.status()["bars_rejected"] == 2
     assert syncer._repair_at is not None
     assert syncer._repair_through == datetime(2026, 12, 16, 9, 21)
-    assert syncer._repair_symbols == {"RELIANCE"}
+    assert set(syncer._repair_lost) == {"RELIANCE"}
 
 
 def test_history_write_racing_a_live_flush_loses_nothing(tmp_path):
@@ -1979,16 +1979,13 @@ def test_always_failing_stock_does_not_block_the_next_days_full_run(monkeypatch)
     _fake_converge(monkeypatch, converged=False, failed={"BOSCHLTD": "no_data"})
     syncer, started = _repair_syncer(monkeypatch, now, "RELIANCE", "BOSCHLTD")
     syncer._full_run_at = datetime(2026, 12, 16, 15, 36)
-    syncer._aggregator = MagicMock()
     syncer._run_catchup(now[0], {"BOSCHLTD"})
 
     syncer._maybe_retry_catchup(datetime(2026, 12, 17, 9, 14, tzinfo=IST))
     assert started[-1][1] == {"BOSCHLTD"}
-    syncer._aggregator.reset.assert_not_called()
 
     syncer._maybe_retry_catchup(datetime(2026, 12, 17, 9, 15, tzinfo=IST))
     assert started[-1][1] is None
-    syncer._aggregator.reset.assert_called_once()
 
 
 def test_one_full_run_after_the_close(monkeypatch):
@@ -2009,3 +2006,82 @@ def test_one_full_run_after_the_close(monkeypatch):
     assert full_runs == 1
     assert later == [(datetime(2026, 12, 24, 15, 36), None)]
     syncer._aggregator.reset.assert_not_called()  # same day
+
+
+@pytest.mark.parametrize("retrying", [False, True])
+@pytest.mark.parametrize("every_stock", [False, True])
+def test_second_repair_keeps_only_the_stock_still_losing_bars(
+    monkeypatch, every_stock, retrying
+):
+    stocks = {f"S{i}" for i in range(150)}
+    now = [datetime(2026, 12, 16, 9, 21, tzinfo=IST)]
+    syncer, started = _repair_syncer(monkeypatch, now, *sorted(stocks))
+    first = None if every_stock else stocks
+    syncer._schedule_repair(datetime(2026, 12, 16, 9, 16), first)
+    syncer._schedule_repair(datetime(2026, 12, 16, 9, 20), {"S0"})
+    if retrying:
+        syncer._catchup_retry_at = datetime(2026, 12, 16, 9, 21)
+    syncer._maybe_retry_catchup(now[0])
+    assert started[-1][1] == first
+
+    syncer._catchup_retry_at = None
+    syncer._maybe_retry_catchup(datetime(2026, 12, 16, 9, 26, tzinfo=IST))
+    assert started[1:] == [(datetime(2026, 12, 16, 9, 21), {"S0"})]
+
+
+def test_delayed_morning_run_does_not_drop_open_bars(monkeypatch):
+    from datetime import timedelta
+
+    now = [datetime(2026, 12, 16, 10, 0, tzinfo=IST)]
+
+    def quotes(ids, broker=None, **_):
+        when = now[0]
+        return {"quotes": {i: {
+            "instrument": i, "broker": broker, "ltp": 100.0,
+            "ts": int(when.timestamp() * 1000),
+            "volume": (when.hour * 60 + when.minute) * 100 + when.second,
+        } for i in ids}, "errors": {}}
+
+    service = MagicMock()
+    service.quotes.side_effect = quotes
+    syncer, started = _repair_syncer(monkeypatch, now, quote_service=service)
+    syncer._catchup_retry_at = datetime(2026, 12, 17, 9, 20, 30)
+    resets = []
+    real_reset = syncer._aggregator.reset
+    monkeypatch.setattr(
+        syncer._aggregator, "reset", lambda: (resets.append(now[0]), real_reset())
+    )
+    rows = []
+    monkeypatch.setattr(syncer, "_submit_flush", rows.extend)
+    open_ = datetime(2026, 12, 17, 9, 15, tzinfo=IST)
+    syncer._stop_event = _ClockStop(
+        now, [open_ + timedelta(seconds=30 * i) for i in range(13)]
+    )
+    syncer._run_loop()
+
+    assert started[1] == (datetime(2026, 12, 17, 9, 20, 30), None)
+    assert resets == [open_]
+    assert [r["timestamp"].minute for r in rows] == [15, 16, 17, 18, 19, 20]
+    assert all(r["volume"] is not None for r in rows[1:])
+
+
+def test_close_run_waits_for_the_large_run_spacing(monkeypatch):
+    from datetime import timedelta
+
+    def at(minute):
+        return datetime(2026, 12, 16, 15, minute)
+
+    now = [at(15)]
+    syncer, started = _repair_syncer(monkeypatch, now, *(f"S{i}" for i in range(150)))
+    syncer._full_run_at = datetime(2026, 12, 16, 9, 15)
+    for minute in (15, 25, 35):
+        syncer._schedule_repair(at(minute) - timedelta(minutes=5), None)
+        syncer._maybe_retry_catchup(at(minute))
+    assert len(started) == 3
+
+    for minute in (36, 44):
+        syncer._maybe_retry_catchup(at(minute))
+    assert len(started) == 3
+    for minute in (45, 46, 56):
+        syncer._maybe_retry_catchup(at(minute))
+    assert started[3:] == [(at(45), None)]

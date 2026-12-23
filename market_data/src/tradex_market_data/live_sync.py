@@ -456,8 +456,10 @@ class LiveMarketSyncer:
         self._silent_sources: list[str] = []
         self._repair_at: datetime | None = None
         self._repair_through: datetime | None = None
+        # Latest lost minute per stock waiting for repair; the None key is every
+        # stock, no keys is the benchmarks only.
+        self._repair_lost: dict[str | None, datetime] = {}
         # Stocks to refetch: None is every stock, empty is the benchmarks only.
-        self._repair_symbols: set[str] | None = set()
         self._retry_symbols: set[str] | None = set()
         self._full_run_at: datetime | None = None
         self._large_run_at: datetime | None = None
@@ -684,7 +686,10 @@ class LiveMarketSyncer:
         """Refetch *symbols* up to *lost*. True if no repair was already waiting."""
         with self._lock:
             self._repair_through = max(lost, self._repair_through or lost)
-            self._repair_symbols = _join_symbols(self._repair_symbols, symbols)
+            for symbol in (None,) if symbols is None else symbols:
+                self._repair_lost[symbol] = max(
+                    lost, self._repair_lost.get(symbol, lost)
+                )
             if self._repair_at is not None:
                 return False
             self._repair_at = lost + _REPAIR_DELAY
@@ -706,7 +711,6 @@ class LiveMarketSyncer:
 
     def _maybe_retry_catchup(self, now_ist: datetime) -> None:
         now_ist = to_ist_naive(now_ist)
-        new_day = False
         end = now_ist
         symbols: set[str] | None = None
         with self._lock:
@@ -715,39 +719,47 @@ class LiveMarketSyncer:
             retry_at = self._catchup_retry_at
             if retry_at is not None and now_ist < retry_at:
                 return  # backing off holds every trigger
-            if self._full_run_due(now_ist):
-                new_day = self._full_run_at.date() < now_ist.date()
-                self._full_run_at = now_ist
-                self._retry_symbols = set()
-            else:
-                repair_due = self._repair_at is not None and now_ist >= self._repair_at
+            full_run = self._full_run_due(now_ist)
+            new_day = full_run and self._full_run_at.date() < now_ist.date()
+            repair_due = self._repair_at is not None and now_ist >= self._repair_at
+            if not full_run:
                 if retry_at is None and not repair_due:
                     return
-                symbols = self._repair_symbols if repair_due else set()
+                symbols = set()
+                if repair_due and None in self._repair_lost:
+                    symbols = None
+                elif repair_due:
+                    symbols = set(self._repair_lost)
                 if retry_at is not None:
                     symbols = _join_symbols(symbols, self._retry_symbols)
-                if (
-                    self._is_large(symbols)
-                    and self._large_run_at is not None
-                    and now_ist < self._large_run_at + _REPAIR_SPACING
-                ):
-                    return
-                if repair_due:
-                    # Newer minutes are still queued for writing; refetching them
-                    # would collide with the live writer.
-                    through = self._repair_through
-                    repair_end = min(through, now_ist - _REPAIR_DELAY) + timedelta(minutes=1)
-                    if through >= repair_end:
-                        self._repair_at = through + _REPAIR_DELAY
-                    else:
-                        self._repair_at = None
-                        self._repair_symbols = set()
-                    if retry_at is None:
-                        end = repair_end
+            if (
+                not new_day
+                and self._is_large(symbols)
+                and self._large_run_at is not None
+                and now_ist < self._large_run_at + _REPAIR_SPACING
+            ):
+                return
+            if full_run:
+                self._full_run_at = now_ist
+                self._retry_symbols = set()
+            elif repair_due:
+                # Newer minutes are still queued for writing; refetching them
+                # would collide with the live writer.
+                through = self._repair_through
+                repair_end = min(through, now_ist - _REPAIR_DELAY) + timedelta(minutes=1)
+                self._repair_at = (
+                    through + _REPAIR_DELAY if through >= repair_end else None
+                )
+                # This run repairs the older minutes: only newer losses still wait.
+                self._repair_lost = {
+                    symbol: lost
+                    for symbol, lost in self._repair_lost.items()
+                    if lost >= repair_end
+                }
+                if retry_at is None:
+                    end = repair_end
             if self._is_large(symbols):
                 self._large_run_at = now_ist
-        if new_day:
-            self._aggregator.reset()
         self._start_catchup(end, symbols)
 
     def _run_catchup(
@@ -1113,11 +1125,15 @@ class LiveMarketSyncer:
             if self._is_large(None):
                 self._large_run_at = boot_ist
         self._start_catchup(boot_ist)
+        session_day = boot_ist.date()
         while not self._stop_event.is_set():
             now_ist = to_ist_naive(self._clock())
             self._kick_flush()
             self._maybe_retry_catchup(now_ist)
             if self._is_live_session(now_ist):
+                if now_ist.date() != session_day:
+                    session_day = now_ist.date()
+                    self._aggregator.reset()
                 with self._lock:
                     self._state = "live"
                 started = datetime.now()
