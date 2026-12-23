@@ -291,12 +291,14 @@ class _WsClientSession:
             stream_id, outbound_max=self.outbound_max
         )
         if self.stream.attached_ws is not None and self.stream.attached_ws is not self.ws:
+            log.info("stream superseded client=%s", self.stream.holder)
             try:
                 await self.stream.attached_ws.close(code=1000, reason="superseded")
             except (OSError, RuntimeError):  # old socket already gone
                 pass
         stream_store.attach(self.stream)
         self.stream.attached_ws = self.ws
+        log.info("stream opened client=%s resumed=%s", self.stream.holder, not stream_created)
         if self.registry is not None:
             self.registry.acquire()
         # Registry-owned selection + queues + shared cells (T1): producers built
@@ -533,6 +535,8 @@ class _WsClientSession:
             try:
                 if self.stream.attached_ws is self.ws:
                     self.stream.attached_ws = None
+                    # Before detach(), which can evict at once; a superseded socket is silent.
+                    log.info("stream detached client=%s", self.stream.holder)
                 stream_store.detach(self.stream)
             except Exception:  # pragma: no cover – defensive
                 log.exception("stream detach failed")
@@ -794,6 +798,14 @@ class _WsClientSession:
         feed_info["feed_ready"] = status["ready"]
         feed_info["live_orders_enabled"] = status["live_orders_enabled"]
         self.stream.note_selection_change()
+        # A list, so repr escapes anything odd in a client-sent id.
+        log.info(
+            "stream subscribed client=%s depth=%s count=%d ids=%s",
+            self.stream.holder,
+            depth,
+            len(ids),
+            [str(i) for i in ids[:5]],
+        )
         self._ack({
             "type": "subscribed",
             "instruments": [str(i.instrument_id) for i in instruments],
@@ -845,6 +857,9 @@ class _WsClientSession:
                     self.registry.unsubscribe, instruments, client=self.stream.holder
                 )
             self.stream.note_selection_change()
+            log.info(
+                "stream unsubscribed client=%s count=%d", self.stream.holder, len(instruments)
+            )
             self._ack({
                 "type": "unsubscribed",
                 "instruments": [str(i.instrument_id) for i in instruments],
@@ -1417,7 +1432,8 @@ class _WsClientSession:
 
     def _stream_teardown(self) -> None:
         """Eviction teardown (detach grace expired): dispose producers."""
-        if self.registry is not None and self.stream.wanted:
+        holds_feed = self.registry is not None and bool(self.stream.wanted)
+        if holds_feed:
             # Off the loop: the registry lock is held across other clients' broker calls.
             self.loop.run_in_executor(
                 None, self._release_feed, list(self.stream.wanted.values())
@@ -1451,12 +1467,16 @@ class _WsClientSession:
             except Exception:  # noqa: BLE001 — defensive teardown
                 pass
         self.disposables.clear()
+        if not holds_feed:  # otherwise _release_feed logs it, once the release succeeds
+            log.info("stream released client=%s", self.stream.holder)
 
     def _release_feed(self, instruments: list[Any]) -> None:
         try:
             self.registry.unsubscribe(instruments, client=self.stream.holder)
         except Exception:  # noqa: BLE001 — nothing awaits this worker
             log.warning("stream release failed client=%s", self.stream.holder, exc_info=True)
+        else:
+            log.info("stream released client=%s", self.stream.holder)
 
 
 async def ws_stream(

@@ -46,12 +46,14 @@ def test_depth_survives_a_quote_client_and_its_grace_period() -> None:
         assert feed.depth_enabled is True
 
 
-def test_refused_resubscribe_keeps_the_stream(monkeypatch) -> None:
+def test_refused_resubscribe_keeps_the_stream(monkeypatch, caplog) -> None:
     app, feed = _feed_app()
-    with TestClient(app) as client, client.websocket_connect("/api/stream?stream=a") as ws:
+    url = "/api/stream?stream=a"
+    with caplog.at_level("INFO"), TestClient(app) as client, client.websocket_connect(url) as ws:
         _subscribe(ws, "off")
         monkeypatch.setattr(feed, "subscribe", MagicMock(side_effect=RuntimeError("down")))
         assert _subscribe(ws, "30")["type"] == "error"
+        assert caplog.text.count("stream subscribed") == 1
         _publish_quote(app.state.session.bus, "RELIANCE", "101")
         assert _next(ws, "quote").get("ltp") == "101"
 
@@ -66,6 +68,7 @@ def test_failed_release_is_logged(monkeypatch, caplog) -> None:
             )
         time.sleep(0.4)
     assert "stream release failed client=a#" in caplog.text
+    assert "stream released" not in caplog.text
 
 
 def test_blocked_registry_does_not_freeze_the_loop_on_eviction() -> None:
@@ -131,3 +134,29 @@ def test_clients_are_told_when_depth_stops(monkeypatch) -> None:
         frame = _next(ws, "feed_status")
         assert frame["type"] == "feed_status"
         assert frame["depth_active"] is False
+
+
+def test_log_names_the_client(caplog) -> None:
+    app, _ = _feed_app(grace=0.05)
+    with caplog.at_level("INFO"), TestClient(app) as client:
+        with client.websocket_connect("/api/stream?stream=orderflow-book") as ws:
+            _subscribe(ws, "30")
+            ws.send_json({"type": "unsubscribe", "instruments": ["NSE:RELIANCE"]})
+            _read_until(ws, lambda f: f["type"] == "unsubscribed")
+        time.sleep(0.4)
+    for event in ("opened", "subscribed", "unsubscribed", "detached", "released"):
+        assert f"stream {event} client=orderflow-book" in caplog.text
+
+
+def test_takeover_is_logged_and_the_old_socket_does_not_detach(caplog) -> None:
+    app, _ = _feed_app()
+    with caplog.at_level("INFO"), TestClient(app) as client:
+        with client.websocket_connect("/api/stream?stream=a") as old:
+            _subscribe(old, "off")
+            with client.websocket_connect("/api/stream?stream=a") as new:
+                _next(new, "stats")
+                old.close()
+                time.sleep(0.2)  # the old socket's cleanup runs
+                assert "stream superseded client=a#" in caplog.text
+                assert "resumed=True" in caplog.text
+                assert "stream detached" not in caplog.text
