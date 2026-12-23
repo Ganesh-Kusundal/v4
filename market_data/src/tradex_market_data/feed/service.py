@@ -862,14 +862,21 @@ class FeedRegistry:
     ``unsubscribe`` track per-instrument reference counts so a stream stays
     live while any client holds it and is only dropped when the last client
     releases it. Depth is enabled when any client requests it.
+
+    A caller that names itself (``client=``) holds at most one reference per
+    instrument and releases only what it holds; anonymous calls just count.
     """
 
     def __init__(self, feed: MarketFeed | None = None) -> None:
         self._feed = feed
         self._counts: dict[InstrumentId, int] = {}
         self._depth_counts: dict[InstrumentId, int] = {}
+        # client -> {instrument id: holds depth}
+        self._clients: dict[str, dict[InstrumentId, bool]] = {}
         self._connections = 0
-        self._lock = threading.Lock()
+        # Held across the feed calls too, so a join cannot land between a
+        # leaver's count change and its stop_depth. The feed never calls back.
+        self._lock = threading.RLock()
         # The boot tape is subscribed on the feed directly, before any client
         # exists. Each such instrument holds a permanent reference so a client
         # releasing it can never drop the tape (which would degrade the feed).
@@ -912,6 +919,7 @@ class FeedRegistry:
         instruments: Sequence[Instrument],
         *,
         depth: object = "off",
+        client: str | None = None,
     ) -> None:
         """Add refs for *instruments*; new instruments join the feed stream."""
         want_depth = _depth_wanted(depth)
@@ -932,61 +940,55 @@ class FeedRegistry:
                             f"stream instrument cap exceeded: {projected} > {cap} "
                             f"(max_stream_instruments)"
                         )
-            with_depth: list[Instrument] = []
-            quote_only: list[Instrument] = []
+            # Restored if the feed call fails: one leaked ref means the
+            # instrument (or the depth socket) is never torn down.
+            counts, depth_counts = dict(self._counts), dict(self._depth_counts)
+            held = {} if client is None else dict(self._clients.get(client, {}))
+            released_depth = False
             for inst in instruments:
                 iid = inst.instrument_id
-                self._counts[iid] = self._counts.get(iid, 0) + 1
-                if want_depth:
+                if iid not in held:
+                    self._counts[iid] = self._counts.get(iid, 0) + 1
+                had_depth = held.get(iid, False)
+                if want_depth and not had_depth:
                     self._depth_counts[iid] = self._depth_counts.get(iid, 0) + 1
-                    with_depth.append(inst)
-                else:
-                    quote_only.append(inst)
-        if self._feed is not None:
-            # Quote-only instruments join without pulling depth into the feed;
-            # depth-requested instruments always enable depth for themselves.
-            # A failed feed subscribe (socket open, cap, stopped feed) must not
-            # leave the refcounts behind: one leaked ref means the instrument is
-            # never dropped when clients leave, and a leaked depth ref means the
-            # depth socket is never torn down.
-            try:
-                if quote_only:
-                    self._feed.subscribe(quote_only)
-                if with_depth:
-                    self._feed.subscribe(with_depth, depth="30")
-            except Exception:
-                self._rollback_subscribe(instruments, want_depth=want_depth)
-                raise
+                elif had_depth and not want_depth:
+                    self._release_depth(iid)
+                    released_depth = True
+                if client is not None:
+                    held[iid] = want_depth
+            if self._feed is not None:
+                # Called even for holdings the client already had: idempotent,
+                # and it restarts a feed that was stopped in between.
+                try:
+                    self._feed.subscribe(instruments, depth="30" if want_depth else "off")
+                except Exception:
+                    self._counts, self._depth_counts = counts, depth_counts
+                    raise
+                if released_depth:
+                    self._stop_unheld_depth()
+            if client is not None:
+                self._clients[client] = held
 
-    def _rollback_subscribe(
-        self, instruments: Sequence[Instrument], *, want_depth: bool
+    def unsubscribe(
+        self, instruments: Sequence[Instrument], *, client: str | None = None
     ) -> None:
-        """Undo the refcounts :meth:`subscribe` took for a failed feed call."""
-        with self._lock:
-            for inst in instruments:
-                iid = inst.instrument_id
-                remaining = self._counts.get(iid, 0) - 1
-                if remaining <= 0:
-                    self._counts.pop(iid, None)
-                else:
-                    self._counts[iid] = remaining
-                if want_depth:
-                    depth_remaining = self._depth_counts.get(iid, 0) - 1
-                    if depth_remaining <= 0:
-                        self._depth_counts.pop(iid, None)
-                    else:
-                        self._depth_counts[iid] = depth_remaining
-
-    def unsubscribe(self, instruments: Sequence[Instrument]) -> None:
         """Drop refs for *instruments*; last holder removes them from the feed."""
         with self._lock:
+            held = None if client is None else self._clients.get(client, {})
             dropped: list[Instrument] = []
+            released_depth = False
             for inst in instruments:
                 iid = inst.instrument_id
-                held = self._counts.get(iid, 0)
-                if held == 0:
+                holds_depth = True  # anonymous callers give up a depth ref if any
+                if held is not None:
+                    if iid not in held:
+                        continue
+                    holds_depth = held.pop(iid)
+                count = self._counts.get(iid, 0)
+                if count == 0:
                     continue  # not added by this registry: never ours to drop
-                remaining = held - 1
+                remaining = count - 1
                 if iid in self._permanent:
                     self._counts[iid] = max(remaining, 1)
                 elif remaining <= 0:
@@ -994,17 +996,30 @@ class FeedRegistry:
                     dropped.append(inst)
                 else:
                     self._counts[iid] = remaining
-                depth_remaining = self._depth_counts.get(iid, 0) - 1
-                if depth_remaining <= 0:
-                    self._depth_counts.pop(iid, None)
-                else:
-                    self._depth_counts[iid] = depth_remaining
-            any_depth = any(self._depth_counts.values())
-        if self._feed is not None and dropped:
-            self._feed.unsubscribe(dropped)
-        # Tear down the depth stream once the last depth client is gone, so a
-        # later quote-only subscription never gets a depth socket opened.
-        if self._feed is not None and not any_depth and self._feed.depth_enabled:
+                if holds_depth:
+                    self._release_depth(iid)
+                    released_depth = True
+            if client is not None and not held:
+                self._clients.pop(client, None)
+            if self._feed is None:
+                return
+            # Before feed.unsubscribe, which stops the whole feed once empty.
+            # A named quote-only client never touches depth it did not hold.
+            if client is None or released_depth:
+                self._stop_unheld_depth()
+            if dropped:
+                self._feed.unsubscribe(dropped)
+
+    def _release_depth(self, iid: InstrumentId) -> None:
+        remaining = self._depth_counts.get(iid, 0) - 1
+        if remaining <= 0:
+            self._depth_counts.pop(iid, None)
+        else:
+            self._depth_counts[iid] = remaining
+
+    def _stop_unheld_depth(self) -> None:
+        """Tear down the depth stream once no client holds depth."""
+        if self._feed is not None and not self.any_depth and self._feed.depth_enabled:
             self._feed.stop_depth()
 
 

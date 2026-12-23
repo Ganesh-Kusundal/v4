@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from decimal import Decimal
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from tradex_domain.capabilities import BrokerCapabilities
@@ -584,6 +587,88 @@ class TestFeedRegistry:
         monkeypatch.undo()
         reg.subscribe([_reliance()])
         assert reg._counts[_reliance().instrument_id] == 1
+
+    def test_quote_client_leaving_keeps_another_clients_depth(self) -> None:
+        reg, feed, _, _ = self._make_registry()
+        reg.subscribe([_reliance()], depth="30", client="book")
+        reg.subscribe([_reliance()], client="prices")
+        reg.unsubscribe([_reliance()], client="prices")
+        assert feed.depth_enabled is True
+        assert feed.instruments == {_reliance().instrument_id}
+
+    def test_repeated_subscribe_needs_one_release(self) -> None:
+        reg, feed, _, _ = self._make_registry()
+        for _ in range(3):
+            reg.subscribe([_reliance()], depth="30", client="a")
+        reg.unsubscribe([_reliance()], client="a")
+        assert reg.any_depth is False
+        assert feed.depth_enabled is False
+        assert feed.instruments == set()
+
+    def test_repeated_subscribe_restarts_a_stopped_feed(self) -> None:
+        reg, feed, _, _ = self._make_registry()
+        reg.subscribe([_reliance()], depth="30", client="a")
+        feed.stop()
+        reg.subscribe([_reliance()], depth="30", client="a")
+        assert feed.depth_enabled is True
+
+    def test_client_switches_between_quote_and_depth(self) -> None:
+        reg, feed, _, _ = self._make_registry()
+        reg.subscribe([_reliance()], client="a")
+        reg.subscribe([_reliance()], depth="30", client="a")
+        assert feed.depth_enabled is True
+        reg.subscribe([_reliance()], client="a")
+        assert feed.depth_enabled is False
+        assert feed.instruments == {_reliance().instrument_id}
+
+    def test_releasing_what_the_client_never_held_is_ignored(self) -> None:
+        reg, feed, _, _ = self._make_registry()
+        reg.subscribe([_reliance()], depth="30", client="a")
+        reg.unsubscribe([_reliance()], client="b")
+        assert feed.depth_enabled is True
+        assert feed.instruments == {_reliance().instrument_id}
+
+    def test_failed_resubscribe_keeps_earlier_holdings(self, monkeypatch) -> None:
+        reg, feed, _, _ = self._make_registry()
+        reg.subscribe([_reliance()], client="a")
+        real = feed.subscribe
+        monkeypatch.setattr(feed, "subscribe", MagicMock(side_effect=RuntimeError("down")))
+        with pytest.raises(RuntimeError):
+            reg.subscribe([_reliance(), _tcs()], depth="30", client="a")
+        monkeypatch.setattr(feed, "subscribe", real)
+        assert reg.any_depth is False
+        reg.unsubscribe([_reliance()], client="a")
+        assert feed.instruments == set()
+
+    def test_joining_while_the_last_depth_client_leaves(self, monkeypatch) -> None:
+        reg, feed, _, _ = self._make_registry()
+        reg.subscribe([_reliance()], client="quotes")
+        reg.subscribe([_reliance()], depth="30", client="old")
+        stopping, proceed = threading.Event(), threading.Event()
+        real_stop = feed.stop_depth
+
+        def slow_stop(*args, **kwargs):
+            stopping.set()
+            assert proceed.wait(5)
+            real_stop(*args, **kwargs)
+
+        monkeypatch.setattr(feed, "stop_depth", slow_stop)
+        leave = threading.Thread(
+            target=reg.unsubscribe, args=([_reliance()],), kwargs={"client": "old"}
+        )
+        join = threading.Thread(
+            target=reg.subscribe,
+            args=([_reliance()],),
+            kwargs={"depth": "30", "client": "new"},
+        )
+        leave.start()
+        assert stopping.wait(5)
+        join.start()
+        time.sleep(0.1)
+        proceed.set()
+        leave.join(5)
+        join.join(5)
+        assert feed.depth_enabled is True
 
 
 class TestFeedSupervisorIntegration:
