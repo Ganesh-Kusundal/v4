@@ -105,11 +105,11 @@ class MarketDataMixin(Protocol):
         result: dict[InstrumentId, Price] = {}
         if not isinstance(raw, dict):
             return result
-        for rows in raw.values():
+        for segment, rows in raw.items():
             if not isinstance(rows, dict):
                 continue
             for security_id, info in rows.items():
-                instrument = id_map.get(str(security_id))
+                instrument = id_map.get((segment, str(security_id)))
                 if instrument is None or not isinstance(info, dict):
                     continue
                 result[instrument.instrument_id] = as_price(
@@ -132,11 +132,11 @@ class MarketDataMixin(Protocol):
         result: dict[InstrumentId, Quote] = {}
         if not isinstance(raw, dict):
             return result
-        for rows in raw.values():
+        for segment, rows in raw.items():
             if not isinstance(rows, dict):
                 continue
             for security_id, info in rows.items():
-                instrument = id_map.get(str(security_id))
+                instrument = id_map.get((segment, str(security_id)))
                 if instrument is None or not isinstance(info, dict):
                     continue
                 result[instrument.instrument_id] = self._quote_from_row(instrument, info)

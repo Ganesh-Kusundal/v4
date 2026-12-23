@@ -707,6 +707,24 @@ class TestMarketData:
         iid = InstrumentId.equity("NSE", "RELIANCE")
         assert iid in result
 
+    @pytest.mark.parametrize("method", ["quote_batch", "ltp_batch"])
+    @pytest.mark.parametrize("segments", [("NSE_EQ", "IDX_I"), ("IDX_I", "NSE_EQ")])
+    def test_batch_keeps_segments_apart_when_security_ids_repeat(self, method, segments):
+        """Dhan reuses ids across segments: 13 is both NIFTY and ABB."""
+        price = {"NSE_EQ": 5000.0, "IDX_I": 25000.0}
+        response = {"data": {seg: {"13": {"last_price": price[seg]}} for seg in segments}}
+        client, _, registry = _make_client([response])
+        abb = InstrumentId.equity("NSE", "ABB")
+        registry.register(abb, {"key": "NSE:13", "asset_class": "EQUITY"})
+        result = getattr(client, method)([_index(), Equity.of("NSE", "ABB")])
+        values = {
+            str(iid): getattr(value, "ltp", value).value for iid, value in result.items()
+        }
+        assert values == {
+            str(_index().instrument_id): Decimal("25000"),
+            str(abb): Decimal("5000"),
+        }
+
     def test_history_intraday_same_day_future_end_is_capped_at_now(self, monkeypatch):
         from tradex_brokers.dhan import _marketdata
 

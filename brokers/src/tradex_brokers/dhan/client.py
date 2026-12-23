@@ -309,17 +309,19 @@ class DhanApiClient(OrdersMixin, PortfolioMixin, MarketDataMixin, AdminMixin):
 
     def _batch_segment_map(
         self, instruments: Sequence[Instrument]
-    ) -> tuple[dict[str, list[int]], dict[str, Instrument]]:
+    ) -> tuple[dict[str, list[int]], dict[tuple[str, str], Instrument]]:
         segment_map: dict[str, list[int]] = {}
-        id_map: dict[str, Instrument] = {}
+        # Dhan reuses security ids across segments, so the id alone is not a key.
+        id_map: dict[tuple[str, str], Instrument] = {}
         for instrument in instruments:
             try:
                 sec_id = self._security_id(instrument.instrument_id)
                 security_id = int(sec_id)
             except (InstrumentNotFoundError, ValueError):
                 continue
-            segment_map.setdefault(self._segment(instrument), []).append(security_id)
-            id_map[sec_id] = instrument
+            segment = self._segment(instrument)
+            segment_map.setdefault(segment, []).append(security_id)
+            id_map[segment, sec_id] = instrument
         return segment_map, id_map
 
     # -- order mapping ------------------------------------------------------
