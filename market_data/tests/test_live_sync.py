@@ -1044,6 +1044,9 @@ def test_transient_flush_failure_is_retained_and_retried():
             self.calls = 0
             self.rows = []
 
+        def read(self, **kwargs):
+            return pd.DataFrame()
+
         def upsert(self, df, *, conflict):
             self.calls += 1
             if self.calls == 1:
@@ -1412,6 +1415,9 @@ def test_flush_retries_stop_after_max_attempts():
         def __init__(self):
             self.calls = 0
 
+        def read(self, **kwargs):
+            return pd.DataFrame()
+
         def upsert(self, df, *, conflict):
             self.calls += 1
             raise OSError("down")
@@ -1447,6 +1453,9 @@ def test_flush_queue_is_bounded(monkeypatch):
     class AlwaysFailStore:
         def __init__(self):
             self.calls = 0
+
+        def read(self, **kwargs):
+            return pd.DataFrame()
 
         def upsert(self, df, *, conflict):
             self.calls += 1
@@ -1511,6 +1520,166 @@ def test_flush_writes_new_bars_beside_one_history_wrote_first(tmp_path):
     status = syncer.status()
     assert "conflict" in status["write_error"]
     assert status["bars_written_total"] == 1
+
+
+def _live_bar(minute, close=100.0):
+    return {
+        "symbol": "RELIANCE", "exchange": "NSE", "kind": "equity",
+        "timeframe": "1m", "timestamp": datetime(2026, 12, 16, 9, minute),
+        "open": close, "high": close, "low": close, "close": close,
+        "volume": 100, "provisional": True, "source": "upstox",
+    }
+
+
+def _flush_syncer(store, now):
+    return LiveMarketSyncer(
+        broker=MagicMock(), broker_name="upstox", quote_service=MagicMock(),
+        store=store, instruments=[Equity.of("NSE", "RELIANCE")],
+        clock=lambda: now[0],
+    )
+
+
+def _queue_waiting(syncer, *minutes):
+    """Queue one batch per minute while a drain is notionally running."""
+    syncer._flush_scheduled = True
+    for minute in minutes:
+        syncer._submit_flush([_live_bar(minute)])
+    syncer._flush_scheduled = False
+
+
+def _written_minutes(df):
+    return sorted(ts.strftime("%H:%M") for ts in df["timestamp"])
+
+
+def _closes(store):
+    df = store.read(
+        symbols=["RELIANCE"], start=datetime(2026, 12, 16),
+        end=datetime(2026, 12, 17), timeframe="1m",
+    )
+    return {
+        ts.strftime("%H:%M"): close
+        for ts, close in zip(df["timestamp"], df["close"], strict=True)
+    }
+
+
+def _history_bar(minute, close):
+    import pandas as pd
+
+    bar = _live_bar(minute, close)
+    del bar["provisional"], bar["source"]
+    return pd.DataFrame([bar])
+
+
+def test_waiting_minutes_are_written_in_one_upsert():
+    store = MagicMock()
+    store.upsert.side_effect = lambda df, conflict: len(df)
+    syncer = _flush_syncer(store, [datetime(2026, 12, 16, 10, 0, tzinfo=IST)])
+    _queue_waiting(syncer, 20, 21, 22)
+    assert syncer.status()["bars_pending"] == 3
+
+    syncer._kick_flush()
+
+    assert store.upsert.call_count == 1
+    assert _written_minutes(store.upsert.call_args.args[0]) == ["09:20", "09:21", "09:22"]
+    assert syncer.status()["bars_pending"] == 0
+
+
+def test_bars_history_already_stored_are_dropped_before_the_write(tmp_path):
+    from tradex_market_data.parquet_storage import ParquetStorage
+
+    store = ParquetStorage(tmp_path)
+    store.upsert(_history_bar(20, 2500.0))
+    syncer = _flush_syncer(store, [datetime(2026, 12, 16, 10, 0, tzinfo=IST)])
+
+    syncer._submit_flush([_live_bar(20, 2501.0), _live_bar(21, 2502.0)])
+
+    assert _closes(store) == {"09:20": 2500.0, "09:21": 2502.0}
+    status = syncer.status()
+    assert status["bars_rejected"] == 0
+    assert status["bars_pending"] == 0
+    assert list((tmp_path / "ingest_quarantine").glob("*")) == []
+
+
+def test_bars_at_or_before_the_catchup_cutoff_are_not_written():
+    store = MagicMock()
+    store.upsert.side_effect = lambda df, conflict: len(df)
+    syncer = _flush_syncer(store, [datetime(2026, 12, 16, 10, 0, tzinfo=IST)])
+    _queue_waiting(syncer, 20, 21)
+    syncer._catchup_cutoff_ist = datetime(2026, 12, 16, 9, 20)
+
+    syncer._kick_flush()
+
+    assert _written_minutes(store.upsert.call_args.args[0]) == ["09:21"]
+    assert syncer.status()["bars_pending"] == 0
+
+
+@pytest.mark.parametrize("failing", ["upsert", "read"])
+def test_failed_merged_flush_keeps_every_bar_for_the_retry(failing):
+    from datetime import timedelta
+
+    store = MagicMock()
+    store.read.return_value = pd.DataFrame()
+    written = []
+
+    def upsert(df, conflict):
+        written.append(df)
+        return len(df)
+
+    store.upsert.side_effect = upsert
+    if failing == "upsert":
+        store.upsert.side_effect = [OSError("disk busy"), 3]
+    else:
+        store.read.side_effect = [OSError("disk busy"), pd.DataFrame()]
+    now = [datetime(2026, 12, 16, 10, 0, tzinfo=IST)]
+    syncer = _flush_syncer(store, now)
+    _queue_waiting(syncer, 20, 21, 22)
+
+    syncer._kick_flush()
+    assert syncer.status()["bars_pending"] == 3
+
+    now[0] += timedelta(seconds=6)
+    syncer._kick_flush()
+    df = store.upsert.call_args.args[0]
+    assert _written_minutes(df) == ["09:20", "09:21", "09:22"]
+    assert syncer.status()["bars_pending"] == 0
+
+
+def test_bars_given_up_on_are_scheduled_for_repair():
+    from datetime import timedelta
+
+    store = MagicMock()
+    store.read.return_value = pd.DataFrame()
+    store.upsert.side_effect = OSError("down")
+    now = [datetime(2026, 12, 16, 10, 0, tzinfo=IST)]
+    syncer = _flush_syncer(store, now)
+    _queue_waiting(syncer, 20, 21)
+
+    for _ in range(5):
+        syncer._kick_flush()
+        now[0] += timedelta(seconds=60)
+
+    assert syncer.status()["bars_rejected"] == 2
+    assert syncer._repair_at is not None
+    assert syncer._repair_through == datetime(2026, 12, 16, 9, 21)
+
+
+def test_history_write_racing_a_live_flush_loses_nothing(tmp_path):
+    from tradex_market_data.parquet_storage import ParquetStorage
+
+    store = ParquetStorage(tmp_path)
+    real_upsert = store.upsert
+
+    def history_first(df, **kwargs):
+        store.upsert = real_upsert
+        real_upsert(_history_bar(20, 2500.0))
+        return real_upsert(df, **kwargs)
+
+    store.upsert = history_first
+    syncer = _flush_syncer(store, [datetime(2026, 12, 16, 10, 0, tzinfo=IST)])
+
+    syncer._submit_flush([_live_bar(20, 2501.0), _live_bar(21, 2502.0)])
+
+    assert _closes(store) == {"09:20": 2500.0, "09:21": 2502.0}
 
 
 def test_repeated_catchup_failures_back_off_and_hold_other_triggers(monkeypatch):

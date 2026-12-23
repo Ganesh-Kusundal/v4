@@ -855,7 +855,26 @@ class LiveMarketSyncer:
                         now = to_ist_naive(self._clock())
                         if now < next_attempt:
                             return
-                finished = self._write_rows(df)
+                    if len(self._pending_flushes) > 1:
+                        frames, counts, _ = zip(*self._pending_flushes, strict=True)
+                        df = pd.concat(frames, ignore_index=True)
+                        attempts = max(counts)
+                        self._pending_flushes[:] = [(df, attempts, None)]
+                    cutoff = self._catchup_cutoff_ist
+                try:
+                    rows = df if cutoff is None else df[df["timestamp"] > cutoff]
+                    if not rows.empty:
+                        rows = self._drop_stored(rows)
+                except Exception as exc:  # noqa: BLE001 — retried like a failed write
+                    with self._lock:
+                        self._write_error = f"bar_flush_failed: {type(exc).__name__}"
+                    log.warning(
+                        "live_sync: stored-bar check failed: %s", type(exc).__name__
+                    )
+                    finished = False
+                else:
+                    finished = self._write_rows(rows)
+                lost = None
                 with self._lock:
                     if not self._pending_flushes:
                         continue
@@ -884,6 +903,9 @@ class LiveMarketSyncer:
                             f"bar_flush_failed: retries exhausted after "
                             f"{attempts} attempts: {self._write_error}"
                         )
+                        lost = df["timestamp"].max()
+                if lost is not None:  # outside the lock: _schedule_repair takes it
+                    self._schedule_repair(lost.to_pydatetime())
         finally:
             with self._lock:
                 self._flush_scheduled = False
