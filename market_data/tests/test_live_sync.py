@@ -365,11 +365,10 @@ def test_minute_bar_aggregator_supports_benchmark_symbols():
 
 
 def test_live_market_syncer_runs_benchmark_catchup(monkeypatch):
-    from datetime import UTC
 
     import pandas as pd
     from tradex_domain import HistoricalSeries, Timeframe
-    from tradex_domain.market import Candle, OHLC
+    from tradex_domain.market import OHLC, Candle
     from tradex_domain.value_objects import Price, Quantity
     from tradex_market_data.parallel_fetcher import ParallelHistoryFetcher
 
@@ -482,13 +481,32 @@ class _RecordingQuotes:
     def __init__(self, payload):
         self.payload = payload
         self.calls = []
+        self.health_keys = []
 
     def quotes(self, ids, broker=None, *, pin=False, health_key=None, max_age_seconds=0.0):
         self.calls.append((list(ids), broker, pin))
+        self.health_keys.append(health_key)
         return {
             "quotes": {iid: self.payload(iid, broker) for iid in ids},
             "errors": {},
         }
+
+
+def test_live_poll_uses_its_own_health_key():
+    qs = _RecordingQuotes(lambda iid, broker: {"instrument": iid, "broker": broker})
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(),
+        broker_name="upstox",
+        quote_service=qs,
+        store=MagicMock(),
+        instruments=[Equity.of("NSE", "RELIANCE")],
+        benchmark_broker=MagicMock(),
+        benchmark_broker_name="dhan",
+        benchmark_symbols={"NIFTY": ("IDX", "NIFTY")},
+    )
+    syncer._collect_quotes()
+    assert len(qs.health_keys) == 2
+    assert set(qs.health_keys) == {"live_sync"}
 
 
 def test_quotes_are_pinned_per_dataset_source():

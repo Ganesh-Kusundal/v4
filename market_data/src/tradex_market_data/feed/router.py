@@ -187,6 +187,15 @@ class MarketDataRouter:
                 self._event("broker_failures_total")
                 # Error class only: message text can carry URLs/provider
                 # details and must not reach the health surface.
+                # Checked first so calls already in flight do not log it again.
+                if health.available(capability):
+                    log.warning(
+                        "benched %s for %s after %s: %.0fs",
+                        runtime.name,
+                        capability,
+                        type(exc).__name__,
+                        cooldown,
+                    )
                 health.record_failure(capability, cooldown, type(exc).__name__)
                 last = exc
                 continue

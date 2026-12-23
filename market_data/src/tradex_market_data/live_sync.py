@@ -1042,7 +1042,10 @@ class LiveMarketSyncer:
         errors: dict[str, dict[str, Any]] = {}
         for source, ids in self._quote_groups:
             try:
-                res = self._quote_service.quotes(ids, broker=source, pin=True)
+                # Own bench: a failing UI quote call must not stop the live poll.
+                res = self._quote_service.quotes(
+                    ids, broker=source, pin=True, health_key="live_sync"
+                )
             except Exception as exc:  # noqa: BLE001 — keep other source healthy
                 errors[ids[0]] = {"code": "quote_call_failed", "message": str(exc)}
                 continue

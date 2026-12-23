@@ -198,6 +198,25 @@ def test_an_unmapped_broker_failure_logs_the_class_name_not_its_text(caplog):
     assert snapshot["available"] is False
 
 
+def test_benching_a_broker_is_logged_by_class_name(caplog):
+    clock = FakeClock()
+    runtimes = _runtimes(FakeBroker("dhan"), clock=clock)
+    router = MarketDataRouter(gateway_config(), runtimes, clock=clock)
+
+    def call(_broker):
+        raise RateLimitError("secret-token")
+
+    with caplog.at_level(logging.WARNING, logger="tradex_market_data.feed.router"):
+        with pytest.raises(NoHealthyBroker):
+            router.call("quotes", call)
+        # Refused while benched: no second bench, no second line.
+        with pytest.raises(NoHealthyBroker):
+            router.call("quotes", call)
+    assert caplog.text.count("RateLimitError") == 1
+    assert "benched dhan for quotes after RateLimitError: 30s" in caplog.text
+    assert "secret-token" not in caplog.text
+
+
 def _runtimes(*brokers: FakeBroker, clock: FakeClock) -> dict:
     return {broker.name: BrokerRuntime(broker.name, broker, clock=clock) for broker in brokers}
 
