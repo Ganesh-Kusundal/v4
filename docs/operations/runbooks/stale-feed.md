@@ -15,7 +15,7 @@
 
 | Signal | How to check |
 |--------|----------------|
-| Readiness | `GET /health/ready` → **503** with `feed not ready: FeedState.DEGRADED` (or non-READY state). |
+| Readiness | `GET /health/ready` → **503** with `feed not ready: FeedState.DEGRADED` (or non-READY state). It reads the data feed, so it also answers 503 while the market is closed. |
 | Feed facts | WebSocket `feed_status` on `/ws/stream` (`ready`, `state`, `age_seconds`, `generation`, `last_event_at`). UI mirrors `live_orders_enabled`. |
 | Prometheus | `GET /metrics` — gauges `feed_age_seconds`, `feed_state`, `feed_generation`. State codes: 0=new, 1=connecting, 2=resynchronizing, 3=ready, 4=degraded, 5=halted. |
 | Logs | `FeedStaleMonitor` poll path; `MarketFeed.check_stale()` publishing `StaleFeed`. |
@@ -28,7 +28,7 @@ curl -sS http://127.0.0.1:8000/metrics | rg 'feed_(age_seconds|state|generation)
 
 ## Halt (immediate)
 
-1. **Do not arm or submit live orders.** UI should already disable controls when `feed_status.ready === false`; verify before any manual API call.
+1. **Do not arm or submit live orders.** UI should already disable controls when `feed_status.live_orders_enabled === false`; verify before any manual API call. With paper orders and a separate data broker it stays `true` while `ready` is `false`.
 2. **Optional — trip kill switch** if strategies might still fire via automation: set `engine.kill_switch` / `TRADEX_KILL_SWITCH=true` on restart, or invoke `trip_kill_switch` from an operator shell bound to the session (cancels open orders).
 3. **Leave the process running** unless the feed is `halted` and recovery keeps failing — liveness is OK; readiness is what must fail closed.
 
@@ -55,7 +55,7 @@ curl -sS http://127.0.0.1:8000/metrics | rg 'feed_(age_seconds|state|generation)
 
 Success criteria:
 
-- `feed_state` = `ready`, `feed_ready` = true, `/health/ready` = **200**.
+- `feed_state` = `ready`, `feed_ready` = true, `/health/ready` = **200** (with the market open).
 - `feed_age_seconds` < `stale_after` under active market.
 - `feed_resync_duration_seconds` observed once; `feed_recovery_failures_total` not incrementing.
 

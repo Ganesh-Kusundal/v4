@@ -9,7 +9,7 @@
 | `GET /health` | Process up |
 | `GET /health/live` | Liveness |
 | `GET /health/ready` | Session + feed readiness (503 when not ready) |
-| WS `/ws/stream` `feed_status` | Same readiness facts as UI gate (`live_orders_enabled`) |
+| WS `/ws/stream` `feed_status` | Same data-feed facts as `/health/ready` (`ready`); the UI order gate is `live_orders_enabled` |
 
 **Checklist source:** Operations requirements and live gates in [`ARCHITECTURE.md`](../ARCHITECTURE.md), plus the Phase 10 observability list (feed age, gaps, drops, resync duration, order latency, rejection reasons, unknown outcomes, slippage, exposure, drawdown, reconciliation drift).
 

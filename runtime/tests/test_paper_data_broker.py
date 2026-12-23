@@ -7,8 +7,11 @@ from decimal import Decimal
 from unittest.mock import MagicMock
 
 import pytest
+from fastapi.testclient import TestClient
 from tradex_brokers.paper.adapter import PaperBroker
 from tradex_domain import BrokerId, Equity
+from tradex_interfaces._helpers import can_bind, feed_status_payload, is_ready, readiness
+from tradex_interfaces.fastapi_app import create_app, start_fastapi_server
 from tradex_market_data.feed.readiness import FeedState
 from tradex_market_data.feed.recovery import HistoryServiceHistoryProvider
 from tradex_market_data.graph import FailoverBroker
@@ -91,6 +94,34 @@ def test_recovery_reads_no_history_when_no_strategy_runs(tmp_path, monkeypatch) 
         session.start_market_feed([Equity.of("NSE", "RELIANCE")])
         assert session.market_feed.supervisor.state is FeedState.READY
         assert asked == []
+    finally:
+        session.stop()
+
+
+def test_health_follows_the_data_feed_and_orders_stay_on_paper(tmp_path, monkeypatch) -> None:
+    data = _data_broker()
+    data._ws_backend = MagicMock()
+    session = boot(_cfg(tmp_path), wire_strategies=False, data_brokers={"dhan": data})
+    try:
+        session.start_market_feed([Equity.of("NSE", "RELIANCE")])
+        assert is_ready(session) is True
+        assert feed_status_payload(session)["live_orders_enabled"] is True
+        session.market_feed.supervisor.disconnected()
+        assert is_ready(session) is False
+        assert readiness(session).feed_ready is False
+        status = feed_status_payload(session)
+        assert status["ready"] is False
+        assert status["live_orders_enabled"] is True
+        assert can_bind(session) is True
+        response = TestClient(create_app(session)).get("/health/ready")
+        assert response.status_code == 503
+        assert response.json()["error"]["message"] == (
+            f"feed not ready: {session.market_feed.supervisor.state}"
+        )
+        serve = MagicMock()
+        monkeypatch.setattr("uvicorn.run", serve)
+        start_fastapi_server(session)
+        serve.assert_called_once()
     finally:
         session.stop()
 

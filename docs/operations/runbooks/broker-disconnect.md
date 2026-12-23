@@ -16,7 +16,7 @@
 | Signal | How to check |
 |--------|----------------|
 | Feed supervisor | WS `feed_status.state` in (`degraded`, `connecting`, `resynchronizing`, `halted`). |
-| Readiness | `GET /health/ready` → 503 when feed not ready or session not `READY`. |
+| Readiness | `GET /health/ready` → 503 when the data feed is not ready (including closed-market hours) or the session is not `READY`. |
 | Metrics | `feed_generation` increase; `feed_state` ≠ 3; optional `engine.errors.total` on bus handlers. |
 | Broker | CLI `watch` / `quote` against same credentials; vendor status page. |
 | Orders | Submissions fail with venue errors; **not** the same as unknown submission (see [unknown-submission.md](./unknown-submission.md)). |

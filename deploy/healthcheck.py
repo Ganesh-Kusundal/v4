@@ -15,9 +15,9 @@ probes is the whole point:
 
     /health/ready  Readiness. routes/health.py raises 503 unless
                    _helpers.is_ready(session), which requires
-                   str(session.state) == "READY" AND (no feed supervisor OR
-                   supervisor.ready). It answers "can this process trade right
-                   now". A container that is serving but not ready should be
+                   str(session.state) == "READY" AND (no data feed supervisor
+                   OR supervisor.ready). It answers "is this session getting
+                   data". A container that is serving but not ready should be
                    marked unhealthy, not restarted, so this is the exit that
                    decides the container's health.
 

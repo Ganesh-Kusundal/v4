@@ -704,7 +704,7 @@ class _WsClientSession:
                 pass
 
     async def _feed_status_watch(self) -> None:
-        """Push ``feed_status`` when the live-order gate state changes.
+        """Push ``feed_status`` when the feed state changes.
 
         The first observation is recorded silently, so a client connecting
         to an already-healthy feed gets no unsolicited frame; only a real
@@ -787,8 +787,8 @@ class _WsClientSession:
             }
         feed_info["dropped"] = self.dropped[0]
         feed_info["live"] = live
-        # Feed gate for live order controls: the UI must not enable a
-        # live order button while the feed is not READY.
+        # The UI must not enable a live order button unless
+        # live_orders_enabled; feed_state/feed_ready describe the data feed.
         status = feed_status_payload(self.session)
         feed_info["feed_state"] = status["state"]
         feed_info["feed_ready"] = status["ready"]

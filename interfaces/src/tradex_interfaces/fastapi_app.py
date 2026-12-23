@@ -983,7 +983,7 @@ def create_app(
 # (imported here, mid-file, so route modules can import them without a
 # cycle); used by ``start_fastapi_server`` below to refuse a raw session.
 from tradex_interfaces._helpers import (  # noqa: E402
-    is_ready as _is_ready,
+    can_bind as _can_bind,
 )
 from tradex_interfaces._helpers import (  # noqa: E402
     readiness as _readiness,
@@ -1206,8 +1206,9 @@ def start_fastapi_server(
 ) -> None:
     """Start a uvicorn server with the FastAPI app.
 
-    Runs a pre-bind readiness probe (the same check /health/ready performs)
-    and refuses to bind when the session is present but not READY. ``workers``
+    Runs a pre-bind probe (:func:`can_bind`) and refuses to bind when the
+    session is present but not READY or its order gate is closed. A silent data
+    feed does not block the bind, though /health/ready answers 503. ``workers``
     and ``reload`` are forwarded to uvicorn; either one switches to the
     importable :func:`serve_app` factory because uvicorn spawns subprocesses
     for them (an in-memory session cannot be pickled into the child).
@@ -1237,10 +1238,10 @@ def start_fastapi_server(
             "on different ports instead"
         )
 
-    # Pre-bind readiness probe — mirrors /health/ready. A raw (NEW) session
-    # must not start accepting traffic.
+    # Pre-bind probe: a raw (NEW) session must not start accepting traffic.
+    # Unlike /health/ready it ignores a silent data feed.
     ready = _readiness(session)
-    if not _is_ready(session):
+    if not _can_bind(session):
         raise ValueError(
             f"session not ready (state={ready.session_state}); "
             "call session.start() before serve"

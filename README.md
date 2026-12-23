@@ -175,8 +175,10 @@ Open the UI at `http://127.0.0.1:3090`; that origin is the only one the API allo
 (`TRADEX_UI_ORIGIN`) by CORS and the WebSocket origin check.
 
 **Readiness** — `/health/live` (process up) and `/health/ready` (session
-READY). `serve` refuses to bind unless the session is READY, and `/health/ready`
-returns `503` if the session is not READY — a Kubernetes-style probe contract.
+READY and data feed ready). `serve` starts when the session is READY and its
+order gate is open. `/health/ready` returns `503` if the session is not READY or
+the data feed is silent, which includes closed-market hours — a
+Kubernetes-style probe contract.
 
 **Scaling note** — `serve` is session-bound (an in-memory `TradingSession`
 cannot be pickled across processes). `--workers N` and `--reload` therefore run

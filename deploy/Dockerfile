@@ -123,8 +123,8 @@ ENV TRADEX_RUNTIME_DIR=/app/runtime \
 #
 #   /health/ready  routes/health.py raises 503 unless
 #                  _helpers.is_ready(session), which requires
-#                  str(session.state) == "READY" AND (no feed supervisor OR
-#                  supervisor.ready). "Can this process trade right now?" It is
+#                  str(session.state) == "READY" AND (no data feed supervisor
+#                  OR supervisor.ready). "Is this session getting data?" It is
 #                  200 for a session-less app, because is_ready(None) is True
 #                  by design; the guarantee that a SERVING process has a READY
 #                  session is the pre-bind probe in start_fastapi_server, which

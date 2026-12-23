@@ -79,16 +79,24 @@ def _feed_supervisor(session: Any) -> Any | None:
     return values.get("feed_supervisor")
 
 
+def _data_feed_supervisor(session: Any) -> Any | None:
+    """The data broker's feed when paper has one, else the order gate's."""
+    if getattr(session, "__dict__", {}).get("_data_broker") is not None:
+        supervisor = getattr(getattr(session, "market_feed", None), "supervisor", None)
+        if supervisor is not None:
+            return supervisor
+    return _feed_supervisor(session)
+
+
 def readiness(session: Any | None) -> HealthResponse:
-    """Readiness facts — single source of truth for /health/ready and the
-    pre-bind probe in :func:`start_fastapi_server`.
+    """Readiness facts reported by /health/ready.
 
     ``None`` session (no session bound) counts as ready, mirroring the
     pre-existing no-session behaviour of the route.
     """
     if session is None:
         return HealthResponse(status="ok", check="ready")
-    supervisor = _feed_supervisor(session)
+    supervisor = _data_feed_supervisor(session)
     feed_state = str(supervisor.state) if supervisor is not None else None
     feed_ready = bool(supervisor.ready) if supervisor is not None else None
     return HealthResponse(
@@ -101,27 +109,43 @@ def readiness(session: Any | None) -> HealthResponse:
 
 
 def is_ready(session: Any | None) -> bool:
-    """True when the bound session (if any) is READY — the /health/ready gate."""
+    """True when the session (if any) and its data feed are ready — the /health/ready gate."""
     if session is None:
         return True
     if str(getattr(session, "state", None)) != READY_STATE:
         return False
-    supervisor = _feed_supervisor(session)
+    supervisor = _data_feed_supervisor(session)
     return supervisor is None or bool(supervisor.ready)
+
+
+def can_bind(session: Any | None) -> bool:
+    """True when the server may start: session READY and order gate open.
+
+    Ignores a separate data feed, so a silent one cannot cause a restart loop.
+    """
+    if session is None:
+        return True
+    if str(getattr(session, "state", None)) != READY_STATE:
+        return False
+    gate = _feed_supervisor(session)
+    return gate is None or bool(gate.ready)
 
 
 def feed_status_payload(session: Any | None) -> dict[str, Any]:
     """Build the ``feed_status`` WS message for a session.
 
-    Single source of truth for the frame pushed by ``/ws/stream`` and the
-    ``/health/ready`` gate: ``ready`` is what the UI must use to enable live
-    order controls. A session with no feed supervisor (paper/backtest) reports
-    ``ready=None`` and leaves live controls enabled, matching the pre-existing
-    "no supervisor means no gate" behaviour. When the engine exposes
+    Single source of truth for the frame pushed by ``/ws/stream``: ``ready``
+    and the other feed fields describe the data feed (as ``/health/ready``
+    does), and ``live_orders_enabled`` is what the UI must use to enable live
+    order controls; it follows the order gate. A session with no feed
+    supervisor (paper/backtest) reports ``ready=None`` and leaves live controls
+    enabled: "no supervisor means no gate". When the engine exposes
     ``orders_allowed()`` (W1A), its answer is ANDed in either way and a denial
     — or a gate that raises — disables the controls (fail closed, T11).
     """
-    supervisor = _feed_supervisor(session) if session is not None else None
+    supervisor = _data_feed_supervisor(session)
+    order_supervisor = _feed_supervisor(session)
+    orders_ready = order_supervisor is None or bool(getattr(order_supervisor, "ready", False))
     gate = engine_order_gate(session)
     engine_ok = True if gate is None else gate[0]
     depth = getattr(getattr(session, "market_feed", None), "depth_enabled", None)
@@ -154,12 +178,13 @@ def feed_status_payload(session: Any | None) -> dict[str, Any]:
             else None
         ),
         "age_seconds": age,
-        LIVE_ORDERS_ENABLED_KEY: ready and engine_ok,
+        LIVE_ORDERS_ENABLED_KEY: orders_ready and engine_ok,
         "depth_active": depth_active,
     }
 
 
 __all__ = [
+    "can_bind",
     "engine_order_gate",
     "feed_status_payload",
     "is_ready",
