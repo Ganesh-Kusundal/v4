@@ -108,9 +108,9 @@ UPSTOX_RATE_TABLE: RateTable = {
         # Both windows are enforced with the quotes row's ~5% margin, and paced:
         # sync runs on Upstox now (tradex sync --broker upstox), and at the
         # measured ~14 req/s a 500-symbol pass meets the 500/min cap in ~35s.
-        # A caller waits for the minute window; the 30-minute one outlasts the
-        # fetcher's acquire timeout, so that quota ends the run resumable
-        # instead of collecting 429s.
+        # For the minute window the client waits 2 s and the history fetcher
+        # waits out the rest; the 30-minute one outlasts the fetcher's wait cap,
+        # so that quota ends the run resumable instead of collecting 429s.
         "rate_per_second": 50.0,
         "capacity": 50,
         "min_interval": 0.02,

@@ -17,6 +17,7 @@ from typing import Any
 from tradex_config.broker_limits import BROKER_LIMITS
 from tradex_domain import MultiBucketRateLimiter, RateLimitConfig
 from tradex_domain.enums import Timeframe
+from tradex_domain.errors import is_local_refusal
 from tradex_domain.instruments import Instrument
 from tradex_domain.market import HistoricalSeries
 from tradex_domain.timeframe import TIMEFRAMES
@@ -24,6 +25,8 @@ from tradex_domain.timeframe import TIMEFRAMES
 log = logging.getLogger(__name__)
 
 ACQUIRE_TIMEOUT_S = 30.0
+# Longest total wait for one call: one Upstox minute window plus 5 s.
+_MAX_BUDGET_WAIT_S = 65.0
 
 # ponytail: cap kept small — log already truncates to 5; 100 is enough for
 # postmortem context. Grow only if ops asks for full failure lists.
@@ -323,7 +326,7 @@ class ParallelHistoryFetcher:
                         )
                 else:
                     self._maybe_acquire(str(inst.instrument_id))
-                    series = self._broker.history(inst, timeframe, start, end)
+                    series = self._history_within_budget(inst, start, end)
                     if series is None or not series.candles:
                         raise RuntimeError(
                             f"{self._broker_name}: empty series for {inst.instrument_id}"
@@ -348,6 +351,25 @@ class ParallelHistoryFetcher:
         )
         return results, errors
 
+    def _history_within_budget(
+        self, inst: Instrument, ws: datetime, we: datetime,
+    ) -> HistoricalSeries:
+        """``history()``, waiting out our own rate limit instead of failing."""
+        waited = 0.0
+        while True:
+            try:
+                return self._broker.history(inst, self._timeframe, ws, we)
+            except Exception as exc:
+                wait = getattr(exc, "retry_after", 0.0)
+                if not is_local_refusal(exc) or wait <= 0:
+                    raise
+                waited += wait
+                if waited > _MAX_BUDGET_WAIT_S or (
+                    self._deadline is not None and time.monotonic() + wait >= self._deadline
+                ):
+                    raise
+                time.sleep(wait)
+
     def _stitch_windows(
         self,
         inst: Instrument,
@@ -358,7 +380,7 @@ class ParallelHistoryFetcher:
             if self._deadline is not None and time.monotonic() >= self._deadline:
                 break
             self._maybe_acquire(str(inst.instrument_id))
-            part = self._broker.history(inst, self._timeframe, ws, we)
+            part = self._history_within_budget(inst, ws, we)
             if part is not None and part.candles:
                 stitched.extend(part.candles)
         if not stitched:

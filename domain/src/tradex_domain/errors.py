@@ -25,7 +25,12 @@ class BudgetExhaustedError(SDKError):
 
 
 class RateLimitError(SDKError):
-    """Provider rate limit exceeded (local or remote)."""
+    """Provider rate limit exceeded; ``local`` means nothing reached the broker."""
+
+    def __init__(self, message: str, *, retry_after: float = 0.0, local: bool = False) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+        self.local = local
 
 
 class BrokerUnavailableError(SDKError):
@@ -62,6 +67,13 @@ class SessionStateError(SDKError):
     """Operation not allowed in the current session lifecycle state."""
 
 
+def is_local_refusal(exc: BaseException) -> bool:
+    """True when our own rate limiter refused the call: not a broker failure."""
+    return isinstance(exc, BudgetExhaustedError) or (
+        isinstance(exc, RateLimitError) and exc.local
+    )
+
+
 __all__ = [
     "AuthenticationError",
     "BrokerUnavailableError",
@@ -74,4 +86,5 @@ __all__ = [
     "RateLimitError",
     "SDKError",
     "SessionStateError",
+    "is_local_refusal",
 ]

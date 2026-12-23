@@ -77,6 +77,13 @@ def test_cooldown_refusal_reports_cooldown() -> None:
     assert limiter.acquire_detail("quotes", timeout=5.0).reason == "cooldown"
 
 
+def test_cooldown_refusal_says_how_long() -> None:
+    limiter = _windowed(pace=True)
+    limiter.trigger_cooldown("quotes")
+    outcome = limiter.acquire_detail("quotes", timeout=5.0)
+    assert 0.0 < outcome.retry_after <= _fast().cooldown_seconds
+
+
 def test_window_filled_while_waiting_for_tokens_refuses_the_request() -> None:
     slow = RateLimitConfig(rate_per_second=1.0, capacity=2, cooldown_seconds=60.0)
     limiter = MultiBucketRateLimiter(

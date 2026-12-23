@@ -18,7 +18,12 @@ from tradex_domain.enums import (
     ProductType,
     Timeframe,
 )
-from tradex_domain.errors import AuthenticationError, CapabilityNotSupportedError, RateLimitError
+from tradex_domain.errors import (
+    AuthenticationError,
+    BudgetExhaustedError,
+    CapabilityNotSupportedError,
+    RateLimitError,
+)
 from tradex_domain.execution import Order, OrderRequest, Position
 from tradex_domain.instruments import Equity, Index, Instrument, Option
 from tradex_domain.market import Depth, HistoricalSeries, Quote
@@ -702,6 +707,21 @@ class TestMarketData:
         end = datetime(2026, 8, 5, tzinfo=UTC)
         with pytest.raises(RateLimitError):
             client.history(_equity(), Timeframe.D1, start, end)
+
+    def test_spent_budget_reaches_the_caller_of_history(self):
+        client, fake, _ = _make_client()
+        spent = MultiBucketRateLimiter(
+            default=RateLimitConfig(),
+            extra_windows={"historical": [(1, 30.0)]},
+        )
+        assert spent.acquire("historical")
+        client._http._pipeline._rate_limiter = spent
+        start = datetime(2026, 8, 1, tzinfo=UTC)
+        end = datetime(2026, 8, 5, tzinfo=UTC)
+        with pytest.raises(BudgetExhaustedError) as excinfo:
+            client.history(_equity(), Timeframe.D1, start, end)
+        assert excinfo.value.retry_after > 0
+        assert fake.calls == []
 
     def test_history_merges_today_from_intraday_for_multi_day_range(self):
         now = datetime.now(UTC)

@@ -118,9 +118,13 @@ class TokenBucketRateLimiter:
         return self._burst
 
     @property
-    def in_cooldown(self) -> bool:
+    def cooldown_remaining(self) -> float:
         with self._lock:
-            return time.monotonic() < self._cooldown_until
+            return max(0.0, self._cooldown_until - time.monotonic())
+
+    @property
+    def in_cooldown(self) -> bool:
+        return self.cooldown_remaining > 0
 
     def _spaced(self, now: float) -> bool:
         return self._min_interval <= 0 or now - self._last_acquire >= self._min_interval
@@ -302,8 +306,8 @@ class MultiBucketRateLimiter:
                 bucket.acquire(tokens, timeout=remaining)
             except TimeoutError:
                 self._count(category, "refused")
-                reason = "cooldown" if bucket.in_cooldown else "tokens"
-                return AcquireResult(False, reason, 0.0)
+                cooling = bucket.cooldown_remaining
+                return AcquireResult(False, "cooldown" if cooling else "tokens", cooling)
             # Re-checked after the token wait: a window that filled meanwhile refuses the
             # request at the cost of the token; only a check-then-record race remains,
             # which the table's 5% margin absorbs.

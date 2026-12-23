@@ -614,5 +614,49 @@ def test_pipeline_still_reports_a_cooldown_as_rate_limit() -> None:
         rate_limit_timeout=0.05,
     )
     limiter.trigger_cooldown("quotes")
-    with pytest.raises(RateLimitError):
+    with pytest.raises(RateLimitError) as excinfo:
         pipeline.send("GET", "https://x.test/v2/market-quote/quotes")
+    assert excinfo.value.local is True
+    assert 0.0 < excinfo.value.retry_after <= 60.0
+
+
+# ---------------------------------------------------------------------------
+# Our own refusals are not broker failures
+# ---------------------------------------------------------------------------
+
+
+def _raiser(exc: Exception) -> Callable[[], Any]:
+    def call() -> Any:
+        raise exc
+
+    return call
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [BudgetExhaustedError("spent"), RateLimitError("cooling", local=True)],
+)
+def test_local_refusals_never_open_the_breaker(refusal: Exception) -> None:
+    breaker = CircuitBreaker(failure_threshold=5)
+    for _ in range(20):
+        with pytest.raises(type(refusal)):
+            breaker.request(_raiser(refusal))
+    assert breaker.state == CircuitState.CLOSED.value
+
+
+def test_venue_rate_limit_still_opens_the_breaker() -> None:
+    breaker = CircuitBreaker(failure_threshold=5)
+    for _ in range(5):
+        with pytest.raises(RateLimitError):
+            breaker.request(_raiser(RateLimitError("429")))
+    assert breaker.state == CircuitState.OPEN.value
+
+
+def test_local_refusal_gives_back_the_half_open_probe() -> None:
+    breaker = CircuitBreaker(failure_threshold=1, recovery_timeout=0.01)
+    with pytest.raises(RateLimitError):
+        breaker.request(_raiser(RateLimitError("429")))
+    time.sleep(0.02)
+    with pytest.raises(BudgetExhaustedError):
+        breaker.request(_raiser(BudgetExhaustedError("spent")))
+    assert breaker.request(lambda: "ok") == "ok"

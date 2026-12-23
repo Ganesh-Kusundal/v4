@@ -46,6 +46,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from tradex_domain import BrokerUnavailableError, BudgetExhaustedError, RateLimitError
+from tradex_domain.errors import is_local_refusal
 from tradex_domain.rate_limiting import (
     MultiBucketRateLimiter,
     RollingWindowCounter,
@@ -347,8 +348,12 @@ class CircuitBreaker:
 
         try:
             result = fn(*args, **kwargs)
-        except Exception:
-            self._record_failure()
+        except Exception as exc:
+            if not is_local_refusal(exc):
+                self._record_failure()
+            elif current == CircuitState.HALF_OPEN:
+                with self._lock:
+                    self._half_open_calls -= 1  # the probe never reached the broker
             raise
         else:
             status = result.get("_http_status", 0) if isinstance(result, dict) else 0
@@ -775,7 +780,9 @@ class ResiliencePipeline:
             if not outcome.admitted:
                 if outcome.reason == "cooldown":
                     raise RateLimitError(
-                        f"Rate limiter could not provide a token within {rl_timeout}s for {url}"
+                        f"Rate limiter could not provide a token within {rl_timeout}s for {url}",
+                        retry_after=outcome.retry_after,
+                        local=True,
                     )
                 raise BudgetExhaustedError(
                     f"Local rate budget for {bucket} is exhausted; "
