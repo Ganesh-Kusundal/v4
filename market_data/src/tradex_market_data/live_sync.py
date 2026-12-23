@@ -609,7 +609,7 @@ class LiveMarketSyncer:
             combined = clip_to_closed(pd.concat(frames, ignore_index=True), now_ist)
             if combined.empty:
                 return 0, None
-            combined = self._drop_stored(combined)
+            combined = self._drop_stored(combined, replace_provisional=True)
             if combined.empty:
                 return 0, None
             return int(self._store.upsert(combined, conflict=CONFLICT_REJECT)), None
@@ -620,11 +620,14 @@ class LiveMarketSyncer:
             log.warning("live_sync: benchmark catch-up upsert failed: %s", exc)
             return 0, f"benchmark_catchup_failed: {exc}"
 
-    def _drop_stored(self, df: pd.DataFrame) -> pd.DataFrame:
+    def _drop_stored(
+        self, df: pd.DataFrame, *, replace_provisional: bool = False
+    ) -> pd.DataFrame:
         """Rows of *df* not yet in the lake. Stored minutes stand.
 
         Offering one again with different prices makes CONFLICT_REJECT refuse the
-        whole batch, new minutes included.
+        whole batch, new minutes included. With *replace_provisional*, a stored
+        live-built bar does not stand: broker history may replace it.
         """
         stored = self._store.read(
             symbols=sorted(set(df["symbol"])),
@@ -632,6 +635,8 @@ class LiveMarketSyncer:
             end=df["timestamp"].max(),
             timeframe="1m",
         )
+        if replace_provisional and "provisional" in stored:
+            stored = stored[stored["provisional"].ne(True)]
         if stored.empty:
             return df
         keys = ["symbol", "timestamp"]

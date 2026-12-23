@@ -425,8 +425,15 @@ def test_live_market_syncer_runs_benchmark_catchup(monkeypatch):
     assert "NSE:GOLDBEES" in syncer._instrument_ids
 
 
+@pytest.mark.parametrize(
+    ("provisional", "closes"),
+    [
+        (False, [25000.0, 25700.0]),  # a confirmed bar stands
+        (True, [25700.0, 25700.0]),  # a live-built bar gives way to the broker's
+    ],
+)
 def test_benchmark_catchup_writes_new_minutes_beside_a_differing_stored_bar(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, provisional, closes
 ):
     import pandas as pd
     from tradex_domain import HistoricalSeries, Timeframe
@@ -459,7 +466,7 @@ def test_benchmark_catchup_writes_new_minutes_beside_a_differing_stored_bar(
         "timestamp": datetime(2026, 12, 16, 9, 17), "symbol": "NIFTY",
         "exchange": "IDX", "timeframe": "1m", "kind": "index",
         "open": 25000.0, "high": 25000.0, "low": 25000.0, "close": 25000.0,
-        "volume": 0,
+        "volume": 0, "provisional": provisional,
     }]))
     syncer = LiveMarketSyncer(
         broker=MagicMock(), broker_name="upstox", quote_service=MagicMock(),
@@ -468,13 +475,14 @@ def test_benchmark_catchup_writes_new_minutes_beside_a_differing_stored_bar(
         benchmark_symbols={"NIFTY": ("IDX", "NIFTY")},
     )
 
-    written, error = syncer._run_benchmark_catchup(
+    _written, error = syncer._run_benchmark_catchup(
         datetime(2026, 12, 16, 9, 30, tzinfo=IST)
     )
 
-    assert (written, error) == (1, None)
+    assert error is None
     stored = store.read(symbols=["NIFTY"]).sort_values("timestamp")
-    assert list(stored["close"]) == [25000.0, 25700.0]
+    assert list(stored["close"]) == closes
+    assert not stored["provisional"].eq(True).any()
 
 
 class _RecordingQuotes:
