@@ -128,8 +128,10 @@ class FeedService:
         integrity: FeedIntegrityTracker | None = None,
         recovery: Any | None = None,
         recorder: TapeRecorder | None = None,
+        metrics: Any | None = None,
     ) -> None:
         self._broker = broker
+        self._metrics = metrics
         # Every connected broker the stream may run on (see ``set_brokers``).
         self._brokers: dict[str, BrokerAdapter] = {}
         # Whether the CURRENT broker has delivered a tick; a switch needs it,
@@ -449,13 +451,18 @@ class FeedService:
         with self._stream_lock:  # H2
             removed = False
             removed_instruments: list[Instrument] = []
+            released = 0
             for inst in instruments:
                 iid = inst.instrument_id
                 if iid in self._instruments:
                     del self._instruments[iid]
                     removed = True
                     removed_instruments.append(inst)
-                self._depth_instruments.discard(iid)
+                if iid in self._depth_instruments:
+                    self._depth_instruments.discard(iid)
+                    released += 1
+            if released and self._depth_on:
+                log.info("depth released instruments=%d", released)
         if removed_instruments:
             # Protocol member (no-op default on BaseBroker); the try keeps the
             # wire cleanup best-effort exactly as before — a backend failure
@@ -483,12 +490,12 @@ class FeedService:
                     log.warning("market feed unsubscribe failed", exc_info=True)
         self._quote_sub = None
         self._depth_sub = None
-        self._depth_on = False
+        self._set_depth(False, "feed stopped")
         self._instruments.clear()
         self._depth_instruments.clear()
         self._supervisor.disconnected()
 
-    def stop_depth(self) -> None:
+    def stop_depth(self, reason: str = "requested") -> None:
         """Tear down the depth stream (quotes keep streaming)."""
         if self._depth_sub is not None:
             try:
@@ -496,7 +503,7 @@ class FeedService:
             except Exception:  # noqa: BLE001 — defensive teardown
                 log.warning("market feed depth unsubscribe failed", exc_info=True)
         self._depth_sub = None
-        self._depth_on = False
+        self._set_depth(False, reason)
         self._depth_instruments.clear()
 
     # -- depth helpers ------------------------------------------------------
@@ -519,9 +526,30 @@ class FeedService:
         if fn is None:
             return
         self._depth_sub = fn(instruments, self._depth_cb)
-        self._depth_on = self._depth_sub is not None
-        if self._depth_on:
-            self._depth_instruments.update(i.instrument_id for i in instruments)
+        if self._depth_sub is None:
+            log.warning("depth did not start instruments=%d", len(instruments))
+            self._set_depth(False, "depth did not start")
+            return
+        self._depth_instruments.update(i.instrument_id for i in instruments)
+        self._set_depth(True)
+
+    def _set_depth(self, on: bool, reason: str = "") -> None:
+        """The one place depth turns on or off, so no change goes unreported.
+
+        Call while ``_depth_instruments`` still holds the set being reported.
+        """
+        if on == self._depth_on:
+            return
+        self._depth_on = on
+        count = len(self._depth_instruments)
+        if on:
+            log.info("depth started instruments=%d", count)
+        else:
+            log.info("depth stopped instruments=%d reason=%s", count, reason)
+        if self._metrics is not None:
+            self._metrics.counter("feed_depth_transitions_total").inc(
+                action="started" if on else "stopped"
+            )
 
     # -- handlers -----------------------------------------------------------
 
@@ -842,7 +870,7 @@ class FeedService:
                 self._depth_levels = int(caps.depth_levels) if caps is not None else 0
                 self._max_stream_instruments = cap or None
                 self._depth_sub = self._depth_fn = None
-                self._depth_on = False
+                self._set_depth(False, "broker switch")
                 self._depth_instruments.clear()
                 if depth:
                     try:
@@ -966,7 +994,7 @@ class FeedRegistry:
                     self._counts, self._depth_counts = counts, depth_counts
                     raise
                 if released_depth:
-                    self._stop_unheld_depth()
+                    self._stop_unheld_depth(client)
             if client is not None:
                 self._clients[client] = held
 
@@ -1006,7 +1034,7 @@ class FeedRegistry:
             # Before feed.unsubscribe, which stops the whole feed once empty.
             # A named quote-only client never touches depth it did not hold.
             if client is None or released_depth:
-                self._stop_unheld_depth()
+                self._stop_unheld_depth(client)
             if dropped:
                 self._feed.unsubscribe(dropped)
 
@@ -1017,10 +1045,10 @@ class FeedRegistry:
         else:
             self._depth_counts[iid] = remaining
 
-    def _stop_unheld_depth(self) -> None:
+    def _stop_unheld_depth(self, client: str | None) -> None:
         """Tear down the depth stream once no client holds depth."""
         if self._feed is not None and not self.any_depth and self._feed.depth_enabled:
-            self._feed.stop_depth()
+            self._feed.stop_depth(f"last depth client left: {client or 'unnamed'}")
 
 
 __all__ = [

@@ -124,6 +124,8 @@ def feed_status_payload(session: Any | None) -> dict[str, Any]:
     supervisor = _feed_supervisor(session) if session is not None else None
     gate = engine_order_gate(session)
     engine_ok = True if gate is None else gate[0]
+    depth = getattr(getattr(session, "market_feed", None), "depth_enabled", None)
+    depth_active = depth if isinstance(depth, bool) else None
     if supervisor is None:
         return {
             WS_MESSAGE_TYPE_KEY: "feed_status",
@@ -133,6 +135,7 @@ def feed_status_payload(session: Any | None) -> dict[str, Any]:
             "last_event_at": None,
             "age_seconds": None,
             LIVE_ORDERS_ENABLED_KEY: engine_ok,
+            "depth_active": depth_active,
         }
     last_event_at = getattr(supervisor, "last_event_at", None)
     age: float | None = None
@@ -152,6 +155,7 @@ def feed_status_payload(session: Any | None) -> dict[str, Any]:
         ),
         "age_seconds": age,
         LIVE_ORDERS_ENABLED_KEY: ready and engine_ok,
+        "depth_active": depth_active,
     }
 
 

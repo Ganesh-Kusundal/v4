@@ -216,6 +216,7 @@ def _compose_live_feed(
         supervisor=feed_supervisor,
         integrity=integrity,
         recorder=tape_recorder,
+        metrics=metrics,
     )
     instrument_registry = getattr(broker, "registry", None)
 

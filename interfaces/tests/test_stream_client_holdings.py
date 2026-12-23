@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from tradex_interfaces.fastapi_app import create_app
+from tradex_interfaces.routes import stream as stream_module
 from tradex_market_data.feed.service import MarketFeed
 
 from interfaces.tests.test_stream_registry_resume import _publish_quote, _read_until
@@ -117,3 +118,16 @@ def test_late_release_spares_a_new_stream_of_the_same_name(monkeypatch) -> None:
             gate.set()
             assert done.wait(2.0)
             assert feed.instruments
+
+
+def test_clients_are_told_when_depth_stops(monkeypatch) -> None:
+    monkeypatch.setattr(stream_module, "FEED_STATUS_POLL_SECONDS", 0.05)
+    app, feed = _feed_app()
+    with TestClient(app) as client, client.websocket_connect("/api/stream?stream=a") as ws:
+        _subscribe(ws, "30")
+        time.sleep(0.2)
+        feed.stop_depth()
+        time.sleep(0.2)
+        frame = _next(ws, "feed_status")
+        assert frame["type"] == "feed_status"
+        assert frame["depth_active"] is False

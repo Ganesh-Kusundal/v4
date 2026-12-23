@@ -708,14 +708,17 @@ class _WsClientSession:
 
         The first observation is recorded silently, so a client connecting
         to an already-healthy feed gets no unsolicited frame; only a real
-        transition (READY -> DEGRADED/HALTED, generation bump) is pushed.
+        transition (READY -> DEGRADED/HALTED, generation bump, depth on or
+        off) is pushed.
         ``/health/ready`` and the explicit ``feed_status`` request stay the
         pull paths.
         """
         while True:
             await asyncio.sleep(FEED_STATUS_POLL_SECONDS)
             payload = feed_status_payload(self.session)
-            key = (payload["state"], payload["ready"], payload["generation"])
+            key = tuple(
+                payload[k] for k in ("state", "ready", "generation", "depth_active")
+            )
             if self.status_baseline[0] is None:
                 self.status_baseline[0] = key
                 continue

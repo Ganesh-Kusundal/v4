@@ -16,6 +16,7 @@ from tradex_domain.market import Depth, Quote
 from tradex_domain.value_objects import Price, Quantity
 from tradex_market_data.feed.service import FeedRegistry, MarketFeed
 from tradex_reactive.bus import ReactiveBus
+from tradex_runtime.metrics import MetricsRegistry
 
 
 class TestDepthExchangeGate:
@@ -669,6 +670,45 @@ class TestFeedRegistry:
         leave.join(5)
         join.join(5)
         assert feed.depth_enabled is True
+
+
+def test_depth_transitions_are_logged_and_counted(caplog) -> None:
+    metrics = MetricsRegistry()
+    feed = MarketFeed(broker=_FakeBroker(has_depth_30=True), bus=ReactiveBus(), metrics=metrics)
+    reg = FeedRegistry(feed)
+    with caplog.at_level("INFO"):
+        reg.subscribe([_reliance()], depth="30", client="book")
+        reg.subscribe([_reliance()], depth="30", client="book")  # nothing changes
+        reg.unsubscribe([_reliance()], client="book")
+    assert "depth started instruments=1" in caplog.text
+    assert "depth stopped instruments=1 reason=last depth client left: book" in caplog.text
+    assert metrics.get("feed_depth_transitions_total", action="started") == 1
+    assert metrics.get("feed_depth_transitions_total", action="stopped") == 1
+
+
+def test_stopping_the_feed_logs_the_depth_stop(caplog) -> None:
+    feed, _, _ = _make(_FakeBroker(has_depth_30=True))
+    feed.subscribe([_reliance()], depth="30")
+    with caplog.at_level("INFO"):
+        feed.stop()
+    assert "depth stopped instruments=1 reason=feed stopped" in caplog.text
+
+
+def test_released_and_refused_depth_are_logged(caplog, monkeypatch) -> None:
+    feed, _, _ = _make()
+    feed.subscribe([_reliance(), _tcs()], depth="20")
+    with caplog.at_level("INFO"):
+        feed.unsubscribe([_tcs()])
+        feed.stop_depth()
+        feed.stop_depth()  # already off: no second line
+        assert "depth released instruments=1" in caplog.text
+        assert caplog.text.count("depth stopped") == 1
+        caplog.clear()
+        refused, broker, _ = _make()
+        monkeypatch.setattr(broker, "subscribe_depth", lambda *args: None)
+        refused.subscribe([_reliance()], depth="20")
+    assert "depth did not start instruments=1" in caplog.text
+    assert "depth started" not in caplog.text
 
 
 class TestFeedSupervisorIntegration:
