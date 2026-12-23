@@ -94,3 +94,49 @@ it("keeps a symbol until its last holder lets go", () => {
   c.unsubscribe(["NSE:RELIANCE"]);
   expect(ws.sent.filter((m) => m.type === "unsubscribe")).toHaveLength(1);
 });
+
+it("a subscribe during backoff does not open a second socket", () => {
+  const c = client();
+  FakeWS.made[0].open();
+  FakeWS.made[0].drop();
+  c.on(() => {}); // a component mounting while the timer waits
+  c.subscribe(["IDX:NIFTY"]);
+  expect(FakeWS.made.length).toBe(1);
+  vi.advanceTimersByTime(1000);
+  expect(FakeWS.made.length).toBe(2);
+});
+
+it("a replaced socket does not reconnect when it closes", () => {
+  client();
+  FakeWS.made[0].open();
+  FakeWS.made[0].drop();
+  vi.advanceTimersByTime(1000);
+  FakeWS.made[1].open();
+  FakeWS.made[0].drop(); // late second close from the old socket
+  vi.advanceTimersByTime(60_000);
+  expect(FakeWS.made.length).toBe(2);
+});
+
+it("backoff grows until a message arrives", () => {
+  client();
+  // Drop the newest socket and measure how long the next one takes.
+  const delayAfterDrop = () => {
+    const before = FakeWS.made.length;
+    FakeWS.made[before - 1].drop();
+    let ms = 0;
+    while (FakeWS.made.length === before && ms < 60_000) {
+      vi.advanceTimersByTime(1000);
+      ms += 1000;
+    }
+    return ms;
+  };
+  const silent = [0, 1, 2].map(() => {
+    FakeWS.made[FakeWS.made.length - 1].open();
+    return delayAfterDrop();
+  });
+  expect(silent).toEqual([1000, 2000, 4000]);
+  const ws = FakeWS.made[FakeWS.made.length - 1];
+  ws.open();
+  ws.receive({ type: "heartbeat" });
+  expect(delayAfterDrop()).toBe(1000);
+});

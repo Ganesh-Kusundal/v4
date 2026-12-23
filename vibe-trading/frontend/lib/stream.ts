@@ -124,12 +124,14 @@ export class StreamClient {
   }
 
   private ensureConnected(): void {
-    if (this.disposed || this.ws) return;
+    if (this.disposed || this.ws || this.reconnectTimer) return;
     this.connect();
   }
 
   private connect(): void {
-    if (this.disposed || typeof window === "undefined") return;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    if (this.disposed || this.ws || typeof window === "undefined") return;
     this.emitStatus(this.attempt === 0 ? "connecting" : "reconnecting");
     const base = this.urlFactory();
     const params = new URLSearchParams();
@@ -145,13 +147,14 @@ export class StreamClient {
 
     ws.onopen = () => {
       if (this.ws !== ws) return;
-      this.attempt = 0;
       if (!resuming) this.resubscribe();
       for (const message of this.pending.splice(0)) ws.send(message);
       this.emitStatus(this.status);
     };
     ws.onmessage = (event) => {
       if (this.ws !== ws) return;
+      // Reset on a frame, not on open: a server that accepts then drops must still back off.
+      this.attempt = 0;
       let raw: Record<string, unknown>;
       try {
         raw = JSON.parse(String(event.data)) as Record<string, unknown>;
@@ -187,7 +190,8 @@ export class StreamClient {
       this.dispatch(envelope);
     };
     ws.onclose = () => {
-      if (this.ws === ws) this.ws = null;
+      if (this.ws !== ws) return;
+      this.ws = null;
       if (this.disposed) return;
       this.attempt += 1;
       this.emitStatus("reconnecting");
