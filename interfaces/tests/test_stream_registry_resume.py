@@ -309,6 +309,7 @@ def test_takeover_does_not_wait_for_a_stalled_close() -> None:
                 opened = _read_until(new, lambda f: f["type"] in ("stream_opened", "stats"))
                 assert opened["type"] == "stream_opened"
                 assert opened["resumed"] is True
+                _read_until(new, lambda f: f["type"] == "stats")  # inbound is read too
                 assert not closed.is_set()
         finally:
             release.set()
@@ -326,6 +327,21 @@ def test_takeover_survives_a_dead_old_socket() -> None:
         with client.websocket_connect("/api/stream?stream=dd") as new:
             new.send_json({"type": "stats"})
             _read_until(new, lambda f: f["type"] == "stats")
+
+
+def test_takeover_logs_an_unexpected_close_error(caplog) -> None:  # noqa: ANN001
+    app, bus = _bus_app()
+    with TestClient(app) as client, client.websocket_connect("/api/stream?stream=ue") as old:
+        _subscribe_and_quote(old, bus)
+
+        async def _broken_close(**_kwargs) -> None:  # noqa: ANN003
+            raise ValueError("boom")
+
+        app.state.stream_registry.get("ue").attached_ws.close = _broken_close
+        with client.websocket_connect("/api/stream?stream=ue") as new:
+            new.send_json({"type": "stats"})
+            _read_until(new, lambda f: f["type"] == "stats")
+    assert "superseded socket close failed" in caplog.text
 
 
 def test_resume_with_changed_selection_forces_resnapshot() -> None:

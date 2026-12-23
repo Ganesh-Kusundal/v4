@@ -238,6 +238,15 @@ def _load_replay_candles(
     return window.candles
 
 
+async def _close_superseded(ws: WebSocket) -> None:
+    try:
+        await ws.close(code=1000, reason="superseded")
+    except (OSError, RuntimeError, WebSocketDisconnect):  # already gone
+        pass
+    except Exception:  # the teardown of status_tasks would swallow it
+        log.exception("superseded socket close failed")
+
+
 class _WsClientSession:
     """One client connection of ``ws_stream``: its state and message handlers."""
 
@@ -399,6 +408,10 @@ class _WsClientSession:
         status_tasks: list[asyncio.Task[Any]] = []
 
         try:
+            if previous_ws is not None:
+                # A task: on a half-open peer close() blocks, and this socket's pongs go unread.
+                status_tasks.append(asyncio.create_task(_close_superseded(previous_ws)))
+
             self.bus = self.session.bus
 
             self.last_ltp = self.stream.last_ltp
@@ -484,13 +497,6 @@ class _WsClientSession:
                 self.replay_controller = self.stream.replay_controller
 
             status_tasks.append(asyncio.create_task(self._feed_status_watch()))
-
-            # Closed only now: a half-open peer must not delay the new client's replay.
-            if previous_ws is not None:
-                try:
-                    await previous_ws.close(code=1000, reason="superseded")
-                except (OSError, RuntimeError, WebSocketDisconnect):  # already gone
-                    pass
 
             if needs_cold_snapshot and self.stream.wanted:
                 await self._snapshot(list(self.stream.wanted.values()))
