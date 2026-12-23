@@ -169,8 +169,8 @@ class StreamSerializer:
     """Single-writer sequencer for one logical stream (all its seq spaces).
 
     The writer calls :meth:`stamp` at actual send. Stamped frames are
-    appended verbatim to the per-space ring buffer (exactly what a resumed
-    client replays) and tapped per selection key for snapshots.
+    appended verbatim to the per-space ring buffer (what a resumed client is
+    sent again, tagged ``replayed``) and tapped per selection key for snapshots.
     """
 
     def __init__(self, *, buffer_frames: int = DEFAULT_BUFFER_FRAMES) -> None:

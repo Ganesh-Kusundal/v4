@@ -365,7 +365,7 @@ class _WsClientSession:
                     "reason": "unknown_stream",
                 })
         elif client_supplied_id and not stream_created:
-            # Queued, so a replay (sent first) ends where this frame starts.
+            # A replay goes first, tagged: this untagged frame marks where it ends.
             self._control({
                 "type": "stream_opened",
                 "stream": self.stream.stream_id,
@@ -375,7 +375,7 @@ class _WsClientSession:
             if from_seq:
                 kind, decision = self.stream.resume_decision(from_seq)
                 if kind == "replay":
-                    resume_prelude = decision
+                    resume_prelude = [{**frame, "replayed": True} for frame in decision]
                 else:
                     self._control({
                         "type": "resync_required",

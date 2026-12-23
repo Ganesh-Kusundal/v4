@@ -345,6 +345,21 @@ def test_takeover_logs_an_unexpected_close_error(caplog) -> None:  # noqa: ANN00
     assert "superseded socket close failed" in caplog.text
 
 
+def test_only_the_current_resume_marker_is_not_tagged_replayed() -> None:
+    app, bus = _bus_app()
+    with TestClient(app) as client:
+        with client.websocket_connect("/api/stream?stream=rm") as ws:
+            _, last = _subscribe_and_quote(ws, bus)
+        url = f"/api/stream?stream=rm&from_seq={last}"
+        with client.websocket_connect(url):
+            time.sleep(0.1)  # the marker is stamped, then the client drops without reading it
+        with client.websocket_connect(url) as ws:
+            old, new = ws.receive_json(), ws.receive_json()
+    assert (old["type"], old["seq"], old.get("replayed")) == ("stream_opened", last + 1, True)
+    assert (new["type"], new["seq"]) == ("stream_opened", last + 2)
+    assert "replayed" not in new
+
+
 # ---------------------------------------------------------------------------
 # run_writer: a cancelled writer keeps what it took
 # ---------------------------------------------------------------------------

@@ -87,7 +87,7 @@ async def run_writer(
 
     ``stamp`` is the serializer callback assigning seq at send (single writer
     = sole sequencer, design §2.2). ``resume_prelude`` frames are already
-    stamped (buffered replay verbatim) and go first. A frame taken
+    stamped (buffered replay, tagged ``replayed``) and go first. A frame taken
     off a queue is stamped even if it is never sent, so the replay has it or the
     client sees a gap. ``take_pending_resync``
     returns a bare ``resync_required`` payload when a non-supersedable tick
