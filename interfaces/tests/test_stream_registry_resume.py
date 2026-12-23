@@ -19,6 +19,7 @@ import pytest
 from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 from tradex_interfaces.fastapi_app import create_app
+from tradex_interfaces.routes.stream_connection import run_writer
 from tradex_interfaces.routes.stream_registry import (
     LogicalStream,
     StreamRegistry,
@@ -342,6 +343,91 @@ def test_takeover_logs_an_unexpected_close_error(caplog) -> None:  # noqa: ANN00
             new.send_json({"type": "stats"})
             _read_until(new, lambda f: f["type"] == "stats")
     assert "superseded socket close failed" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# run_writer: a cancelled writer keeps what it took
+# ---------------------------------------------------------------------------
+
+
+class _Socket:
+    def __init__(self, *, blocked: bool = False) -> None:
+        self.blocked = blocked
+
+    async def send_json(self, _frame) -> None:  # noqa: ANN001
+        if self.blocked:
+            await asyncio.Event().wait()
+
+
+async def _steps(n: int) -> None:
+    for _ in range(n):
+        await asyncio.sleep(0)
+
+
+def _start_writer(socket: _Socket):
+    lanes = {name: asyncio.Queue(maxsize=8) for name in ("ticks", "control", "barrier")}
+    stamped: list[str] = []
+
+    def _stamp(payload: dict) -> dict:
+        stamped.append(payload["type"])
+        return payload
+
+    task = asyncio.create_task(
+        run_writer(socket, **lanes, control_overflow=[False], stamp=_stamp)
+    )
+    return task, lanes, stamped
+
+
+async def _stop(task) -> None:  # noqa: ANN001
+    task.cancel()
+    await asyncio.wait({task})
+
+
+def _queued(queue: asyncio.Queue) -> list[str]:
+    return [queue.get_nowait()["type"] for _ in range(queue.qsize())]
+
+
+def test_cancel_during_a_blocked_send_stamps_the_whole_batch() -> None:
+    async def _run() -> list[str]:
+        task, lanes, stamped = _start_writer(_Socket(blocked=True))
+        for name in ("a", "b", "c"):
+            lanes["control"].put_nowait({"type": name})
+        await _steps(5)
+        await _stop(task)
+        return stamped
+
+    assert asyncio.run(_run()) == ["a", "b", "c"]
+
+
+@pytest.mark.parametrize("steps", range(5))
+def test_cancel_as_a_frame_arrives_loses_nothing(steps: int) -> None:
+    async def _run() -> list[str]:
+        task, lanes, stamped = _start_writer(_Socket())
+        await _steps(5)  # parked on the three getters
+        lanes["control"].put_nowait({"type": "fill"})
+        await _steps(steps)
+        await _stop(task)
+        return stamped + _queued(lanes["control"])
+
+    assert asyncio.run(_run()) == ["fill"]
+
+
+@pytest.mark.parametrize("steps", range(5))
+def test_cancel_never_puts_a_barrier_before_a_bar(steps: int) -> None:
+    async def _run() -> tuple[list[str], list[str], list[str]]:
+        task, lanes, stamped = _start_writer(_Socket())
+        await _steps(5)
+        lanes["barrier"].put_nowait({"type": "stepped"})
+        for name in ("bar1", "bar2"):
+            lanes["ticks"].put_nowait({"type": name})
+        await _steps(steps)
+        await _stop(task)
+        return stamped, _queued(lanes["ticks"]), _queued(lanes["barrier"])
+
+    stamped, ticks, barrier = asyncio.run(_run())
+    assert sorted(stamped + ticks + barrier) == ["bar1", "bar2", "stepped"]
+    if "stepped" in stamped:
+        assert stamped == ["bar1", "bar2", "stepped"]
 
 
 def test_resume_with_changed_selection_forces_resnapshot() -> None:

@@ -87,7 +87,9 @@ async def run_writer(
 
     ``stamp`` is the serializer callback assigning seq at send (single writer
     = sole sequencer, design §2.2). ``resume_prelude`` frames are already
-    stamped (buffered replay verbatim) and go first. ``take_pending_resync``
+    stamped (buffered replay verbatim) and go first. A frame taken
+    off a queue is stamped even if it is never sent, so the replay has it or the
+    client sees a gap. ``take_pending_resync``
     returns a bare ``resync_required`` payload when a non-supersedable tick
     was dropped; it is sent sequenced before the next batch and
     ``emit_snapshot`` then queues the tap snapshot behind it.
@@ -160,6 +162,19 @@ async def run_writer(
                 )
                 for fut in done:
                     batch.append(fut.result())
+            except asyncio.CancelledError:
+                # A finished getter has taken its frame, though we never resumed.
+                held = [
+                    fut.result()
+                    for fut in (c_get, t_get, b_get)  # priority order
+                    if fut.done() and not fut.cancelled()
+                ]
+                for priority, payload in held:
+                    if priority != 2 or ticks.empty():
+                        stamp(payload)
+                    elif not _enqueue_barrier(barrier, payload):
+                        control_overflow[0] = True
+                raise
             finally:
                 for fut in (t_get, c_get, b_get):
                     if not fut.done():
@@ -187,11 +202,12 @@ async def run_writer(
                     continue
                 batch = [(2, p) for p in deferred]
         batch.sort(key=lambda item: item[0])
-        for _, payload in batch:
-            try:
-                await ws.send_json(stamp(payload))
-            except Exception:  # socket closed; receive loop cleans up
-                return
+        try:
+            # All stamped before the first send: a cancel mid-batch then loses none.
+            for frame in [stamp(payload) for _, payload in batch]:
+                await ws.send_json(frame)
+        except Exception:  # socket closed; receive loop cleans up
+            return
         if control_overflow[0]:
             await _close_on_control_overflow()
             return
