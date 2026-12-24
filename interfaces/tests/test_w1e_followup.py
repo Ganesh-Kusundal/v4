@@ -791,7 +791,8 @@ def test_intraday_screener_route_upper_cases_names(monkeypatch):
 
     monkeypatch.setattr(lake_query, "_run_intraday_screener", fake)
     body = lake_query.LakeIntradayScreenerRequest(symbols=["m&m", "M&M", "aaa"])
-    asyncio.run(lake_query.lake_intraday_screener(body))
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    asyncio.run(lake_query.lake_intraday_screener(body, request))
     assert seen == [["AAA", "M&M"]]
 
 
@@ -818,3 +819,89 @@ def test_t5_snapshot_does_not_write_paper_quotes():
     ).read_text()
     snapshot_body = src.split("async def _snapshot", 1)[1].split("def _on_quote", 1)[0]
     assert not re.search(r"broker\.set_quote\(", snapshot_body)
+
+
+# B6: one day change, from the exchange's official previous close -------------
+
+_TODAY = datetime(2026, 12, 24).date()
+
+
+def _lake_row(**kwargs) -> dict:
+    return {
+        "symbol": "AAA", "last_date": "2026-12-24", "last_open": 1005.0,
+        "last_close": 990.0, "prev_close": 1003.3, "day_change_pct": -1.33,
+        "gap_pct": 0.17, **kwargs,
+    }
+
+
+def test_official_close_replaces_the_last_bar():
+    from tradex_interfaces.routes.lake_query import _with_official_change
+
+    lake_row = _lake_row()
+    [row] = _with_official_change([lake_row], {"NSE:AAA": {"prev_close": 1000.0}}, _TODAY)
+    assert row["prev_close"] == 1000
+    assert row["day_change_pct"] == pytest.approx(-1.0)
+    assert row["gap_pct"] == pytest.approx(0.5)
+    assert row["change_basis"] == "official"
+    assert lake_row["prev_close"] == 1003.3  # the cached row is not touched
+    assert "change_basis" not in lake_row
+
+
+def test_a_row_from_an_earlier_day_keeps_its_own_change():
+    from tradex_interfaces.routes.lake_query import _with_official_change
+
+    old = _lake_row(last_date="2026-12-23")
+    [row] = _with_official_change([old], {"NSE:AAA": {"prev_close": 1000.0}}, _TODAY)
+    assert row == {**old, "change_basis": "last_bar"}
+
+
+@pytest.mark.parametrize(
+    "quotes", [{}, {"NSE:AAA": {"prev_close": None}}, {"NSE:AAA": {"prev_close": 0.0}}]
+)
+def test_a_missing_or_zero_official_close_keeps_the_row(quotes):
+    from tradex_interfaces.routes.lake_query import _with_official_change
+
+    [row] = _with_official_change([_lake_row()], quotes, _TODAY)
+    assert row == _lake_row(change_basis="last_bar")
+
+
+def _screener_post(monkeypatch, quotes) -> "object":
+    from tradex_domain.market_calendar import IST
+    from tradex_interfaces.fastapi_app import create_app
+    from tradex_interfaces.routes import lake_query
+
+    today = datetime.now(IST).date().isoformat()
+    result = {
+        "ok": True, "source": "datalake", "universe_count": 1, "evaluated_symbols": 1,
+        "advances": 0, "declines": 1, "above_sma20_count": 0, "pct_above_sma20": 0.0,
+        "lagging_symbols_count": 0, "data_max_date": today,
+        "expected_last_closed_date": today, "has_gap": False,
+        "rows": [_lake_row(last_date=today)],
+    }
+    monkeypatch.setattr(lake_query, "_run_intraday_screener", lambda *a, **k: result)
+    lake_query._invalidate_lake_cache()
+    app = create_app()
+    app.state.quotes = SimpleNamespace(quotes=quotes)
+    try:
+        return TestClient(app).post("/api/lake/intraday-screener", json={})
+    finally:
+        lake_query._invalidate_lake_cache()
+
+
+def test_screener_uses_the_official_close(monkeypatch):
+    def quotes(ids, **kwargs):
+        assert ids == ["NSE:AAA"] and kwargs == {"max_age_seconds": 900}
+        return {"quotes": {"NSE:AAA": {"prev_close": 1000.0}}, "errors": {}}
+
+    [row] = _screener_post(monkeypatch, quotes).json()["rows"]
+    assert (row["prev_close"], row["change_basis"]) == (1000.0, "official")
+
+
+def test_screener_answers_when_the_quote_service_fails(monkeypatch):
+    def quotes(ids, **kwargs):
+        raise RuntimeError("broker down")
+
+    response = _screener_post(monkeypatch, quotes)
+    assert response.status_code == 200
+    [row] = response.json()["rows"]
+    assert (row["prev_close"], row["change_basis"]) == (1003.3, "last_bar")

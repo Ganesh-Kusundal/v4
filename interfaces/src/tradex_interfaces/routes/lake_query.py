@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import glob
+import logging
 import os
 import re
 import threading
@@ -20,7 +21,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 from tradex_market_data.cache import SingleFlight, TTLCache, cached_call
@@ -40,6 +41,7 @@ from tradex_interfaces.contracts import (
 )
 
 router = APIRouter(prefix="/api/lake", tags=["lake"])
+logger = logging.getLogger(__name__)
 
 
 class LakeQueryRequest(BaseModel):
@@ -1008,6 +1010,48 @@ def _run_intraday_screener(
         }
     finally:
         cat.close()
+
+
+def _with_official_change(
+    rows: list[dict[str, Any]], quotes: dict[str, dict[str, Any]], today: date
+) -> list[dict[str, Any]]:
+    """Copies of ``rows``, today's measured from the exchange's previous close.
+
+    The last stored bar of the day before is not the official close, which is
+    what quotes use. ``rows`` is cached, so it is never edited.
+    """
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        quote = quotes.get(f"NSE:{row['symbol']}") or {}
+        prev = quote.get("prev_close")
+        if row.get("last_date") != today.isoformat() or not prev or prev <= 0:
+            out.append({**row, "change_basis": "last_bar"})
+            continue
+        out.append({
+            **row,
+            "prev_close": round(prev, 2),
+            "day_change_pct": round((row["last_close"] - prev) / prev * 100.0, 2),
+            "gap_pct": round((row["last_open"] - prev) / prev * 100.0, 2),
+            "change_basis": "official",
+        })
+    return out
+
+
+def _apply_official_change(
+    rows: list[dict[str, Any]], service: Any
+) -> list[dict[str, Any]]:
+    from tradex_domain.market_calendar import IST
+
+    today = datetime.now(IST).date()
+    # Only today's rows can change, so a closed market costs no broker call.
+    ids = [f"NSE:{r['symbol']}" for r in rows if r.get("last_date") == today.isoformat()]
+    quotes: dict[str, dict[str, Any]] = {}
+    if ids:
+        try:
+            quotes = service.quotes(ids, max_age_seconds=900)["quotes"]
+        except Exception:  # an absent service lands here too
+            logger.warning("official close unavailable", exc_info=True)
+    return _with_official_change(rows, quotes, today)
 
 
 #: What the intraday day floor is under C02 (blueprint:295). A day is admitted by
@@ -2111,14 +2155,16 @@ async def lake_momentum(body: LakeMomentumRequest) -> Any:
     "/intraday-screener",
     response_model=LakeIntradayScreenerResponse,
 )
-async def lake_intraday_screener(body: LakeIntradayScreenerRequest) -> Any:
+async def lake_intraday_screener(
+    body: LakeIntradayScreenerRequest, request: Request
+) -> Any:
     limit = max(5, min(500, int(body.limit or 60)))
     min_price = max(5.0, float(body.min_price or 20))
     min_avg_volume = max(1_000, int(body.min_avg_volume or 50_000))
     symbols = sorted({s.upper() for s in body.symbols}) if body.symbols else None
-    return _lake_response(
-        await asyncio.to_thread(
-            _cached_lake_call,
+
+    def screen() -> dict[str, Any]:
+        result = _cached_lake_call(
             (
                 "intraday_screener",
                 str(_ohlcv_base_path()),
@@ -2136,7 +2182,14 @@ async def lake_intraday_screener(body: LakeIntradayScreenerRequest) -> Any:
                 order_by=body.order_by,
             ),
         )
-    )
+        # Outside the cache: quotes move while the lake result is held.
+        if result.get("rows"):
+            result["rows"] = _apply_official_change(
+                result["rows"], getattr(request.app.state, "quotes", None)
+            )
+        return result
+
+    return _lake_response(await asyncio.to_thread(screen))
 
 
 @router.post(

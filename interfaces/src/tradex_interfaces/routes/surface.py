@@ -43,6 +43,7 @@ class MarketQuote(BaseModel):
     volume: float | None = None
     oi: float | None = None
     prev_close: float | None = None
+    change_pct: float | None = None
     ohlc: dict[str, float | None] | None = None
     ts: int | None = None
     broker: str | None = None

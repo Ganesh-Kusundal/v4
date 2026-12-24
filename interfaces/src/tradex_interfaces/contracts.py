@@ -470,6 +470,31 @@ class LakeMomentumResponse(_LakeEnvelope):
     rows: list[dict[str, Any]]
 
 
+class LakeIntradayScreenerRow(BaseModel):
+    """One screened stock."""
+
+    model_config = ConfigDict(extra="allow")
+
+    symbol: str
+    last_date: str | None = None
+    last_open: float | None = None
+    last_close: float | None = None
+    prev_close: float | None = None
+    day_change_pct: float | None = None
+    gap_pct: float | None = None
+    change_basis: Literal["official", "last_bar"] | None = None
+    avg_daily_volume: int | None = None
+    latest_volume: int | None = None
+    volume_ratio: float | None = None
+    atr14: float | None = None
+    atr_pct: float | None = None
+    pace_ratio: float | None = None
+    pace_method: Literal["same-minutes-avg"] | None = None
+    high_52w: float | None = None
+    low_52w: float | None = None
+    near_52w_extreme: bool | None = None
+
+
 class LakeIntradayScreenerResponse(_LakeEnvelope):
     """``POST /api/lake/intraday-screener`` success envelope."""
 
@@ -485,7 +510,7 @@ class LakeIntradayScreenerResponse(_LakeEnvelope):
     data_max_date: Any
     expected_last_closed_date: str | None
     has_gap: bool
-    rows: list[dict[str, Any]]
+    rows: list[LakeIntradayScreenerRow]
 
 
 class LakeRunIntradayScreenerResponse(_LakeEnvelope):
@@ -1416,6 +1441,7 @@ __all__ = [
     "LakeGapSyncResponse",
     "LakeGapSyncStatusResponse",
     "LakeIntradayScreenerResponse",
+    "LakeIntradayScreenerRow",
     "LakeMomentumResponse",
     "LakeQueryResponse",
     "LakeRunIntradayScreenerResponse",

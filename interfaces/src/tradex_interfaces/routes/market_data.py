@@ -6,6 +6,7 @@ import asyncio
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
+from tradex_domain.universe import available_universes, load_universe
 
 from tradex_interfaces.contracts import (
     FutureChainResponse,
@@ -51,6 +52,23 @@ async def search_instruments(
         return []
 
 
+@router.get(
+    "/api/market/universe/{name}",
+    response_model=list[SearchResultItem],
+)
+async def list_universe(name: str) -> list[SearchResultItem]:
+    """Constituents of a checked-in index list, e.g. ``nifty50``."""
+    if name not in available_universes():
+        raise HTTPException(status_code=404, detail=f"unknown universe: {name}")
+    return [
+        SearchResultItem(
+            instrument_id=str(instrument.instrument_id),
+            symbol=instrument.symbol,
+            exchange=str(instrument.exchange),
+            asset_class=str(instrument.asset_class.value).lower(),
+        )
+        for instrument in await asyncio.to_thread(load_universe, name)
+    ]
 
 
 def _load_history_bars(

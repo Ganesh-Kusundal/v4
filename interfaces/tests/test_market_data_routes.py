@@ -96,3 +96,34 @@ def test_live_sync_status_response_defaults_new_fields():
     assert model.bars_skipped_incomplete == 0
     assert model.bars_rejected == 0
     assert model.last_quote_error_count == 0
+
+
+def test_quote_declares_change_pct():
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+    from tradex_interfaces.fastapi_app import create_app
+    from tradex_interfaces.routes.surface import MarketQuote
+    from tradex_market_data.quotes import quote_payload
+
+    quote = Quote(
+        instrument=Equity.of("NSE", "RELIANCE"),
+        ltp=Price(Decimal("990")),
+        prev_close=Price(Decimal("1003.3")),
+    )
+    app = create_app()
+    app.state.quotes = SimpleNamespace(quote=lambda *a, **k: quote_payload(quote, "dhan"))
+    body = TestClient(app).get("/api/market/quotes/NSE:RELIANCE").json()
+    assert "change_pct" in MarketQuote.model_fields
+    assert body["change_pct"] == round((990 - 1003.3) / 1003.3 * 100, 4)
+
+
+def test_universe_lists_nifty50():
+    from fastapi.testclient import TestClient
+    from tradex_interfaces.fastapi_app import create_app
+
+    client = TestClient(create_app())
+    rows = client.get("/api/market/universe/nifty50").json()
+    assert len(rows) == 50
+    assert all(row["instrument_id"] == f"NSE:{row['symbol']}" for row in rows)
+    assert client.get("/api/market/universe/nosuch").status_code == 404

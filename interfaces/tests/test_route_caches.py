@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -95,8 +96,11 @@ def test_screener_cache_keeps_different_requests_apart(monkeypatch) -> None:
         {"symbols": ["BBB"], "order_by": "pace"},
         {"symbols": ["BBB", "BBB"], "order_by": "pace"},
     ):
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
         asyncio.run(
-            lake_query.lake_intraday_screener(lake_query.LakeIntradayScreenerRequest(**body))
+            lake_query.lake_intraday_screener(
+                lake_query.LakeIntradayScreenerRequest(**body), request
+            )
         )
     assert len(calls) == 3
     lake_query._invalidate_lake_cache()

@@ -1569,6 +1569,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market/universe/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Universe
+         * @description Constituents of a checked-in index list, e.g. ``nifty50``.
+         */
+        get: operations["list_universe_api_market_universe__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp": {
         parameters: {
             query?: never;
@@ -3460,6 +3480,14 @@ export interface components {
              * @default 20
              */
             min_price: number;
+            /**
+             * Order By
+             * @default rank
+             * @enum {string}
+             */
+            order_by: "rank" | "pace";
+            /** Symbols */
+            symbols?: string[] | null;
         };
         /**
          * LakeIntradayScreenerResponse
@@ -3487,13 +3515,55 @@ export interface components {
             /** Pct Above Sma20 */
             pct_above_sma20: number;
             /** Rows */
-            rows: {
-                [key: string]: unknown;
-            }[];
+            rows: components["schemas"]["LakeIntradayScreenerRow"][];
             /** Source */
             source: string;
             /** Universe Count */
             universe_count: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * LakeIntradayScreenerRow
+         * @description One screened stock.
+         */
+        LakeIntradayScreenerRow: {
+            /** Atr14 */
+            atr14?: number | null;
+            /** Atr Pct */
+            atr_pct?: number | null;
+            /** Avg Daily Volume */
+            avg_daily_volume?: number | null;
+            /** Change Basis */
+            change_basis?: ("official" | "last_bar") | null;
+            /** Day Change Pct */
+            day_change_pct?: number | null;
+            /** Gap Pct */
+            gap_pct?: number | null;
+            /** High 52W */
+            high_52w?: number | null;
+            /** Last Close */
+            last_close?: number | null;
+            /** Last Date */
+            last_date?: string | null;
+            /** Last Open */
+            last_open?: number | null;
+            /** Latest Volume */
+            latest_volume?: number | null;
+            /** Low 52W */
+            low_52w?: number | null;
+            /** Near 52W Extreme */
+            near_52w_extreme?: boolean | null;
+            /** Pace Method */
+            pace_method?: "same-minutes-avg" | null;
+            /** Pace Ratio */
+            pace_ratio?: number | null;
+            /** Prev Close */
+            prev_close?: number | null;
+            /** Symbol */
+            symbol: string;
+            /** Volume Ratio */
+            volume_ratio?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -4101,6 +4171,8 @@ export interface components {
             bid?: number | null;
             /** Broker */
             broker?: string | null;
+            /** Change Pct */
+            change_pct?: number | null;
             /** Instrument */
             instrument: string;
             /** Ltp */
@@ -8383,6 +8455,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RestrictionsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_universe_api_market_universe__name__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResultItem"][];
                 };
             };
             /** @description Validation Error */
