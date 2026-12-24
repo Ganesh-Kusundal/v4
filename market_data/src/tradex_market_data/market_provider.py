@@ -43,7 +43,7 @@ from tradex_domain.research import (
     MarketObservation,
     ObservationCompletion,
 )
-from tradex_domain.timeframe import bucket_seconds
+from tradex_domain.timeframe import bucket_seconds, bucket_start
 from tradex_domain.timezones import IST_ZONE
 
 from tradex_market_data.parquet_storage import (
@@ -300,7 +300,13 @@ class ParquetMarketProvider:
             Candles for the requested window; empty series when no data.
         """
         symbol = getattr(instrument, "symbol", None) or str(instrument.instrument_id)
-        df = self._store.read(symbols=[symbol], start=start, end=end)
+        # A window that starts inside a candle must still read all its minutes.
+        read_from = (
+            start
+            if timeframe == Timeframe.M1
+            else bucket_start(start, bucket_seconds(timeframe))
+        )
+        df = self._store.read(symbols=[symbol], start=read_from, end=end)
         if df.empty:
             return HistoricalSeries(
                 instrument=instrument,

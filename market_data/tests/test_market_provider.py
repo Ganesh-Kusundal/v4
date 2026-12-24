@@ -96,3 +96,17 @@ def test_a_renamed_symbol_is_one_series_in_time_order(tmp_path):
         [rows["open"].iloc[0], rows["high"].max(), rows["low"].min(), rows["close"].iloc[-1]]
     )
     assert bar.volume.value == int(rows["volume"].sum())
+
+
+@pytest.mark.parametrize("tf", [Timeframe.H1, Timeframe.D1])
+def test_a_window_that_starts_inside_a_candle_returns_the_whole_candle(provider, tf):
+    inside = DAYS[2] + timedelta(hours=11, minutes=40)
+    first = provider.history(INST, tf, inside, END).candles[0]
+    whole = provider.history(INST, tf, START, END).candles
+    assert first == next(c for c in whole if c.timestamp == first.timestamp)
+
+
+def test_a_minute_window_starts_where_it_was_asked_to(provider):
+    inside = DAYS[2] + timedelta(hours=11, minutes=40)
+    first = provider.history(INST, Timeframe.M1, inside, END).candles[0]
+    assert first.timestamp.strftime("%H:%M") == "11:40"
