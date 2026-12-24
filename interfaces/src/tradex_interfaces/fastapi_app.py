@@ -324,10 +324,10 @@ def _wire_live_syncer(app: FastAPI, session: Any) -> None:
         from tradex_interfaces.routes.deps import data_broker
         from tradex_interfaces.routes.lake_query import (
             _data_root,
-            _invalidate_lake_cache,
+            _mark_lake_cache_stale,
             _ohlcv_base_path,
         )
-        from tradex_interfaces.routes.market_overview import invalidate_overview_cache
+        from tradex_interfaces.routes.market_overview import mark_overview_cache_stale
 
         broker = None
         broker_name = ""
@@ -385,9 +385,9 @@ def _wire_live_syncer(app: FastAPI, session: Any) -> None:
         if not instruments:
             return
 
-        def _invalidate_caches() -> None:
-            _invalidate_lake_cache()
-            invalidate_overview_cache()
+        def _mark_caches_stale() -> None:
+            _mark_lake_cache_stale()
+            mark_overview_cache_stale()
 
         app.state.live_syncer = LiveMarketSyncer(
             broker=broker,
@@ -398,7 +398,7 @@ def _wire_live_syncer(app: FastAPI, session: Any) -> None:
             benchmark_broker=benchmark_broker,
             benchmark_broker_name=benchmark_broker_name,
             benchmark_symbols=BENCHMARK_SYMBOLS,
-            on_bars_written=_invalidate_caches,
+            on_bars_written=_mark_caches_stale,
         )
     except Exception:  # noqa: BLE001 - optional background sync must not block boot
         logging.getLogger(__name__).warning(

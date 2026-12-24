@@ -15,6 +15,7 @@ naive ``TIME``/``TIMESTAMP`` literals. Never introduce TIMESTAMPTZ.
 from __future__ import annotations
 
 import hashlib
+import os
 import threading
 from datetime import datetime
 from glob import iglob
@@ -56,10 +57,15 @@ class DuckDBCatalog:
         digest.update(f"|{MARKET_OPEN}|{MARKET_CLOSE}|IST".encode())
         # The files these views read, not the whole lake: a scoped catalog used
         # to walk and stat all ~27,000 files (2s+) on every query it answered.
-        files = {Path(f) for pattern in self._config.globs() for f in iglob(pattern)}
+        files = {f for pattern in self._config.globs() for f in iglob(pattern)}
+        # The root is resolved once above; resolving each file as well lstats
+        # every parent folder and took longer than the query it labelled.
+        base = str(self._config.base_path)
         for path in sorted(files):
-            stat = path.stat()
-            digest.update(f"|{path.resolve()}|{stat.st_size}|{stat.st_mtime_ns}".encode())
+            stat = os.stat(path)
+            digest.update(
+                f"|{path.removeprefix(base)}|{stat.st_size}|{stat.st_mtime_ns}".encode()
+            )
         return digest.hexdigest()
 
     # ------------------------------------------------------------------ setup

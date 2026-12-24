@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+import time
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from tradex_application.desk.indicators import Bar
@@ -52,6 +55,28 @@ def test_lake_cache_expired_entry_is_recomputed() -> None:
     assert len(calls) == 2
 
 
+def test_live_sync_write_does_not_make_the_next_reader_wait() -> None:
+    """Live sync writes every few seconds; clearing here made every page load slow."""
+    lake_query._invalidate_lake_cache()
+    lake_query._cached_lake_call(("live",), lambda: {"ok": True, "n": 1})
+    lake_query._mark_lake_cache_stale()
+
+    release = threading.Event()
+
+    def slow() -> dict:
+        release.wait(5.0)
+        return {"ok": True, "n": 2}
+
+    try:
+        assert lake_query._cached_lake_call(("live",), slow) == {"ok": True, "n": 1}
+    finally:
+        release.set()
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        if lake_query._cached_lake_call(("live",), slow)["n"] == 2:
+            break
+        time.sleep(0.001)
+    assert lake_query._cached_lake_call(("live",), slow)["n"] == 2
 
 
 def test_market_overview_cache_hits_per_range_and_market() -> None:
@@ -99,3 +124,7 @@ def test_market_overview_cache_hits_per_range_and_market() -> None:
 
     client.get("/api/market/overview", params={"range": "3M", "market": "IN"})
     assert len(calls) > after_first
+
+    market_overview.mark_overview_cache_stale()
+    third = client.get("/api/market/overview", params={"range": "1M", "market": "IN"})
+    assert third.json() == first.json()

@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 import time
 
-from tradex_market_data.cache import SingleFlight, TTLCache
+from tradex_market_data.cache import SingleFlight, TTLCache, cached_call
 
 
 def test_ttl_cache_serves_values_until_expiry():
@@ -79,3 +79,65 @@ def test_single_flight_serializes_waiters_and_clears_entries():
     # The entry stays alive while the second holder is inside it.
     assert entries_seen_by_second == [1]
     assert flight.entries == {}
+
+
+def _wait_until(condition) -> bool:
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.001)
+    return False
+
+
+def test_stale_value_is_served_while_one_background_refresh_runs():
+    cache, flights = TTLCache(), SingleFlight()
+    assert cached_call(cache, flights, "k", lambda: "old", 300.0) == "old"
+    cache.mark_stale(time.monotonic(), grace=60.0)
+
+    release = threading.Event()
+    calls: list[int] = []
+
+    def slow() -> str:
+        calls.append(1)
+        release.wait(5.0)
+        return "new"
+
+    # Neither reader waits for the slow recompute, and only one starts it,
+    # even when another write lands while it is still running.
+    assert cached_call(cache, flights, "k", slow, 300.0) == "old"
+    assert _wait_until(lambda: calls == [1])
+    cache.mark_stale(time.monotonic(), grace=60.0)
+    assert cached_call(cache, flights, "k", slow, 300.0) == "old"
+    assert calls == [1]
+    release.set()
+    assert _wait_until(lambda: cache.get("k", time.monotonic()) == "new")
+    assert _wait_until(lambda: flights.entries == {})
+    # That second write may postdate what the refresh read: refresh once more.
+    assert cached_call(cache, flights, "k", lambda: "newest", 300.0) == "new"
+    assert _wait_until(lambda: cache.get("k", time.monotonic()) == "newest")
+
+
+def test_stale_value_expires_after_the_grace_from_its_first_write():
+    cache = TTLCache()
+    cache.put("k", "old", ttl=300.0, now=100.0)
+    cache.mark_stale(110.0, grace=60.0)
+    cache.mark_stale(150.0, grace=60.0)  # later writes never extend it
+    assert cache.get("k", 169.0) == "old"
+    assert cache.get("k", 170.0) is None
+
+
+def test_failed_refresh_drops_the_value_so_the_error_reaches_the_next_caller():
+    for bad in (lambda: {"ok": False}, lambda: 1 / 0):
+        cache, flights = TTLCache(), SingleFlight()
+
+        def keep(value: dict) -> bool:
+            return value["ok"]
+
+        cached_call(cache, flights, "k", lambda: {"ok": True}, 300.0, keep=keep)
+        cache.mark_stale(time.monotonic(), grace=60.0)
+        assert cached_call(cache, flights, "k", bad, 300.0, keep=keep) == {"ok": True}
+        assert _wait_until(lambda: cache.get("k", time.monotonic()) is None)
+        assert cached_call(cache, flights, "k", lambda: {"ok": False}, 300.0, keep=keep) == {
+            "ok": False
+        }

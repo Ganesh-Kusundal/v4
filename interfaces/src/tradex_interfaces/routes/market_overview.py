@@ -24,7 +24,7 @@ from tradex_application.market_overview import (
     compute_indian_heatmap,
     get_market_overview,
 )
-from tradex_market_data.cache import SingleFlight, TTLCache
+from tradex_market_data.cache import SingleFlight, TTLCache, cached_call
 
 from tradex_interfaces.contracts import IndianHeatmapResponse, MarketOverviewResponse
 
@@ -122,10 +122,10 @@ def datalake_loader(symbol: str, days: int) -> tuple[list[Bar], str]:
 _OVERVIEW_CACHES: list[TTLCache] = []
 
 
-def invalidate_overview_cache() -> None:
-    """Clear all registered market overview caches after datalake writes."""
+def mark_overview_cache_stale() -> None:
+    """After a live-sync write: serve what is cached while it is recomputed."""
     for cache in _OVERVIEW_CACHES:
-        cache.clear()
+        cache.mark_stale(time.monotonic())
 
 
 def create_market_overview_router(
@@ -144,18 +144,13 @@ def create_market_overview_router(
     overview_ttl = 60.0
 
     def _cached_overview_sync(range: str, market: str) -> dict:
-        key = (range, market)
-        cached = overview_cache.get(key, time.monotonic())
-        if cached is not None:
-            return cached
-        with overview_flights.lock(key):
-            cached = overview_cache.get(key, time.monotonic())
-            if cached is None:
-                cached = get_market_overview(
-                    load, range_input=range, market_input=market
-                )
-                overview_cache.put(key, cached, overview_ttl, time.monotonic())
-        return cached
+        return cached_call(
+            overview_cache,
+            overview_flights,
+            (range, market),
+            lambda: get_market_overview(load, range_input=range, market_input=market),
+            overview_ttl,
+        )
 
     @router.get(
         "/overview",

@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 import threading
-from collections.abc import Hashable, Iterator
+import time
+from collections.abc import Callable, Hashable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
+
+_LOG = logging.getLogger(__name__)
+
+#: How far behind its source a cached value may fall once the source has changed.
+STALE_GRACE_S = 60.0
 
 
 class TTLCache:
@@ -15,6 +22,9 @@ class TTLCache:
     def __init__(self, maxsize: int = 512) -> None:
         self._maxsize = maxsize
         self._entries: dict[Hashable, tuple[float, Any]] = {}
+        #: Stale key -> when it stops being served at all.
+        self._stale: dict[Hashable, float] = {}
+        self._refreshing: set[Hashable] = set()
         self._lock = threading.Lock()
 
     def get(self, key: Hashable, now: float) -> Any | None:
@@ -23,8 +33,9 @@ class TTLCache:
             if entry is None:
                 return None
             expires_at, value = entry
-            if expires_at <= now:
+            if min(expires_at, self._stale.get(key, expires_at)) <= now:
                 self._entries.pop(key, None)
+                self._stale.pop(key, None)
                 return None
             return value
 
@@ -33,11 +44,41 @@ class TTLCache:
             if key not in self._entries and len(self._entries) >= self._maxsize:
                 oldest = min(self._entries, key=lambda item: self._entries[item][0])
                 self._entries.pop(oldest, None)
+                self._stale.pop(oldest, None)
             self._entries[key] = (now + ttl, value)
 
     def clear(self) -> None:
         with self._lock:
             self._entries.clear()
+            self._stale.clear()
+
+    def drop(self, key: Hashable) -> None:
+        with self._lock:
+            self._entries.pop(key, None)
+            self._stale.pop(key, None)
+
+    def mark_stale(self, now: float, grace: float = STALE_GRACE_S) -> None:
+        """Keep every value for up to ``grace`` more seconds, due a refresh.
+
+        For a source that changes every few seconds, where ``clear`` would make
+        nearly every reader wait. Repeated marks never extend the deadline.
+        """
+        with self._lock:
+            self._stale = {key: self._stale.get(key, now + grace) for key in self._entries}
+
+    def begin_refresh(self, key: Hashable) -> bool:
+        """True for the one caller that must refresh a stale ``key``."""
+        with self._lock:
+            if key not in self._stale or key in self._refreshing:
+                return False
+            # Unmarked before the read, so a write landing mid-refresh marks it again.
+            del self._stale[key]
+            self._refreshing.add(key)
+            return True
+
+    def end_refresh(self, key: Hashable) -> None:
+        with self._lock:
+            self._refreshing.discard(key)
 
 
 @dataclass
@@ -72,3 +113,56 @@ class SingleFlight:
                 entry.users -= 1
                 if entry.users == 0:
                     self._entries.pop(key, None)
+
+
+def cached_call(
+    cache: TTLCache,
+    flights: SingleFlight,
+    key: Hashable,
+    fn: Callable[[], Any],
+    ttl: float,
+    *,
+    keep: Callable[[Any], bool] = lambda _value: True,
+) -> Any:
+    """``fn()`` through ``cache``: computed once when absent, never awaited when stale.
+
+    A stale value is returned as it is while one background thread replaces it.
+    A refresh that fails, or whose value ``keep`` rejects, drops the entry so the
+    next caller computes in the foreground and sees the error itself.
+    """
+    value = cache.get(key, time.monotonic())
+    if value is not None:
+        if cache.begin_refresh(key):
+            threading.Thread(
+                target=_refresh, args=(cache, flights, key, fn, ttl, keep), daemon=True
+            ).start()
+        return value
+    with flights.lock(key):
+        value = cache.get(key, time.monotonic())
+        if value is None:
+            value = fn()
+            if keep(value):
+                cache.put(key, value, ttl, time.monotonic())
+    return value
+
+
+def _refresh(
+    cache: TTLCache,
+    flights: SingleFlight,
+    key: Hashable,
+    fn: Callable[[], Any],
+    ttl: float,
+    keep: Callable[[Any], bool],
+) -> None:
+    with flights.lock(key):
+        try:
+            value = fn()
+            if keep(value):
+                cache.put(key, value, ttl, time.monotonic())
+            else:
+                cache.drop(key)
+        except Exception:  # noqa: BLE001 - the next caller recomputes and reports it
+            _LOG.warning("background cache refresh failed for %r", key, exc_info=True)
+            cache.drop(key)
+        finally:
+            cache.end_refresh(key)

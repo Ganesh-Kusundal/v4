@@ -23,7 +23,7 @@ from typing import Any
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from tradex_market_data.cache import SingleFlight, TTLCache
+from tradex_market_data.cache import SingleFlight, TTLCache, cached_call
 
 from tradex_interfaces.contracts import (
     LakeBacktestIntradayScreenerResponse,
@@ -412,22 +412,25 @@ def _invalidate_lake_cache() -> None:
     _lake_result_cache.clear()
 
 
+def _mark_lake_cache_stale() -> None:
+    """After a live-sync write: serve what is cached while it is recomputed."""
+    _lake_result_cache.mark_stale(time.monotonic())
+
+
 def _cached_lake_call(
     key: tuple[Any, ...],
     fn: Callable[[], dict[str, Any]],
     ttl_seconds: float = _LAKE_CACHE_TTL_S,
 ) -> dict[str, Any]:
-    cached = _lake_result_cache.get(key, time.monotonic())
-    if cached is not None:
-        return dict(cached)
-    with _lake_flights.lock(key):
-        cached = _lake_result_cache.get(key, time.monotonic())
-        if cached is not None:
-            return dict(cached)
-        result = fn()
-        if isinstance(result, dict) and result.get("ok") is True:
-            _lake_result_cache.put(key, result, ttl_seconds, time.monotonic())
-        return dict(result) if isinstance(result, dict) else result
+    result = cached_call(
+        _lake_result_cache,
+        _lake_flights,
+        key,
+        fn,
+        ttl_seconds,
+        keep=lambda value: isinstance(value, dict) and value.get("ok") is True,
+    )
+    return dict(result) if isinstance(result, dict) else result
 
 
 def _make_query_service(
