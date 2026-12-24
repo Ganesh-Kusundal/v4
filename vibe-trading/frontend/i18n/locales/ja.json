@@ -2356,6 +2356,16 @@
       "stockList": "銘柄一覧",
       "header": "銘柄の詳細",
       "chart": "価格チャート"
+    },
+    "noMatch": "該当するNSE銘柄がありません",
+    "noIndicatorMatch": "該当する指標がありません",
+    "indicatorsFailed": "指標の一覧を読み込めませんでした",
+    "olderFailed": "過去の価格を読み込めませんでした",
+    "partlyRestored": "保存したチャートの一部を表示できなかったため、変更は保存されていません。「置き換える」を押すと、現在のチャートが保存され、欠けている部分は削除されます。",
+    "blockedReasons": {
+      "kill_switch_active": "緊急停止スイッチがオンです",
+      "live_orders_disarmed": "実注文がオフになっています",
+      "journal_unavailable": "注文ジャーナルに接続できません"
     }
   }
 }

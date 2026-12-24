@@ -2356,6 +2356,16 @@
       "stockList": "종목 목록",
       "header": "종목 정보",
       "chart": "가격 차트"
+    },
+    "noMatch": "일치하는 NSE 종목이 없습니다",
+    "noIndicatorMatch": "일치하는 지표가 없습니다",
+    "indicatorsFailed": "지표 목록을 불러오지 못했습니다",
+    "olderFailed": "이전 가격을 불러오지 못했습니다",
+    "partlyRestored": "저장된 차트의 일부를 표시할 수 없어 변경 사항이 저장되지 않습니다. '교체하기'를 누르면 차트를 지금 상태로 저장하고 빠진 부분은 삭제합니다.",
+    "blockedReasons": {
+      "kill_switch_active": "긴급 정지 스위치가 켜져 있음",
+      "live_orders_disarmed": "실제 주문이 꺼져 있음",
+      "journal_unavailable": "주문 기록에 연결할 수 없음"
     }
   }
 }

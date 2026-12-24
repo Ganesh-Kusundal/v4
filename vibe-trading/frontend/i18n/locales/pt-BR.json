@@ -2356,6 +2356,16 @@
       "stockList": "Lista de ações",
       "header": "Detalhes da ação",
       "chart": "Gráfico de preços"
+    },
+    "noMatch": "Nenhuma ação da NSE encontrada",
+    "noIndicatorMatch": "Nenhum indicador encontrado",
+    "indicatorsFailed": "Não foi possível carregar a lista de indicadores",
+    "olderFailed": "Não foi possível carregar os preços mais antigos",
+    "partlyRestored": "Não foi possível mostrar parte do gráfico salvo, e as alterações não estão sendo salvas. “Substituir” salva o gráfico como está agora e descarta as partes que faltam.",
+    "blockedReasons": {
+      "kill_switch_active": "a chave de emergência está ativada",
+      "live_orders_disarmed": "as ordens reais estão desativadas",
+      "journal_unavailable": "não é possível acessar o registro de ordens"
     }
   }
 }

@@ -2356,6 +2356,16 @@
       "stockList": "Stock list",
       "header": "Stock details",
       "chart": "Price chart"
+    },
+    "noMatch": "No NSE stock found",
+    "noIndicatorMatch": "No indicator found",
+    "indicatorsFailed": "Couldn't load the list of indicators",
+    "olderFailed": "Couldn't load older prices",
+    "partlyRestored": "Some of the saved chart couldn't be shown, and changes aren't being saved. Replace it saves the chart as it is now and drops the missing parts.",
+    "blockedReasons": {
+      "kill_switch_active": "the kill switch is on",
+      "live_orders_disarmed": "live orders are switched off",
+      "journal_unavailable": "the order journal can't be reached"
     }
   }
 }

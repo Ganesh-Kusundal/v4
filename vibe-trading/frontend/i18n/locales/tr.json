@@ -2356,6 +2356,16 @@
       "stockList": "Hisse listesi",
       "header": "Hisse ayrıntıları",
       "chart": "Fiyat grafiği"
+    },
+    "noMatch": "NSE hissesi bulunamadı",
+    "noIndicatorMatch": "Gösterge bulunamadı",
+    "indicatorsFailed": "Gösterge listesi yüklenemedi",
+    "olderFailed": "Eski fiyatlar yüklenemedi",
+    "partlyRestored": "Kayıtlı grafiğin bir kısmı gösterilemedi ve değişiklikler kaydedilmiyor. “Değiştir” grafiği şu anki haliyle kaydeder ve eksik kısımları siler.",
+    "blockedReasons": {
+      "kill_switch_active": "acil durdurma anahtarı açık",
+      "live_orders_disarmed": "gerçek emirler kapalı",
+      "journal_unavailable": "emir günlüğüne ulaşılamıyor"
     }
   }
 }

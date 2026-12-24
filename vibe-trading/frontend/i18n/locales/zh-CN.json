@@ -2356,6 +2356,16 @@
       "stockList": "股票列表",
       "header": "股票详情",
       "chart": "价格图表"
+    },
+    "noMatch": "未找到 NSE 股票",
+    "noIndicatorMatch": "未找到指标",
+    "indicatorsFailed": "无法加载指标列表",
+    "olderFailed": "无法加载更早的价格",
+    "partlyRestored": "已保存的图表有部分内容无法显示，更改目前未被保存。“替换它”会按当前状态保存图表，并丢弃缺失的部分。",
+    "blockedReasons": {
+      "kill_switch_active": "紧急停止开关已开启",
+      "live_orders_disarmed": "实盘订单已关闭",
+      "journal_unavailable": "无法访问订单日志"
     }
   }
 }

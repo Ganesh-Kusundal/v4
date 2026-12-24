@@ -2356,6 +2356,16 @@
       "stockList": "Aktienliste",
       "header": "Aktiendetails",
       "chart": "Kurschart"
+    },
+    "noMatch": "Keine NSE-Aktie gefunden",
+    "noIndicatorMatch": "Kein Indikator gefunden",
+    "indicatorsFailed": "Die Liste der Indikatoren konnte nicht geladen werden",
+    "olderFailed": "Ältere Kurse konnten nicht geladen werden",
+    "partlyRestored": "Ein Teil des gespeicherten Charts konnte nicht angezeigt werden, und Änderungen werden nicht gespeichert. „Ersetzen“ speichert den Chart so, wie er jetzt ist, und verwirft die fehlenden Teile.",
+    "blockedReasons": {
+      "kill_switch_active": "der Not-Aus ist aktiv",
+      "live_orders_disarmed": "Live-Orders sind abgeschaltet",
+      "journal_unavailable": "das Orderjournal ist nicht erreichbar"
     }
   }
 }

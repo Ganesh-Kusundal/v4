@@ -2356,6 +2356,16 @@
       "stockList": "Daftar saham",
       "header": "Detail saham",
       "chart": "Grafik harga"
+    },
+    "noMatch": "Saham NSE tidak ditemukan",
+    "noIndicatorMatch": "Indikator tidak ditemukan",
+    "indicatorsFailed": "Daftar indikator tidak dapat dimuat",
+    "olderFailed": "Harga lebih lama tidak dapat dimuat",
+    "partlyRestored": "Sebagian grafik tersimpan tidak dapat ditampilkan, dan perubahan tidak disimpan. “Ganti” menyimpan grafik seperti sekarang dan membuang bagian yang hilang.",
+    "blockedReasons": {
+      "kill_switch_active": "sakelar penghenti darurat aktif",
+      "live_orders_disarmed": "order live dimatikan",
+      "journal_unavailable": "jurnal order tidak dapat diakses"
     }
   }
 }
