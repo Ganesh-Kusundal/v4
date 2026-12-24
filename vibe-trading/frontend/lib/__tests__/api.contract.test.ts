@@ -159,4 +159,10 @@ describe("saved workspace and instrument search", () => {
     await expect(api.getStockFacts({ symbols: ["NOPE"] })).resolves.toEqual([]);
     await expect(api.getStockFacts({ order_by: "pace", limit: 20 })).rejects.toMatchObject({ status: 500 });
   });
+
+  it("does not read a 404 as 'no facts' when no stocks were named", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ ok: false, error: "empty_datalake" }), { status: 404 })));
+    const { api } = await loadApiModule();
+    await expect(api.getStockFacts({ order_by: "pace", limit: 10 })).rejects.toMatchObject({ status: 404 });
+  });
 });

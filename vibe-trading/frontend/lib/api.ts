@@ -1057,8 +1057,8 @@ export const api = {
       );
       return response.rows;
     } catch (error) {
-      // A 404 here means that the lake holds none of the named stocks.
-      if (error instanceof ApiError && error.status === 404) return [];
+      // With named stocks, a 404 means the lake holds none of them. Without, it is a real failure.
+      if (body.symbols && error instanceof ApiError && error.status === 404) return [];
       throw error;
     }
   },
