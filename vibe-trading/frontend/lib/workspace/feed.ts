@@ -32,6 +32,7 @@ export function createFeed({
   onFirstLoad(instrument: string, interval: string, bars: Bar[]): void;
 }): DataFeed {
   let loaded = "";
+  let paged = "";
   let emptyPages = 0;
 
   return {
@@ -56,8 +57,12 @@ export function createFeed({
 
     getBarsPage: async ({ symbol, exchange, interval, before, countBack, signal }) => {
       const window = historyWindow(interval, before, countBack);
-      const page = await api.getChartHistory(instrumentId(symbol, exchange), { interval, ...window }, signal);
+      const instrument = instrumentId(symbol, exchange);
+      const page = await api.getChartHistory(instrument, { interval, ...window }, signal);
       const bars = page.bars.filter((bar, i, all) => bar.time < before && bar.time !== all[i - 1]?.time);
+      const key = `${instrument}|${interval}`;
+      if (key !== paged) emptyPages = 0;
+      paged = key;
       emptyPages = bars.length ? 0 : emptyPages + 1;
       // One empty page can be a long holiday; two in a row are the start of the history.
       return { bars, hasMore: emptyPages < 2, nextBefore: bars[0]?.time ?? window.from };
@@ -67,11 +72,15 @@ export function createFeed({
       const instrument = instrumentId(symbol, exchange);
       let last = opts?.seedFrom;
       let lastClosed = false;
+      /** The stream saw only the end of this bar, so its open, high, low and volume are not the whole bar's. */
+      let partial = false;
       const seed = (): BarSeed | undefined => {
         if (!last) return undefined;
         const bar = { ...last, volume: last.volume ?? 0 };
         const closed = lastClosed || nowSeconds() >= last.time + intervalSeconds(interval);
-        return closed ? { lastClosed: bar } : { currentBucket: bar };
+        if (closed) return { lastClosed: bar };
+        // Without a seed the server keeps calling the bar provisional, and the chart fills it in from history.
+        return partial ? undefined : { currentBucket: bar };
       };
       const off = client.on(({ type, payload }) => {
         if (type === "resync_required" || (type === "stream_opened" && payload.resumed === false)) opts?.onResync?.();
@@ -81,7 +90,8 @@ export function createFeed({
         const { open, high, low, close, volume } = frame;
         last = { time: Number(frame.time), open, high, low, close, volume };
         lastClosed = frame.closed;
-        onBar(last, { provisional: payload.provisional === true });
+        partial = payload.provisional === true;
+        onBar(last, { provisional: partial });
       });
       client.subscribeBars([{ instrument, interval, seed }]);
       return () => {

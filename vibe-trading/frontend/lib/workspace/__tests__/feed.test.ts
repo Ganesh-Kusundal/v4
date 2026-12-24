@@ -93,6 +93,15 @@ it("pages back past a holiday gap", async () => {
   expect(await page(request)).toMatchObject({ bars: [], hasMore: false });
 });
 
+it("counts empty pages for each stock and interval on its own", async () => {
+  const page = feed().getBarsPage!;
+  const request = { ...STOCK, before: TEN, countBack: 375 };
+  expect(await page(request)).toMatchObject({ hasMore: true });
+  expect(await page({ ...request, symbol: "TCS" })).toMatchObject({ hasMore: true });
+  expect(await page({ ...request, symbol: "TCS", interval: "15m" })).toMatchObject({ hasMore: true });
+  expect(await page({ ...request, symbol: "TCS", interval: "15m" })).toMatchObject({ hasMore: false });
+});
+
 it("never returns bars at or after `before`, or a repeated time", async () => {
   answers = [[bar(TEN - 600), bar(TEN - 300, 101), bar(TEN - 300, 102), bar(TEN), bar(TEN + 300)]];
   const { bars } = await feed().getBarsPage!({ ...STOCK, before: TEN, countBack: 10 });
@@ -133,6 +142,19 @@ it("seeds the forming bar from the last history bar", () => {
     interval: "5m",
     seed: { currentBucket: { ...bar(TEN, 101), volume: 9 } },
   });
+});
+
+it("does not send a bar that started partway back as a whole one, unless it has closed", () => {
+  feed().subscribeBars!(STOCK, vi.fn(), { seedFrom: bar(TEN - 300) });
+  open();
+  live({ provisional: true });
+  receive("stream_opened", { resumed: false });
+  const seeds = () => frames("subscribe_bars").at(-1)!.bars as { seed?: unknown }[];
+  expect(seeds()).toEqual([{ instrument: "NSE:RELIANCE", interval: "5m" }]);
+
+  live({ provisional: true, closed: true });
+  receive("stream_opened", { resumed: false });
+  expect(seeds()[0]!.seed).toEqual({ lastClosed: bar(TEN, 101) });
 });
 
 it("ignores bar frames for another stock or interval", () => {
