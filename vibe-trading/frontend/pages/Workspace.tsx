@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { PriceChart } from "@/components/workspace/PriceChart";
@@ -12,19 +12,17 @@ import { useWorkspaceQuotes } from "@/hooks/useWorkspaceQuotes";
 import { api, type PortfolioSnapshot } from "@/lib/api";
 import { useThemeDark } from "@/lib/theme-store";
 import { parseAddress, toSearch, type Interval } from "@/lib/workspace/address";
-import { LAYOUT_ID, parseLayout, parseWatchlist, WATCHLIST_ID, type LayoutDoc, type WatchlistDoc } from "@/lib/workspace/documents";
+import { LAYOUT_ID, parseLayout, parseWatchlist, sameLayout, WATCHLIST_ID, type LayoutDoc, type WatchlistDoc } from "@/lib/workspace/documents";
 import { WorkspaceDrawings } from "@/lib/workspace/drawings";
 import { SavedDocument } from "@/lib/workspace/savedDocument";
 
 // One of each for the app's life, so that a change not yet saved survives leaving the page.
-const layoutDocument = new SavedDocument<LayoutDoc>(LAYOUT_ID, parseLayout, {
-  v: 1,
-  symbol: "NSE:RELIANCE",
-  interval: "5m",
-  listWidth: 256,
-  widget: null,
-  shownAgainst: null,
-});
+const layoutDocument = new SavedDocument<LayoutDoc>(
+  LAYOUT_ID,
+  parseLayout,
+  { v: 1, symbol: "NSE:RELIANCE", interval: "5m", listWidth: 256, widget: null, shownAgainst: null },
+  sameLayout,
+);
 const watchlistDocument = new SavedDocument<WatchlistDoc>(WATCHLIST_ID, parseWatchlist, { v: 1, symbols: [] });
 const drawings = new WorkspaceDrawings();
 /** Every stock shown so far: the drawings of one already left can still fail to save. */
@@ -36,33 +34,44 @@ const LIST_MAX = 480;
 const LIST_STEP = 16;
 const clampWidth = (width: number): number => Math.min(LIST_MAX, Math.max(LIST_MIN, Math.round(width)));
 
-function useMedia(query: string): boolean {
-  const subscribe = useCallback(
-    (changed: () => void) => {
-      const media = window.matchMedia(query);
-      media.addEventListener("change", changed);
-      return () => media.removeEventListener("change", changed);
-    },
-    [query],
-  );
-  return useSyncExternalStore(subscribe, () => window.matchMedia(query).matches);
-}
+type Fits = "nothing" | "chart" | "list" | "strip";
+/** What a workspace this wide has room for; each step has the ones before it too. */
+const fitsIn = (width: number): Fits =>
+  width < 760 ? "nothing" : width <= 1000 ? "chart" : width <= 1180 ? "list" : "strip";
 
+/** Goes by its own width and not the window's: the app's sidebar takes 48 or 256 px of that. */
 export function Workspace() {
   const { t } = useTranslation();
-  const tooNarrow = useMedia("(max-width: 759.98px)");
-  if (!tooNarrow) return <WideWorkspace />;
+  const outer = useRef<HTMLDivElement>(null);
+  const [fits, setFits] = useState<Fits | null>(null);
+  useLayoutEffect(() => {
+    const element = outer.current!;
+    const measure = () => setFits(fitsIn(element.getBoundingClientRect().width));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  // Scrolls by itself, so that nothing inside can change the width that is measured.
   return (
-    <div className="flex flex-col items-start gap-3 p-6">
-      <p>{t("workspace.tooNarrow")}</p>
-      <Link to="/portfolio" className="text-primary underline">{t("layout.portfolio")}</Link>
-      <Link to="/dashboard" className="text-primary underline">{t("layout.dashboard")}</Link>
+    <div ref={outer} className="h-full overflow-auto">
+      {fits === "nothing" ? (
+        <div className="flex flex-col items-start gap-3 p-6">
+          <p>{t("workspace.tooNarrow")}</p>
+          <Link to="/portfolio" className="text-primary underline">{t("layout.portfolio")}</Link>
+          <Link to="/dashboard" className="text-primary underline">{t("layout.dashboard")}</Link>
+        </div>
+      ) : (
+        fits && <WideWorkspace listFits={fits !== "chart"} stripFits={fits === "strip"} />
+      )}
     </div>
   );
 }
 
+type Room = { listFits: boolean; stripFits: boolean };
+
 /** Waits for the saved layout, so that nothing is drawn from a default first. */
-function WideWorkspace() {
+function WideWorkspace(room: Room) {
   const { t } = useTranslation();
   const { status } = useSyncExternalStore(layoutDocument.subscribe, () => layoutDocument.snapshot);
   const [checked, setChecked] = useState(false);
@@ -70,12 +79,12 @@ function WideWorkspace() {
     void layoutDocument.load().then(() => setChecked(true));
     void watchlistDocument.load();
   }, []);
-  if (checked && status !== "loading") return <LoadedWorkspace />;
+  if (checked && status !== "loading") return <LoadedWorkspace {...room} />;
   // Still "loading" after the answer: the read failed, and the document tries again by itself.
   return checked ? <p role="alert" className="p-6">{t("connection.requestFailed")}</p> : <div aria-busy="true" className="h-full" />;
 }
 
-function LoadedWorkspace() {
+function LoadedWorkspace({ listFits, stripFits }: Room) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [search] = useSearchParams();
@@ -83,12 +92,10 @@ function LoadedWorkspace() {
   const layout = useSyncExternalStore(layoutDocument.subscribe, () => layoutDocument.snapshot);
   const watchlist = useSyncExternalStore(watchlistDocument.subscribe, () => watchlistDocument.snapshot);
   const dark = useThemeDark();
-  const stripFits = !useMedia("(max-width: 1180px)");
-  const listFits = !useMedia("(max-width: 1000px)");
   const [listOpen, setListOpen] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const [portfolio, setPortfolio] = useState<PortfolioSnapshot | null>(null);
-  const [chartBuild, setChartBuild] = useState(0);
+  const [portfolioFailed, setPortfolioFailed] = useState(false);
   const stocksButton = useRef<HTMLButtonElement>(null);
 
   const symbol = address.symbol ?? layout.value.symbol;
@@ -111,21 +118,25 @@ function LoadedWorkspace() {
     if (value.symbol !== symbol || value.interval !== interval) layoutDocument.set({ ...value, symbol, interval });
   }, [symbol, interval]);
 
-  // "Load theirs" ends a conflict with another value: go to their stock, then build the chart from their layout.
+  // "Load theirs" ends a conflict with another value: go to their stock. The chart builds itself again from their layout.
   const previous = useRef(layout);
-  const wantedBuild = useRef(0);
   useEffect(() => {
     const before = previous.current;
     previous.current = layout;
     if (before.status === "conflict" && layout.status === "ready" && before.value !== layout.value) {
-      wantedBuild.current += 1;
       show(layout.value.symbol, layout.value.interval);
     }
-    if (symbol === layout.value.symbol && interval === layout.value.interval) setChartBuild(wantedBuild.current);
   });
 
   useSmartPolling(
-    () => api.getPortfolio().then((answer) => setPortfolio(answer.snapshot), () => setPortfolio(null)),
+    () =>
+      api.getPortfolio().then(
+        (answer) => {
+          setPortfolio(answer.snapshot);
+          setPortfolioFailed(false);
+        },
+        () => setPortfolioFailed(true),
+      ),
     PORTFOLIO_POLL_MS,
     { immediate: true },
   );
@@ -147,6 +158,7 @@ function LoadedWorkspace() {
     ],
     [symbol, unusual.rows, watchlist.value.symbols, stripFits],
   );
+  const ownFacts = facts.rows.find((row) => `NSE:${row.symbol}` === symbol) ?? null;
   const { quotes, state, asOf } = useWorkspaceQuotes(instruments);
 
   const closeList = () => {
@@ -178,12 +190,14 @@ function LoadedWorkspace() {
             aria-expanded={listOpen}
             className="rounded-md border px-2 py-1 text-sm"
             onClick={() => setListOpen(!listOpen)}
+            onKeyDown={(event) => event.key === "Escape" && setListOpen(false)}
           >
             {t("workspace.stocks")}
           </button>
         )}
         <WorkspaceTopBar
           portfolio={portfolio}
+          portfolioFailed={portfolioFailed}
           quotes={quotes}
           priceState={state}
           asOf={asOf}
@@ -229,22 +243,17 @@ function LoadedWorkspace() {
         )}
         <div className="flex min-w-0 flex-1 flex-col">
           <section aria-label={t("workspace.regions.header")} className="min-h-16 border-b border-border/60 px-3 py-2">
-            <StockHeader symbol={symbol} quote={quotes[symbol] ?? null} facts={facts.rows[0] ?? null} />
+            <StockHeader symbol={symbol} quote={quotes[symbol] ?? null} facts={ownFacts} />
           </section>
           <section aria-label={t("workspace.regions.chart")} className="min-h-0 flex-1">
             <PriceChart
-              key={chartBuild}
               symbol={symbol}
               interval={interval}
               layout={layout.value}
               drawings={drawings}
               dark={dark}
               onInterval={(next) => show(symbol, next)}
-              onLayout={(change) => {
-                // The chart being replaced must not write its own state over theirs.
-                if (chartBuild !== wantedBuild.current) return;
-                layoutDocument.set({ ...layoutDocument.snapshot.value, ...change });
-              }}
+              onLayout={(change) => layoutDocument.set({ ...layoutDocument.snapshot.value, ...change })}
             />
           </section>
         </div>

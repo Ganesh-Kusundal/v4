@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import { useEffect, useId, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -5,7 +6,7 @@ import type { LiveQuote } from "@/hooks/useLiveQuotes";
 import { useSmartPolling } from "@/hooks/useSmartPolling";
 import type { PriceState } from "@/hooks/useWorkspaceQuotes";
 import { api, type InstrumentMatch, type MarketOverviewResponse, type PortfolioSnapshot, type SafetyStatus } from "@/lib/api";
-import { GATEWAY_LIVE_INDEX_IDS, gatewayLiveIndexId, overlayLiveIndex } from "@/lib/liveIndices";
+import { GATEWAY_LIVE_INDEX_IDS, gatewayLiveIndexId } from "@/lib/liveIndices";
 import { parseAddress } from "@/lib/workspace/address";
 import { formatInrCurrency, liveText, UNKNOWN_TEXT } from "../../../shared/format.ts";
 import { formatChange } from "./StockHeader";
@@ -34,6 +35,7 @@ const PRICE_TEXT = { live: "workspace.pricesAsOf", delayed: "workspace.delayed",
 
 export function WorkspaceTopBar({
   portfolio,
+  portfolioFailed,
   quotes,
   priceState,
   asOf,
@@ -41,6 +43,8 @@ export function WorkspaceTopBar({
   onSelect,
 }: {
   portfolio: PortfolioSnapshot | null;
+  /** The last read failed, so `portfolio` may be old. */
+  portfolioFailed: boolean;
   quotes: Record<string, LiveQuote>;
   priceState: PriceState;
   asOf: number | null;
@@ -49,16 +53,25 @@ export function WorkspaceTopBar({
 }) {
   const { t } = useTranslation();
   const mode = portfolio?.mode;
+  const priceText =
+    priceState === "none" ? null : t(PRICE_TEXT[priceState], { time: asOf === null ? UNKNOWN_TEXT : formatTime(asOf) });
+  // One line at any width: the search box gives way first, then the two sentences, which keep their whole text for a
+  // screen reader and in the tooltip. The figures never shrink.
   return (
-    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+    <div className="flex min-w-0 flex-1 items-center gap-3 whitespace-nowrap text-sm">
       <StockSearch onSelect={onSelect} />
       {showMarket && <MarketStrip quotes={quotes} />}
-      {priceState !== "none" && (
-        <span className="tabular-nums text-muted-foreground">
-          {t(PRICE_TEXT[priceState], { time: asOf === null ? UNKNOWN_TEXT : formatTime(asOf) })}
+      {priceText && (
+        <span title={priceText} className="min-w-0 truncate text-xs tabular-nums text-muted-foreground">
+          {priceText}
         </span>
       )}
-      <div className="ms-auto flex items-center gap-3">
+      {portfolioFailed && (
+        <span role="status" title={t("connection.requestFailed")} className="ms-auto min-w-16 max-w-56 truncate text-xs text-warning">
+          {t("connection.requestFailed")}
+        </span>
+      )}
+      <div className={`flex shrink-0 items-center gap-3 ${portfolioFailed ? "" : "ms-auto"}`}>
         {(mode === "paper" || mode === "live") && <span className="font-medium">{t(`workspace.${mode}`)}</span>}
         <span className="tabular-nums">
           {t("workspace.cash", { amount: formatInrCurrency(portfolio?.accounts[0]?.broker_account?.balance) })}
@@ -122,7 +135,7 @@ function StockSearch({ onSelect }: { onSelect(id: string): void }) {
   };
 
   return (
-    <div className="relative w-56">
+    <div className="relative w-56 min-w-32 shrink-[99]">
       <input
         type="text"
         role="combobox"
@@ -140,12 +153,20 @@ function StockSearch({ onSelect }: { onSelect(id: string): void }) {
           setOpen(true);
         }}
         onFocus={() => setOpen(true)}
-        onBlur={() => setOpen(false)}
+        onBlur={() => {
+          setOpen(false);
+          setActive(0);
+        }}
         onKeyDown={onKeyDown}
       />
       {current?.matches === null && (
-        <p role="alert" className="absolute z-50 mt-1 w-full rounded-md border bg-card px-2 py-1">
+        <p role="alert" className="absolute z-50 mt-1 w-56 whitespace-normal rounded-md border bg-card px-2 py-1">
           {t("workspace.listFailed")}
+        </p>
+      )}
+      {current?.matches?.length === 0 && (
+        <p role="status" className="absolute z-50 mt-1 w-56 whitespace-normal rounded-md border bg-card px-2 py-1">
+          {t("workspace.noMatch")}
         </p>
       )}
       {matches.length > 0 && (
@@ -153,7 +174,7 @@ function StockSearch({ onSelect }: { onSelect(id: string): void }) {
           id={listId}
           role="listbox"
           aria-label={t("workspace.search")}
-          className="absolute z-50 mt-1 max-h-64 w-full overflow-y-auto rounded-md border bg-card p-1 shadow-lg"
+          className="absolute z-50 mt-1 max-h-64 w-56 overflow-y-auto rounded-md border bg-card p-1 shadow-lg"
         >
           {matches.map((match, index) => (
             <li
@@ -184,35 +205,33 @@ function MarketStrip({ quotes }: { quotes: Record<string, LiveQuote> }) {
     MARKET_POLL_MS,
     { immediate: true },
   );
-  if (!market) return null;
 
+  // A live quote is real even when the overview has no figure of its own.
   const figure = (id: string) => {
-    const row = market.indices.find((index) => gatewayLiveIndexId(index.symbol) === id);
-    if (!row) return <span>{UNKNOWN_TEXT}</span>;
-    // A live quote is real even when the overview has no figure of its own.
+    const row = market?.indices.find((index) => gatewayLiveIndexId(index.symbol) === id);
     const quote = quotes[id];
-    const shown = overlayLiveIndex(row, quote);
-    const source = quote ? null : row;
+    const last = quote ? formatPoints(quote.ltp) : row && liveText(row, formatPoints(row.last));
+    const change = quote?.changePct == null ? row && liveText(row, formatChange(row.change_1d_pct)) : formatChange(quote.changePct);
     return (
       <>
-        <span>{liveText(source, formatPoints(shown.last))}</span>
-        <span>{liveText(quote?.changePct == null ? row : null, formatChange(shown.change_1d_pct))}</span>
+        <span>{last ?? UNKNOWN_TEXT}</span>
+        <span>{change ?? UNKNOWN_TEXT}</span>
       </>
     );
   };
 
-  const { advancers, decliners, total } = market.breadth;
+  const breadth = market?.breadth;
   return (
-    <div className="flex items-center gap-4 tabular-nums">
+    <div className="flex shrink-0 items-center gap-3 text-xs tabular-nums">
       <span className="flex gap-1.5">
         <span className="text-muted-foreground">Nifty 50</span>
         {figure(NIFTY)}
       </span>
-      {total > 0 && (
+      {breadth && breadth.total > 0 && (
         <span className="flex gap-1.5">
-          <span>{t("workspace.up", { count: advancers })}</span>
+          <span>{t("workspace.up", { count: breadth.advancers })}</span>
           <span aria-hidden="true">·</span>
-          <span>{t("workspace.down", { count: decliners })}</span>
+          <span>{t("workspace.down", { count: breadth.decliners })}</span>
         </span>
       )}
       <span className="flex gap-1.5">
@@ -223,10 +242,12 @@ function MarketStrip({ quotes }: { quotes: Record<string, LiveQuote> }) {
   );
 }
 
-/** "kill_switch_active" reads "Kill switch active", with the reason someone gave for the stop. */
-function blockedReason({ orders_allowed_reason: code, kill_switch_active, kill_switch_reason }: SafetyStatus): string {
-  const words = (code ?? "").replaceAll("_", " ");
+/** Why orders are blocked, with the reason someone gave for the kill switch. An unknown code is shown as words. */
+function blockedReason(t: TFunction, { orders_allowed_reason: code, kill_switch_active, kill_switch_reason }: SafetyStatus): string {
   const given = kill_switch_active ? kill_switch_reason : null;
+  const known = code && t(`workspace.blockedReasons.${code}` as never, { defaultValue: "" });
+  if (known) return `${t("workspace.ordersBlocked")}: ${known}${given ? ` (${given})` : ""}`;
+  const words = (code ?? "").replaceAll("_", " ");
   return [words.charAt(0).toUpperCase() + words.slice(1), given].filter(Boolean).join(": ");
 }
 
@@ -255,14 +276,14 @@ function OrdersChip() {
         type="button"
         aria-expanded={open}
         aria-controls={detailId}
-        className={`rounded-full border px-2.5 py-0.5 text-xs ${allowed === false ? "border-warning text-warning" : ""}`}
+        className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs ${allowed === false ? "border-warning text-warning" : ""}`}
         onClick={() => setOpen(!open)}
       >
         {text}
       </button>
       {open && (
-        <div id={detailId} className="absolute end-0 z-50 mt-1 w-64 rounded-md border bg-card p-3 shadow-lg">
-          {safety && allowed === false && <p className="mb-1">{blockedReason(safety)}</p>}
+        <div id={detailId} className="absolute end-0 z-50 mt-1 w-64 whitespace-normal rounded-md border bg-card p-3 shadow-lg">
+          {safety && allowed === false && <p className="mb-1">{blockedReason(t, safety)}</p>}
           <Link to="/runtime" className="text-primary underline">
             {t("workspace.ordersLink")}
           </Link>

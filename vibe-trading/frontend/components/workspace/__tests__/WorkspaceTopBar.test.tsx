@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { MemoryRouter } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
 import { api, type InstrumentMatch, type MarketOverviewResponse, type PortfolioSnapshot, type SafetyStatus } from "@/lib/api";
+import i18n from "@/i18n";
+import de from "@/i18n/locales/de.json";
 import { WorkspaceTopBar } from "../WorkspaceTopBar";
 
 type Props = Parameters<typeof WorkspaceTopBar>[0];
@@ -39,6 +41,7 @@ const bar = (over: Partial<Props> = {}) => (
   <MemoryRouter>
     <WorkspaceTopBar
       portfolio={null}
+      portfolioFailed={false}
       quotes={{}}
       priceState="none"
       asOf={null}
@@ -70,8 +73,35 @@ it("shows 'Orders allowed', and '! Orders blocked' with the reason in words and 
   const chip = await screen.findByRole("button", { name: "! Orders blocked" });
   expect(chip).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(chip);
-  expect(screen.getByText("Kill switch active: daily loss limit")).toBeInTheDocument();
+  expect(screen.getByText("Orders blocked: the kill switch is on (daily loss limit)")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Change this on Trading status" })).toHaveAttribute("href", "/runtime");
+});
+
+it("says why orders are blocked in the reader's language, and shows a reason it does not know as it came", async () => {
+  getSafety.mockResolvedValue(safety({ orders_allowed: false, orders_allowed_reason: "live_orders_disarmed" }));
+  await i18n.changeLanguage("de");
+  try {
+    const first = render(bar());
+    fireEvent.click(await screen.findByRole("button", { name: "! Orders gesperrt" }));
+    expect(screen.getByText(`Orders gesperrt: ${de.workspace.blockedReasons.live_orders_disarmed}`)).toBeInTheDocument();
+    first.unmount();
+  } finally {
+    await i18n.changeLanguage("en");
+  }
+
+  getSafety.mockResolvedValue(safety({ orders_allowed: false, orders_allowed_reason: "margin_call" }));
+  render(bar());
+  fireEvent.click(await screen.findByRole("button", { name: "! Orders blocked" }));
+  expect(screen.getByText("Margin call")).toBeInTheDocument();
+});
+
+it("keeps the last cash and says so when the portfolio can't be read", async () => {
+  const view = render(bar({ portfolio: portfolio("paper"), portfolioFailed: true }));
+  expect(screen.getByText("Cash ₹1,25,000.00")).toBeInTheDocument();
+  expect(screen.getByText(/^Cannot reach the API server/)).toHaveAttribute("role", "status");
+  view.rerender(bar({ portfolio: portfolio("paper") }));
+  expect(screen.queryByText(/^Cannot reach the API server/)).toBeNull();
+  await screen.findByRole("button", { name: "Orders allowed" });
 });
 
 it("shows 'Order status unknown' when orders_allowed is null or the request fails, never 'Orders allowed'", async () => {
@@ -118,6 +148,8 @@ it("says 'Prices as of', 'Delayed prices' or 'Market closed' with the time, for 
   expect(screen.getByText("Delayed prices, as of 10:42:07")).toBeInTheDocument();
   view.rerender(bar({ priceState: "closed", asOf }));
   expect(screen.getByText("Market closed. Last price 10:42:07.")).toBeInTheDocument();
+  view.rerender(bar({ priceState: "closed", asOf: null }));
+  expect(screen.getByText("Market closed. Last price —.")).toBeInTheDocument();
   view.rerender(bar({ priceState: "none" }));
   expect(screen.queryByText(/Prices as of|Delayed|Market closed/)).toBeNull();
   await screen.findByRole("button", { name: "Orders allowed" });
@@ -141,6 +173,23 @@ it("shows the market strip from server figures, with the live quote over them, a
   expect(await screen.findByText("Nifty 50")).toBeInTheDocument();
   expect(screen.queryByText("24,000.00")).toBeNull();
   expect(screen.queryByText("0 up")).toBeNull();
+});
+
+it("keeps the market strip, with dashes, after a failed read", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.mocked(api.getMarketOverview).mockReset().mockResolvedValueOnce(overview).mockRejectedValue(new Error("down"));
+    render(bar({ quotes: { "IDX:NIFTY": { instrument: "IDX:NIFTY", ltp: 24100.5 } as Props["quotes"][string] } }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText("13.50")).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(screen.queryByText("13.50")).toBeNull();
+    expect(screen.getByText("VIX").parentElement).toHaveTextContent("VIX——");
+    // The live price does not depend on that read.
+    expect(screen.getByText("Nifty 50").parentElement).toHaveTextContent("Nifty 5024,100.50—");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("has no control that sends an order or changes the kill switch", async () => {
@@ -213,4 +262,29 @@ it("scrolls the result the arrow keys highlight into view", async () => {
   } finally {
     delete (Element.prototype as Partial<Element>).scrollIntoView;
   }
+});
+
+it("says so when a finished search found no NSE share, and not before", async () => {
+  let answer: (found: InstrumentMatch[]) => void = () => {};
+  const search = vi.mocked(api.searchInstruments).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+  render(bar());
+  fireEvent.change(screen.getByRole("combobox", { name: "Search stocks" }), { target: { value: "zzz" } });
+  await waitFor(() => expect(search).toHaveBeenCalled());
+  expect(screen.queryByText("No NSE stock found")).toBeNull();
+  await act(async () => answer([stock("BSE:ZZZ")]));
+  expect(screen.getByText("No NSE stock found")).toHaveAttribute("role", "status");
+});
+
+it("highlights the first result again when the search field was left", async () => {
+  vi.mocked(api.searchInstruments).mockResolvedValue([stock("NSE:TCS"), stock("NSE:TATASTEEL")]);
+  render(bar());
+  const box = screen.getByRole("combobox", { name: "Search stocks" });
+  fireEvent.focus(box);
+  fireEvent.change(box, { target: { value: "t" } });
+  await screen.findByRole("listbox");
+  fireEvent.keyDown(box, { key: "ArrowDown" });
+  expect(screen.getByRole("option", { name: "TATASTEEL" })).toHaveAttribute("aria-selected", "true");
+  fireEvent.blur(box);
+  fireEvent.focus(box);
+  expect(screen.getByRole("option", { name: "TCS" })).toHaveAttribute("aria-selected", "true");
 });

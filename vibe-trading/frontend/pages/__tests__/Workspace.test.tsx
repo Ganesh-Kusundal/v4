@@ -44,15 +44,12 @@ let stored: Record<string, unknown>;
 let revision = 1;
 let put: ReturnType<typeof vi.fn<typeof api.putSavedWorkspace>>;
 
+let resized: () => void = () => {};
+
+/** The workspace's own width: jsdom has no layout. */
 function setWidth(px: number) {
-  vi.spyOn(window, "matchMedia").mockImplementation(
-    (query) =>
-      ({
-        matches: px <= Number(/max-width: ([\d.]+)px/.exec(query)?.[1] ?? 0),
-        addEventListener: () => {},
-        removeEventListener: () => {},
-      }) as unknown as MediaQueryList,
-  );
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, px, 800));
+  act(() => resized());
 }
 
 function open(search = "") {
@@ -76,6 +73,19 @@ beforeEach(() => {
   vi.restoreAllMocks();
   chart.created = 0;
   chart.props = null;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(changed: () => void) {
+        resized = changed;
+      }
+      observe() {}
+      disconnect() {
+        resized = () => {};
+      }
+    },
+  );
+  setWidth(1400);
   stored = { "workspace:layout": layout() };
   vi.spyOn(api, "getSavedWorkspace").mockImplementation(async (id) => {
     const data = stored[id];
@@ -171,20 +181,18 @@ it("saves the stock, the interval and what the chart reports into one layout", a
 it("shows 'Changed in another tab' with both choices when a save gets a 409", async () => {
   open();
   await screen.findByTestId("chart");
+  // The other tab changed the layout itself, on another stock.
+  stored["workspace:layout"] = layout({ symbol: "NSE:SBIN", interval: "1d", listWidth: 320 });
   put.mockRejectedValueOnce(new ApiError("changed", 409));
   await pick("INFY");
   expect(await screen.findByText("Changed in another tab", undefined, { timeout: 3_000 })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Keep mine" })).toBeInTheDocument();
 
-  // Theirs shows another stock: the page goes there and the chart starts again from it.
-  stored["workspace:layout"] = layout({ symbol: "NSE:SBIN", interval: "1d" });
-  const replaced = chartProps();
+  // The page goes to their stock, and the chart gets their layout to build itself from.
   fireEvent.click(screen.getByRole("button", { name: "Load theirs" }));
-  await waitFor(() => expect(chart.created).toBe(2));
-  expect(screen.getByTestId("chart")).toHaveTextContent("NSE:SBIN 1d");
-  // A last word from the old chart is not put into their layout.
-  act(() => replaced.onLayout({ widget: null, shownAgainst: { symbol: "NSE:INFY", interval: "15m", lastTime: 5 } }));
-  expect(chartProps().layout.shownAgainst).toBeNull();
+  await waitFor(() => expect(screen.getByTestId("chart")).toHaveTextContent("NSE:SBIN 1d"));
+  expect(chartProps().layout).toEqual(stored["workspace:layout"]);
+  expect(chart.created).toBe(1);
   expect(screen.queryByText("Changed in another tab")).toBeNull();
 });
 
@@ -231,6 +239,77 @@ it("changes the list's width from the keyboard, within limits, and marks a held 
   fireEvent.keyDown(divider, { key: "ArrowLeft" });
   expect(divider).toHaveAttribute("aria-valuenow", divider.getAttribute("aria-valuemin"));
   expect(await screen.findAllByText("Held")).toHaveLength(1);
+});
+
+it("goes by its own width, not the window's, also when that changes", async () => {
+  // The window still matches no narrow query: the app's sidebar took the room.
+  open();
+  await screen.findByTestId("chart");
+  expect(screen.getByText("Nifty 50")).toBeInTheDocument();
+  setWidth(844);
+  expect(screen.getByRole("button", { name: "Stocks" })).toBeInTheDocument();
+  expect(screen.queryByText("Nifty 50")).toBeNull();
+  setWidth(1400);
+  expect(screen.queryByRole("button", { name: "Stocks" })).toBeNull();
+  expect(chart.created).toBe(1);
+});
+
+it("closes the open list with Escape on the Stocks button", async () => {
+  setWidth(1000);
+  open();
+  const button = await screen.findByRole("button", { name: "Stocks" });
+  fireEvent.click(button);
+  expect(screen.getByRole("region", { name: "Stock list" })).toBeInTheDocument();
+  fireEvent.keyDown(button, { key: "Escape" });
+  expect(screen.queryByRole("region", { name: "Stock list" })).toBeNull();
+});
+
+it("shows the facts of its own stock only, never another row's", async () => {
+  vi.mocked(api.getStockFacts).mockImplementation(async (query) =>
+    query && "symbols" in query ? [{ symbol: "INFY", atr14: 11.11 }, { symbol: "TCS", atr14: 22.22 }] : [],
+  );
+  open();
+  const header = await screen.findByRole("region", { name: "Stock details" });
+  await waitFor(() => expect(header).toHaveTextContent("22.22"));
+  expect(header).not.toHaveTextContent("11.11");
+  vi.mocked(api.getStockFacts).mockImplementation(async () => [{ symbol: "WIPRO", atr14: 33.33 }]);
+  await pick("INFY");
+  await waitFor(() => expect(header).toHaveTextContent("INFY"));
+  await act(async () => {});
+  expect(header).not.toHaveTextContent("33.33");
+});
+
+it("keeps the last portfolio, and says so, when a later read fails", async () => {
+  const snapshot = {
+    mode: "paper",
+    accounts: [{ broker_account: { balance: 125000 } }],
+    positions: [{ market: "NSE", symbol: "TCS", quantity: 3 }],
+  } as unknown as PortfolioSnapshot;
+  stored["workspace:watchlist"] = { v: 1, symbols: ["NSE:TCS"] };
+  vi.mocked(api.getPortfolio).mockResolvedValueOnce({ status: "ok", snapshot }).mockRejectedValueOnce(new Error("down"));
+  open();
+  expect(await screen.findByText("Cash ₹1,25,000.00")).toBeInTheDocument();
+  expect(screen.queryByText(/^Cannot reach the API server/)).toBeNull();
+  // Coming back to the tab reads again.
+  await act(async () => setHidden("hidden"));
+  await act(async () => setHidden("visible"));
+  expect(await screen.findByText(/^Cannot reach the API server/)).toBeInTheDocument();
+  expect(screen.getByText("Cash ₹1,25,000.00")).toBeInTheDocument();
+  expect(screen.getByText("Paper trading")).toBeInTheDocument();
+  expect(screen.getAllByText("Held")).toHaveLength(1);
+});
+
+it("does not ask when another tab only looked at another stock", async () => {
+  open();
+  await screen.findByTestId("chart");
+  // The other tab's save: a newer revision, and the same layout on another stock.
+  stored["workspace:layout"] = layout({ symbol: "NSE:SBIN" });
+  revision += 1;
+  put.mockRejectedValueOnce(new ApiError("changed", 409));
+  await pick("INFY");
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(2), { timeout: 3_000 });
+  expect(screen.queryByText("Changed in another tab")).toBeNull();
+  expect(stored["workspace:layout"]).toMatchObject({ symbol: "NSE:INFY" });
 });
 
 it("hides the market strip at 1180 px, turns the list into a Stocks button at 1000 px, and shows only the message and two links under 760 px", async () => {
