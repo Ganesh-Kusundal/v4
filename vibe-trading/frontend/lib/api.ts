@@ -244,7 +244,11 @@ export interface BacktestStrategy {
 export interface IndicatorCatalogueEntry {
   id: string;
   name: string;
+  category: string;
   placement: "overlay" | "pane";
+  params: { name: string; type: string; default: number | boolean | string }[];
+  plots: { key: string; kind: "line" | "histogram" | "column"; title: string }[];
+  levels: { value: number }[];
 }
 
 export interface IndicatorPoint {
