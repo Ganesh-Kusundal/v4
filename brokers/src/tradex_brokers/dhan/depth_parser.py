@@ -7,13 +7,9 @@ Supports both depth-20 and depth-200 feeds.
 from __future__ import annotations
 
 import struct
-from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
-from tradex_domain import build_depth
-from tradex_domain.instruments import Instrument
-from tradex_domain.market import Depth
 from tradex_domain.value_objects import Price, Quantity
 
 # Wire layout constants
@@ -92,44 +88,8 @@ def _parse_levels(data: bytes, total_slots: int) -> list[tuple[Price, Quantity]]
     return levels
 
 
-def depth_frame_to_depth(
-    raw: bytes,
-    instrument: Instrument,
-    *,
-    total_slots: int = 20,
-    header_carries_security_id: bool = True,
-    security_id: int | None = None,
-) -> Depth | None:
-    """Parse a binary depth frame into a domain ``Depth`` object.
-
-    Returns ``None`` for empty/unparseable frames.
-    """
-    packets = parse_depth_frame(
-        raw,
-        total_slots=total_slots,
-        header_carries_security_id=header_carries_security_id,
-        security_id=security_id,
-    )
-    if not packets:
-        return None
-
-    bids: list[tuple[Price, Quantity]] = []
-    asks: list[tuple[Price, Quantity]] = []
-    for pkt in packets:
-        target = bids if pkt["side"] == "bids" else asks
-        target.extend(pkt["levels"])
-
-    return build_depth(
-        instrument,
-        bids_raw=[{"price": p.value, "quantity": q.value} for p, q in bids],
-        asks_raw=[{"price": p.value, "quantity": q.value} for p, q in asks],
-        timestamp=datetime.now(UTC),
-    )
-
-
 __all__ = [
     "DISCONNECT_RESPONSE_CODE",
-    "depth_frame_to_depth",
     "is_disconnect_frame",
     "parse_depth_frame",
 ]

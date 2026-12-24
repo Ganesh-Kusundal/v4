@@ -578,13 +578,9 @@ class DhanDepthStreamBackend(_DhanLedgerFeedMixin, AutoReconnectMixin):
             return
         by_security: dict[int, dict[str, list[Any]]] = {}
         for pkt in packets:
-            sec_id = pkt["security_id"]
-            by_security.setdefault(sec_id, {"bids": [], "asks": []})
-            target = by_security[sec_id]
-            if pkt["side"] == "bids":
-                target["bids"].extend(pkt["levels"])
-            else:
-                target["asks"].extend(pkt["levels"])
+            sides = by_security.setdefault(pkt["security_id"], {"bids": [], "asks": []})
+            # A packet is a whole side, so a repeat is a newer book, not more levels.
+            sides[pkt["side"]] = pkt["levels"]
         for sec_id, sides in by_security.items():
             instrument = self._cached_instrument(str(sec_id))
             if instrument is None:
