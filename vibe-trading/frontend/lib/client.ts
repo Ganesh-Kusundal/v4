@@ -147,6 +147,8 @@ async function readJson<T>(response: Response, path: string): Promise<T> {
 export interface RequestOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** Lets a small request finish after the page has closed. */
+  keepalive?: boolean;
 }
 
 export function getJson<T>(path: ApiUrl, opts: RequestOptions = {}): Promise<T> {
@@ -175,6 +177,7 @@ export function putJson<T>(path: ApiUrl, body?: unknown, opts: RequestOptions = 
       headers: { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: opts.signal,
+      keepalive: opts.keepalive,
     },
     (r) => readJson(r, path),
     opts.timeoutMs,

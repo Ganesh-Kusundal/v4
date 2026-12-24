@@ -128,6 +128,18 @@ describe("saved workspace and instrument search", () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(body);
   });
 
+  it("lets a save outlive the page unless its body is too large in UTF-8 for the browser to allow it", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ layout_id: "workspace:layout", revision: 4 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { api } = await loadApiModule();
+    const save = (text: string) => api.putSavedWorkspace("workspace:layout", { data: { text }, revision: 3, force: false });
+    await save("x".repeat(59_000));
+    await save("x".repeat(60_000));
+    await save("\u20b9".repeat(25_000)); // the rupee sign: 25,000 characters, 75,000 bytes
+    const sent = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    expect(sent.map(([, init]) => init.keepalive)).toEqual([true, false, false]);
+  });
+
   it("searches instruments", async () => {
     const rows = [{ instrument_id: "NSE:M&M", symbol: "M&M", exchange: "NSE", asset_class: "equity" }];
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(rows));

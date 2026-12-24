@@ -1038,11 +1038,12 @@ export const api = {
       throw error;
     }),
   putSavedWorkspace: (layoutId: string, body: { data: unknown; revision: number | null; force: boolean }) =>
-    putJson<S["WorkspacePutResponse"]>(`/api/charts/workspace/${encodeURIComponent(layoutId)}`, {
-      data: body.data,
-      revision: body.revision,
-      force: body.force,
-    }),
+    putJson<S["WorkspacePutResponse"]>(
+      `/api/charts/workspace/${encodeURIComponent(layoutId)}`,
+      { data: body.data, revision: body.revision, force: body.force },
+      // The last save often goes out as the page closes. Browsers refuse a keepalive body over 64 KB.
+      { keepalive: new TextEncoder().encode(JSON.stringify(body)).length < 60_000 },
+    ),
   searchInstruments: (q: string, signal?: AbortSignal) =>
     getJson<InstrumentMatch[]>(`/api/market/instruments${qs({ q })}`, { signal }),
 
