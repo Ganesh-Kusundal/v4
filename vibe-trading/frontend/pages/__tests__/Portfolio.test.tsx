@@ -187,4 +187,16 @@ describe("Portfolio page (gateway snapshot)", () => {
     await waitFor(() => expect(mocked.getPortfolio.mock.calls.length).toBeGreaterThanOrEqual(2));
   });
 
+  it("calls a paper account paper, and claims neither when the mode is unknown", async () => {
+    mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot: { ...snapshot, mode: "paper" } });
+    const { unmount } = render(<Portfolio />);
+    expect(await screen.findByText("Paper account")).toBeInTheDocument();
+    expect(screen.queryByText("Live account")).toBeNull();
+    unmount();
+
+    mocked.getPortfolio.mockResolvedValue({ status: "ok", snapshot });
+    render(<Portfolio />);
+    await screen.findByText("UNPRICED");
+    expect(screen.queryByText(/Paper account|Live account/)).toBeNull();
+  });
 });

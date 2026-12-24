@@ -59,7 +59,7 @@ def test_positions_no_session():
     client = TestClient(app)
     r = client.get("/api/portfolio")
     assert r.status_code == 200
-    assert r.json() == {"account": None, "positions": []}
+    assert r.json() == {"account": None, "positions": [], "mode": None}
 
 
 

@@ -130,6 +130,9 @@ def test_positions_endpoint_serves_the_canonical_projection() -> None:
         engine.shutdown()
 
     assert rows, "the ladder should have produced a position"
+    # Nothing has marked this book: its value is unknown, not zero or cost.
+    assert rows[0]["mark_price"] is None
+    assert rows[0]["market_value"] is None
     by_instrument = {row["instrument"]: row for row in rows}
     for expected in canonical["positions"]:
         served = by_instrument[expected["instrument"]]

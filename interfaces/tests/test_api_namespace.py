@@ -59,7 +59,7 @@ def test_portfolio_is_one_read_of_account_and_book_in_numbers() -> None:
     assert body["account"]["currency"] == "INR"
     assert body["positions"] == []
     assert TestClient(create_app()).get("/api/portfolio").json() == {
-        "account": None, "positions": [],
+        "account": None, "positions": [], "mode": None,
     }
 
 

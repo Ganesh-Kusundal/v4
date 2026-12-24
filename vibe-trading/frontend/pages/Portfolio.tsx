@@ -28,6 +28,12 @@ const BROKER_COLORS: Record<string, string> = {
   BINANCE: "#f3ba2f",
 };
 
+/** What the header may claim about the account; any other mode claims nothing. */
+const MODE_COPY: Record<string, { label: string; blurb: string } | undefined> = {
+  paper: { label: "Paper account", blurb: "Simulated holdings, F&O positions and cash. No real money is involved." },
+  live: { label: "Live account", blurb: "Your holdings and F&O positions, read from the broker." },
+};
+
 /** Locale used by the Intl number formatters on this page (i18n singleton;
  *  components re-render on language change through `useThemeDark`/state). */
 function uiLocale(): string {
@@ -68,7 +74,8 @@ function dateTime(value: string | null | undefined) {
 }
 
 /**
- * Real broker portfolio, read live from the TradeX gateway (`/api/portfolio`).
+ * The session's portfolio, read from `/api/portfolio`. It is a paper or a live
+ * account depending on the backend's mode, and the header says which.
  *
  * There is no sample data to fall back to: when the gateway could not be
  * reached every broker renders as an unavailable section with a Retry button,
@@ -132,6 +139,7 @@ export function Portfolio() {
   const rows = snapshot?.positions ?? [];
   const holdingCount = rows.filter((row) => row.position_kind !== "position").length;
   const fnoCount = rows.filter((row) => row.position_kind === "position").length;
+  const modeCopy = MODE_COPY[snapshot?.mode ?? ""];
   const failedAccounts = (snapshot?.accounts ?? []).filter((account) => account.status === "error");
 
   return (
@@ -139,13 +147,15 @@ export function Portfolio() {
       <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-6">
         <header className="flex flex-col gap-4 border-b pb-6 xl:flex-row xl:items-end xl:justify-between">
           <div>
-            <div className="mb-3 inline-flex items-center gap-2 rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground">
-              <ShieldCheck className="h-3.5 w-3.5 text-positive" />
-              Live broker data · TradeX Gateway
-            </div>
+            {modeCopy ? (
+              <div className="mb-3 inline-flex items-center gap-2 rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground">
+                <ShieldCheck className="h-3.5 w-3.5 text-positive" />
+                {modeCopy.label}
+              </div>
+            ) : null}
             <h1 className="text-3xl font-semibold tracking-tight">Portfolio</h1>
             <p className="mt-2 text-sm text-muted-foreground">
-              Your real holdings and F&amp;O positions, read from the broker through the gateway. All values are in INR.
+              {modeCopy?.blurb ?? "Holdings and F&O positions."} All values are in INR.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -190,7 +200,7 @@ export function Portfolio() {
                 tone={snapshot.complete ? "positive" : "warning"}
                 icon={snapshot.complete ? <CheckCircle2 className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
               />
-              <Metric label="As of" value={dateTime(snapshot.created_at)} note="Gateway portfolio read; cached for 60 seconds" icon={<RefreshCw className="h-4 w-4" />} />
+              <Metric label="As of" value={dateTime(snapshot.created_at)} note="When this page last read the account" icon={<RefreshCw className="h-4 w-4" />} />
             </section>
 
             {snapshot.warnings.length ? (
@@ -202,7 +212,7 @@ export function Portfolio() {
 
             <section>
               <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div><h2 className="font-semibold">Broker accounts</h2><p className="mt-1 text-xs text-muted-foreground">Holdings and open F&amp;O positions per broker, exactly as the broker reports them.</p></div>
+                <div><h2 className="font-semibold">Broker accounts</h2><p className="mt-1 text-xs text-muted-foreground">Holdings and open F&amp;O positions per account.</p></div>
                 <div className="relative w-full sm:w-72"><Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search symbol, name or broker" aria-label="Search positions" className="w-full rounded-md border bg-background py-2 pl-9 pr-3 text-sm" /></div>
               </div>
               <div className="flex flex-col gap-4">

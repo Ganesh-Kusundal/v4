@@ -131,6 +131,13 @@ function formatSignedPct(value: number | null, decimals = 2): string {
   return `${sign}${value.toFixed(decimals)}%`;
 }
 
+/** Green is good news and red is bad: a rising VIX is more fear, so it reads red. */
+function changeTone(symbol: string, change: number | null): string {
+  if (change == null || !Number.isFinite(change)) return "text-muted-foreground";
+  const rising = change >= 0;
+  return rising !== symbol.toUpperCase().endsWith("VIX") ? "text-success" : "text-danger";
+}
+
 function formatRunReturn(value: number | null | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
   // Server `total_return` is a fraction (0.12 = +12%), the same unit the
@@ -154,7 +161,8 @@ export function Dashboard() {
 
   const [market, setMarket] = useState<MarketOverviewResponse | null>(null);
   const [runs, setRuns] = useState<RunListItem[]>([]);
-  const [portfolio, setPortfolio] = useState<PortfolioSnapshot | null>(null);
+  /** undefined = still loading, null = the read failed. */
+  const [portfolio, setPortfolio] = useState<PortfolioSnapshot | null | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -216,18 +224,12 @@ export function Dashboard() {
 
     const fetchMarket = api.getMarketOverview(range, marketScope, controller.signal);
     const fetchRuns = api.listRuns(5).catch(() => [] as RunListItem[]);
-    const fetchPortfolio =
-      api
-        .getPortfolio()
-        .then((res) => res.snapshot ?? null)
-        .catch(() => null);
 
-    Promise.all([fetchMarket, fetchRuns, fetchPortfolio])
-      .then(([marketRes, runsRes, portfolioRes]) => {
+    Promise.all([fetchMarket, fetchRuns])
+      .then(([marketRes, runsRes]) => {
         if (controller.signal.aborted) return;
         setMarket(marketRes);
         setRuns(Array.isArray(runsRes) ? runsRes.slice(0, 5) : []);
-        setPortfolio(portfolioRes);
         setLoading(false);
         setRefreshing(false);
       })
@@ -242,6 +244,20 @@ export function Dashboard() {
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [range, marketScope, refreshNonce]);
+
+  // Its own read: the account must not wait for the market overview, or vanish with it.
+  useEffect(() => {
+    let stale = false;
+    api
+      .getPortfolio()
+      .then((res) => res.snapshot, () => null)
+      .then((snapshot) => {
+        if (!stale) setPortfolio(snapshot);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [refreshNonce]);
 
   const indices = useMemo(
     () =>
@@ -348,7 +364,7 @@ export function Dashboard() {
                 </span>
                 <span className="mx-2 text-border">·</span>
                 <span>
-                  Regime:{" "}
+                  {range} regime:{" "}
                   <span
                     className={cn(
                       "font-sans font-medium",
@@ -493,8 +509,9 @@ export function Dashboard() {
                 </div>
               ))
             : headlineIndices.map((item) => {
-                const isPeriodUp = item.change_period_pct >= 0;
-                const isDayUp = item.change_1d_pct >= 0;
+                const DayArrow = item.change_1d_pct >= 0 ? TrendingUp : TrendingDown;
+                const dayTone = changeTone(item.symbol, item.change_1d_pct);
+                const periodTone = changeTone(item.symbol, item.change_period_pct);
                 const isFocused = focusedSymbol === item.symbol;
                 // A synthetic row is the app's own filler: the card blanks to "—"
                 // and says so, instead of printing a made-up level as a live one.
@@ -524,12 +541,20 @@ export function Dashboard() {
                           <span className="truncate text-xs font-medium text-muted-foreground">
                             {item.name}
                           </span>
+                          {!synthetic &&
+                            liveStatus === "live" &&
+                            gatewayLiveIndexId(item.symbol) &&
+                            liveQuotes[gatewayLiveIndexId(item.symbol) ?? ""] && (
+                              <span className="shrink-0 rounded border border-success/40 bg-success/10 px-1 py-px text-[9px] uppercase tracking-wide text-success">
+                                Live
+                              </span>
+                            )}
                         </div>
                         <div className="mt-1.5 flex items-baseline gap-2">
                           <span className="text-xl font-semibold tracking-tight text-foreground font-mono tabular-nums">
                             {liveText(item, formatPrice(item.last, item.unit, item.symbol))}
                           </span>
-                          <span className="text-[11px] font-mono text-muted-foreground">
+                          <span className="truncate text-[11px] font-mono text-muted-foreground">
                             {item.symbol}
                           </span>
                           {synthetic && (
@@ -537,14 +562,6 @@ export function Dashboard() {
                               {UNAVAILABLE_TEXT}
                             </span>
                           )}
-                          {!synthetic &&
-                            liveStatus === "live" &&
-                            gatewayLiveIndexId(item.symbol) &&
-                            liveQuotes[gatewayLiveIndexId(item.symbol) ?? ""] && (
-                              <span className="rounded border border-success/40 bg-success/10 px-1 py-px text-[9px] uppercase tracking-wide text-success">
-                                Live
-                              </span>
-                            )}
                         </div>
                       </div>
 
@@ -552,25 +569,17 @@ export function Dashboard() {
                         <div
                           className={cn(
                             "inline-flex items-center gap-1 text-xs font-semibold",
-                            synthetic
-                              ? "text-muted-foreground"
-                              : isPeriodUp
-                                ? "text-success"
-                                : "text-danger",
+                            synthetic ? "text-muted-foreground" : dayTone,
                           )}
                         >
-                          {!synthetic &&
-                            (isPeriodUp ? (
-                              <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
-                            ) : (
-                              <TrendingDown className="h-3.5 w-3.5" aria-hidden="true" />
-                            ))}
-                          <span>{liveText(item, formatSignedPct(item.change_period_pct, 2))}</span>
+                          <span className="text-[11px] font-normal text-muted-foreground">1D</span>
+                          {!synthetic && <DayArrow className="h-3.5 w-3.5" aria-hidden="true" />}
+                          <span>{liveText(item, formatSignedPct(item.change_1d_pct, 2))}</span>
                         </div>
                         <div className="mt-0.5 text-[11px] text-muted-foreground">
-                          1D{" "}
-                          <span className={synthetic ? "text-muted-foreground" : isDayUp ? "text-success" : "text-danger"}>
-                            {liveText(item, formatSignedPct(item.change_1d_pct, 2))}
+                          {range}{" "}
+                          <span className={synthetic ? "text-muted-foreground" : periodTone}>
+                            {liveText(item, formatSignedPct(item.change_period_pct, 2))}
                           </span>
                         </div>
                       </div>
@@ -583,7 +592,7 @@ export function Dashboard() {
                           No live series for {item.symbol}
                         </div>
                       ) : (
-                        <IndexSparkline points={item.sparkline} positive={isPeriodUp} height={42} />
+                        <IndexSparkline points={item.sparkline} positive={periodTone === "text-success"} height={42} />
                       )}
                     </div>
                   </button>
@@ -792,9 +801,7 @@ export function Dashboard() {
                             "py-2.5 text-right font-mono tabular-nums",
                             synthetic
                               ? "text-muted-foreground"
-                              : item.change_1d_pct >= 0
-                                ? "text-success"
-                                : "text-danger",
+                              : changeTone(item.symbol, item.change_1d_pct),
                           )}
                         >
                           {liveText(item, formatSignedPct(item.change_1d_pct, 1))}
@@ -804,9 +811,7 @@ export function Dashboard() {
                             "py-2.5 text-right font-mono tabular-nums font-medium",
                             synthetic
                               ? "text-muted-foreground"
-                              : item.change_period_pct >= 0
-                                ? "text-success"
-                                : "text-danger",
+                              : changeTone(item.symbol, item.change_period_pct),
                           )}
                         >
                           {liveText(item, formatSignedPct(item.change_period_pct, 1))}
@@ -865,11 +870,9 @@ export function Dashboard() {
                     {liveText(quoteResult, formatPrice(quoteResult.last, quoteResult.unit, quoteResult.symbol))}{" "}
                     <span
                       className={
-                        quoteResult.change_1d_pct == null || isSyntheticMarketRow(quoteResult)
+                        isSyntheticMarketRow(quoteResult)
                           ? "text-muted-foreground"
-                          : quoteResult.change_1d_pct >= 0
-                            ? "text-success"
-                            : "text-danger"
+                          : changeTone(quoteResult.symbol, quoteResult.change_1d_pct)
                       }
                     >
                       ({liveText(quoteResult, formatSignedPct(quoteResult.change_1d_pct, 2))} 1D)
@@ -1010,7 +1013,7 @@ export function Dashboard() {
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-muted-foreground">Market Regime</div>
+                <div className="text-[11px] text-muted-foreground">Market Regime ({range})</div>
                 <div
                   className={cn(
                     "mt-0.5 font-semibold",
@@ -1144,7 +1147,11 @@ export function Dashboard() {
               <div>
                 <h2 className="text-sm font-semibold text-foreground">Portfolio Snapshot</h2>
                 <p className="mt-0.5 text-xs text-muted-foreground">
-                  Live holdings and F&amp;O positions through the TradeX gateway
+                  {portfolio?.mode === "paper"
+                    ? "Paper account · simulated holdings and cash"
+                    : portfolio?.mode === "live"
+                      ? "Live account · holdings and F&O positions"
+                      : "Holdings and F&O positions"}
                 </p>
               </div>
               <Link
@@ -1192,9 +1199,11 @@ export function Dashboard() {
               </div>
             ) : (
               <div className="mt-4 py-6 text-center text-xs text-muted-foreground">
-                {portfolioDegraded
-                  ? "Broker portfolio unavailable — the gateway could not be read. Retry from the Portfolio page."
-                  : "Portfolio snapshot unavailable. Check that the TradeX gateway is running."}
+                {portfolio === undefined
+                  ? "Loading portfolio…"
+                  : portfolioDegraded
+                    ? "Broker portfolio unavailable — the gateway could not be read. Retry from the Portfolio page."
+                    : "Portfolio snapshot unavailable. Check that the TradeX gateway is running."}
               </div>
             )}
           </div>

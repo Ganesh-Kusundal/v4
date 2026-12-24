@@ -68,10 +68,11 @@ describe("generated-client contract at the api boundary", () => {
   it("builds the portfolio snapshot from the one /api/portfolio read", async () => {
     const fetchMock = vi.fn(async (_url: string) =>
       jsonResponse({
+        mode: "paper",
         account: { balance: 50000, equity: 150000, margin: 10000, currency: "INR" },
         positions: [
           {
-            instrument: "NSE:RELIANCE", quantity: 10, avg_price: 2400, mark_price: 2500,
+            instrument: "NSE:RELIANCE", quantity: 10, avg_price: 2400, mark_price: 2500, market_value: 25000,
             unrealized_pnl: 1000, realized_pnl: 0, ts: 1767225600000, mark_source: "LTP",
           },
           { instrument: "NSE:TCS", quantity: -5, avg_price: 3000, unrealized_pnl: 0, realized_pnl: 0 },
@@ -86,10 +87,18 @@ describe("generated-client contract at the api boundary", () => {
     expect(snapshot?.accounts[0].broker_account?.balance).toBe(50000);
     expect(snapshot?.positions).toHaveLength(2);
     expect(snapshot?.positions[0]).toMatchObject({
-      symbol: "RELIANCE", quantity: 10, priced: true, updated_at: "2026-01-01T00:00:00.000Z",
+      symbol: "RELIANCE", quantity: 10, market_value: 25000, priced: true, updated_at: "2026-01-01T00:00:00.000Z",
     });
     expect(snapshot?.positions[1]).toMatchObject({
-      symbol: "TCS", quantity: -5, priced: false, position_kind: "position",
+      symbol: "TCS", quantity: -5, market_value: null, priced: false, position_kind: "position",
     });
+    expect(snapshot?.mode).toBe("paper");
+    expect(Number.isNaN(Date.parse(snapshot!.created_at))).toBe(false);
+  });
+
+  it("reports a failed portfolio read instead of an empty portfolio", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 503 })));
+    const { api } = await loadApiModule();
+    await expect(api.getPortfolio()).rejects.toMatchObject({ status: 503 });
   });
 });

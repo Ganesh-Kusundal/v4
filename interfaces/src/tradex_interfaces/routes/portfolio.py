@@ -136,11 +136,15 @@ class PortfolioPosition(BaseModel):
     realized_pnl: float
     unrealized_pnl: float
     mark_price: float | None = None
+    market_value: float | None = None
+    """Quantity x mark, negative for a short; null while the row has no mark."""
     ts: int | None = None
     mark_source: str | None = None
 
 
 class PortfolioResponse(BaseModel):
+    mode: str | None = None
+    """The session's mode, so a client never presents a paper book as real money."""
     account: PortfolioAccount | None = None
     positions: list[PortfolioPosition]
 
@@ -160,6 +164,7 @@ async def get_portfolio(session: Any | None = Depends(get_session)) -> Portfolio
         # the money is unknown (null, never a made-up zero), the book is not.
         acct = None
     return PortfolioResponse(
+        mode=getattr(session, "mode", None),
         account=acct and PortfolioAccount(
             balance=_amount(acct.balance),
             margin=_amount(acct.margin),
@@ -174,6 +179,11 @@ async def get_portfolio(session: Any | None = Depends(get_session)) -> Portfolio
                 realized_pnl=float(row.realized_pnl),
                 unrealized_pnl=float(row.unrealized_pnl),
                 mark_price=float(row.mark_price) if row.mark_price is not None else None,
+                market_value=(
+                    float(Decimal(row.quantity) * Decimal(row.mark_price))
+                    if row.mark_price is not None
+                    else None
+                ),
                 ts=(
                     int(datetime.fromisoformat(row.marked_at).timestamp() * 1000)
                     if row.marked_at is not None

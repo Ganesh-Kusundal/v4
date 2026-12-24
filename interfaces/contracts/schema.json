@@ -6153,6 +6153,17 @@
             ],
             "title": "Mark Source"
           },
+          "market_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Value"
+          },
           "quantity": {
             "title": "Quantity",
             "type": "number"
@@ -6198,6 +6209,17 @@
                 "type": "null"
               }
             ]
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
           },
           "positions": {
             "items": {

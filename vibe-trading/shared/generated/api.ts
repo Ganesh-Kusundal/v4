@@ -902,6 +902,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/lake/bars": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lake Bars
+         * @description OHLCV bars for up to 50 symbols, rolled up from 1-minute bars to ``timeframe``.
+         */
+        post: operations["lake_bars_api_lake_bars_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/lake/breadth": {
         parameters: {
             query?: never;
@@ -930,6 +950,26 @@ export interface paths {
         put?: never;
         /** Lake Correlation */
         post: operations["lake_correlation_api_lake_correlation_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lake/date-range/{symbol}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lake Date Range
+         * @description First and last stored bar for one symbol.
+         */
+        get: operations["lake_date_range_api_lake_date_range__symbol__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1055,6 +1095,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/lake/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lake Schema
+         * @description Columns of a lake view: ``ohlcv`` (session bars) or ``ohlcv_raw`` (everything stored).
+         */
+        get: operations["lake_schema_api_lake_schema_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/lake/simulate": {
         parameters: {
             query?: never;
@@ -1083,6 +1143,26 @@ export interface paths {
         put?: never;
         /** Lake Simulate Portfolio */
         post: operations["lake_simulate_portfolio_api_lake_simulate_portfolio_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/lake/symbols": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lake Symbols
+         * @description Every symbol the lake holds.
+         */
+        get: operations["lake_symbols_api_lake_symbols_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3140,6 +3220,25 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** LakeBarsRequest */
+        LakeBarsRequest: {
+            /** End */
+            end: string;
+            /**
+             * Limit
+             * @default 5000
+             */
+            limit: number;
+            /** Start */
+            start: string;
+            /** Symbols */
+            symbols: string[];
+            /**
+             * Timeframe
+             * @default 1d
+             */
+            timeframe: string;
+        };
         /** LakeBreadthRequest */
         LakeBreadthRequest: {
             /**
@@ -3229,6 +3328,24 @@ export interface components {
             source?: string | null;
             /** Via */
             via: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * LakeDateRangeResponse
+         * @description ``GET /api/lake/date-range/{symbol}`` success envelope.
+         */
+        LakeDateRangeResponse: {
+            /** End */
+            end: string;
+            /** Ok */
+            ok?: boolean | null;
+            /** Source */
+            source?: string | null;
+            /** Start */
+            start: string;
+            /** Symbol */
+            symbol: string;
         } & {
             [key: string]: unknown;
         };
@@ -3596,6 +3713,24 @@ export interface components {
             [key: string]: unknown;
         };
         /**
+         * LakeSchemaResponse
+         * @description ``GET /api/lake/schema`` success envelope.
+         */
+        LakeSchemaResponse: {
+            /** Columns */
+            columns: {
+                [key: string]: string;
+            }[];
+            /** Ok */
+            ok?: boolean | null;
+            /** Source */
+            source?: string | null;
+            /** View */
+            view: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * LakeSimulatePortfolioResponse
          * @description ``POST /api/lake/simulate-portfolio`` success envelope.
          */
@@ -3719,6 +3854,22 @@ export interface components {
             source: string;
             /** Via */
             via: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * LakeSymbolsResponse
+         * @description ``GET /api/lake/symbols`` success envelope.
+         */
+        LakeSymbolsResponse: {
+            /** Count */
+            count: number;
+            /** Ok */
+            ok?: boolean | null;
+            /** Source */
+            source?: string | null;
+            /** Symbols */
+            symbols: string[];
         } & {
             [key: string]: unknown;
         };
@@ -4384,6 +4535,8 @@ export interface components {
             mark_price?: number | null;
             /** Mark Source */
             mark_source?: string | null;
+            /** Market Value */
+            market_value?: number | null;
             /** Quantity */
             quantity: number;
             /** Realized Pnl */
@@ -4396,6 +4549,8 @@ export interface components {
         /** PortfolioResponse */
         PortfolioResponse: {
             account?: components["schemas"]["PortfolioAccount"] | null;
+            /** Mode */
+            mode?: string | null;
             /** Positions */
             positions: components["schemas"]["PortfolioPosition"][];
         };
@@ -4873,37 +5028,8 @@ export interface components {
             /** Ticksize */
             tickSize?: number | null;
         };
-        /**
-         * RuleSetDto
-         * @description ``RuleSet.to_dict()``: its decimals travel as strings, as the ledger stores them.
-         */
         RuleSetDto: {
-            /** Entry Window */
-            entry_window: string[];
-            /** Gap Max Pct */
-            gap_max_pct: string | null;
-            /** Loss Cooldown Bars */
-            loss_cooldown_bars: number;
-            /** Min Rel Volume */
-            min_rel_volume: string | null;
-            /** Params */
-            params: {
-                [key: string]: unknown;
-            };
-            /** Regime Filter */
-            regime_filter: string;
-            /** Risk Fraction */
-            risk_fraction: string;
-            /** Side */
-            side: string;
-            /** Strategy Id */
-            strategy_id: string;
-            /** Time Exit Bars */
-            time_exit_bars: number;
-            /** Version */
-            version: number;
-            /** Vwap Side */
-            vwap_side: string;
+            [key: string]: unknown;
         };
         /** RunConfigDto */
         RunConfigDto: {
@@ -7160,6 +7286,39 @@ export interface operations {
             };
         };
     };
+    lake_bars_api_lake_bars_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LakeBarsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LakeQueryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     lake_breadth_api_lake_breadth_post: {
         parameters: {
             query?: never;
@@ -7213,6 +7372,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LakeCorrelationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lake_date_range_api_lake_date_range__symbol__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                symbol: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LakeDateRangeResponse"];
                 };
             };
             /** @description Validation Error */
@@ -7444,6 +7634,37 @@ export interface operations {
             };
         };
     };
+    lake_schema_api_lake_schema_get: {
+        parameters: {
+            query?: {
+                view?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LakeSchemaResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     lake_simulate_api_lake_simulate_post: {
         parameters: {
             query?: never;
@@ -7506,6 +7727,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lake_symbols_api_lake_symbols_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LakeSymbolsResponse"];
                 };
             };
         };

@@ -76,6 +76,8 @@ def test_paper_position_is_marked_at_the_reference_price(tmp_path) -> None:
         assert row["mark_price"] == 1300
         assert row["ts"] == int(marked_at.timestamp() * 1000)
         assert row["mark_source"] == "LTP"
+        assert row["market_value"] == 2600
+        assert response.json()["mode"] == "paper"
         assert Decimal(str(row["unrealized_pnl"])) == Decimal("36.20")
     finally:
         session.stop()

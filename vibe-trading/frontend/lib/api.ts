@@ -616,6 +616,8 @@ export interface PortfolioAccount {
 
 export interface PortfolioSnapshot {
   snapshot_id: string;
+  /** Session mode ("paper", "live", …); null when the backend did not say. */
+  mode?: string | null;
   created_at: string;
   complete: boolean;
   display_currency?: string;
@@ -1140,9 +1142,7 @@ export const api = {
 
   /* portfolio: server positions/holdings/account only (no totals math) */
   getPortfolio: async (): Promise<{ status: string; snapshot: PortfolioSnapshot | null }> => {
-    const wire = await getJson<S["PortfolioResponse"]>("/api/portfolio").catch(
-      () => ({ account: null, positions: [] }) as S["PortfolioResponse"],
-    );
+    const wire = await getJson<S["PortfolioResponse"]>("/api/portfolio");
     const accountWire = wire.account;
     const positions: PortfolioPosition[] = wire.positions.map((p) => {
       const [exchange, symbol] = p.instrument.includes(":") ? p.instrument.split(":", 2) : ["NSE", p.instrument];
@@ -1158,7 +1158,7 @@ export const api = {
         quantity: p.quantity,
         cost_price: p.avg_price,
         market_price: mark,
-        market_value: null,
+        market_value: p.market_value ?? null,
         unrealized_pnl: p.unrealized_pnl,
         pnl_pct: null,
         market_value_usd: null,
@@ -1170,7 +1170,8 @@ export const api = {
     const equity = accountWire?.equity ?? null;
     const snapshot: PortfolioSnapshot = {
       snapshot_id: "core",
-      created_at: "",
+      mode: wire.mode ?? null,
+      created_at: new Date().toISOString(),
       complete: true,
       display_currency: "INR",
       totals: { usd: null, cny: null, inr: equity, display: equity },

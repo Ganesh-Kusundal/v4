@@ -166,7 +166,7 @@ class TestSuccessPathsUnchanged:
     def test_positions_empty(self):
         r = _client().get("/api/portfolio")
         assert r.status_code == 200
-        assert r.json() == {"account": None, "positions": []}
+        assert r.json() == {"account": None, "positions": [], "mode": None}
 
     def test_orders_list_empty(self):
         r = _client().get("/api/orders")
