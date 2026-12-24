@@ -29,6 +29,7 @@ function fakeWidget(host: HTMLElement, options: WidgetOptions) {
   const chart = emitter();
   let { symbol = "", exchange = "", interval = "" } = options;
   let bars: { time: number }[] = [];
+  const watchers = new Set<(state: { historyStatus: string }) => void>();
   const studies: { id: string; indicatorId: string; name: string; status: Status | null; dataStatus(): Status | null; retryData: () => void }[] = [];
   let next = 0;
   return {
@@ -37,6 +38,7 @@ function fakeWidget(host: HTMLElement, options: WidgetOptions) {
     emit: widget.emit,
     emitChart: chart.emit,
     setBars: (to: typeof bars) => void (bars = to),
+    history: (historyStatus: string) => watchers.forEach((watcher) => watcher({ historyStatus })),
     failStudy(at: number) {
       studies[at]!.status = { state: "error", error: new Error("down") };
       chart.emit("indicator:data-status");
@@ -61,7 +63,14 @@ function fakeWidget(host: HTMLElement, options: WidgetOptions) {
     destroy: vi.fn(),
     restoreState: vi.fn(() => ({ applied: true })),
     getState: () => ({ version: 1, symbol, exchange, interval, chart: { version: 1, viewport: [1, 2], drawings: ["old"] } }),
-    dataController: { bars: () => bars },
+    dataController: {
+      bars: () => bars,
+      subscribe: (watcher: (state: { historyStatus: string }) => void) => {
+        watchers.add(watcher);
+        return () => void watchers.delete(watcher);
+      },
+      loadMore: vi.fn(() => Promise.resolve([])),
+    },
     draw: { setTool: vi.fn() },
     chart: {
       on: chart.on,
@@ -279,14 +288,68 @@ describe("PriceChart", () => {
     expect(screen.queryByText(/RELIANCE/)).toBeNull();
   });
 
-  it("offers Try again when the chart itself cannot be built, and saves nothing over the layout", async () => {
-    vi.mocked(api.getIndicatorCatalogue).mockRejectedValueOnce(new Error("down"));
-    const { props } = await show({ layout: layout({ widget: saved }) });
-    expect(widgets).toHaveLength(0);
-    screen.getByText("Couldn't load prices for RELIANCE");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  it("does not say prices could not be loaded while there are bars on screen", async () => {
+    await show();
+    await load([100]);
+    act(() => widgets[0]!.emit("data", { symbol: "RELIANCE", interval: "5m", bars: 0, error: "timed out" }));
+    expect(screen.queryByText(/Couldn't load prices/)).toBeNull();
+  });
+
+  it("covers the old chart until the chart is on the stock picked, and drops the old stock's notices", async () => {
+    const drawings = new WorkspaceDrawings();
+    const { update } = await show({ drawings });
+    await load([]);
+    act(() => widgets[0]!.failStudy(0));
+    const { host } = widgets[0]!;
+    screen.getByText("No price history for RELIANCE");
+    expect(host).toHaveAttribute("aria-busy", "false");
+    expect(host).not.toHaveClass("invisible");
+
+    let primed = () => {};
+    vi.spyOn(drawings, "prime").mockImplementation(() => new Promise((done) => (primed = done)));
+    await update({ symbol: "NSE:TCS" });
+    expect(host).toHaveAttribute("aria-busy", "true");
+    expect(host).toHaveClass("invisible");
+    expect(screen.queryByRole("status")).toBeNull();
+
+    // Back before the other stock was ready: its chart never left.
+    await update({ symbol: "NSE:RELIANCE" });
+    expect(host).not.toHaveClass("invisible");
+    screen.getByText("No price history for RELIANCE");
+
+    await update({ symbol: "NSE:TCS" });
+    primed();
     await settle();
+    expect(widgets[0]!.setSymbol).toHaveBeenCalledExactlyOnceWith("TCS", "NSE");
+    expect(host).toHaveAttribute("aria-busy", "false");
+    expect(host).not.toHaveClass("invisible");
+    expect(screen.queryByText(/No price history/)).toBeNull();
+  });
+
+  it("offers Try again when older bars could not be loaded", async () => {
+    await show();
+    await load([100]);
+    act(() => widgets[0]!.history("error"));
+    const row = screen.getByText("Couldn't load older prices").parentElement!;
+    fireEvent.click(within(row).getByRole("button", { name: "Try again" }));
+    expect(widgets[0]!.dataController.loadMore).toHaveBeenCalledOnce();
+    act(() => widgets[0]!.history("loading"));
+    expect(screen.queryByText("Couldn't load older prices")).toBeNull();
+  });
+
+  it("offers Try again when the list of indicators cannot be loaded, and saves nothing over the layout", async () => {
+    vi.mocked(api.getIndicatorCatalogue).mockRejectedValueOnce(new Error("down")).mockRejectedValueOnce(new Error("down"));
+    const { props } = await show({ layout: layout({ widget: saved }) });
+    for (const asked of [1, 2]) {
+      expect(api.getIndicatorCatalogue).toHaveBeenCalledTimes(asked);
+      expect(widgets).toHaveLength(0);
+      expect(screen.queryByText(/prices/)).toBeNull();
+      screen.getByText("Couldn't load the list of indicators");
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await settle();
+    }
     expect(widgets).toHaveLength(1);
+    expect(screen.queryByRole("status")).toBeNull();
     expect(props.onLayout).not.toHaveBeenCalled();
   });
 
@@ -381,6 +444,68 @@ describe("PriceChart", () => {
     });
   });
 
+  it("saves what is pending when the page is hidden, before the document itself is sent", async () => {
+    const order: string[] = [];
+    const sent = () => void order.push("document");
+    document.addEventListener("visibilitychange", sent);
+    const { props, unmount } = await show({ onLayout: vi.fn(() => void order.push("chart")) });
+    await load([100]);
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    const hide = () => document.dispatchEvent(new Event("visibilitychange"));
+    hide();
+    expect(props.onLayout).not.toHaveBeenCalled();
+
+    order.length = 0;
+    fireEvent.pointerDown(widgets[0]!.host);
+    widgets[0]!.emitChart("pan");
+    hide();
+    expect(order).toEqual(["chart", "document"]);
+    // Saved already, so the timer must not save it a second time.
+    await act(() => new Promise((done) => setTimeout(done, 300)));
+    expect(props.onLayout).toHaveBeenCalledOnce();
+
+    const removed = vi.spyOn(document, "removeEventListener");
+    unmount();
+    expect(removed).toHaveBeenCalledWith("visibilitychange", expect.any(Function), true);
+    document.removeEventListener("visibilitychange", sent);
+    removed.mockRestore();
+    hidden.mockRestore();
+  });
+
+  it("hides the library's alert entries, and the arrow keys skip them", async () => {
+    // The real library: the entries must stand inside the element that hides them. jsdom cannot draw.
+    const pen = new Proxy({}, { get: () => () => ({ width: 0, addColorStop() {} }) });
+    const canvas = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(pen as never);
+    const { createWidget, mountContextMenu } =
+      await vi.importActual<typeof import("openalgo-charts/widget")>("openalgo-charts/widget");
+    await show();
+    const { host } = widgets[0]!;
+    const real = createWidget(host, { symbol: "RELIANCE", exchange: "NSE", interval: "5m", persist: false });
+    mountContextMenu(real.context);
+    const alerts = '.oac-topbar__alerts, [data-act="chart-alerts"], [data-act^="alert-"]';
+    expect(document.querySelectorAll(alerts).length).toBeGreaterThan(1);
+    expect(host.querySelectorAll(alerts)).toHaveLength(document.querySelectorAll(alerts).length);
+    for (const entry of [String.raw`.oac-topbar\_\_alerts`, "[data-mobile-action=alerts]", "[data-act=chart-alerts]", "[data-act^=alert-]"])
+      expect(host.className).toContain(`[&_${entry}]:!hidden`);
+
+    // The library puts the focus on the first row, and a hidden one cannot take it.
+    act(() => widgets[0]!.emitChart("contextmenu"));
+    const rows = [...host.querySelectorAll<HTMLElement>(".oac-ctx__row")];
+    const usable = rows.filter((row) => row.getAttribute("aria-disabled") !== "true");
+    expect(usable.length).toBeGreaterThan(1);
+    expect(usable.some((row) => row.matches(alerts))).toBe(false);
+    expect(usable[0]).toHaveFocus();
+    // The library makes its rows again when one that stays open is picked.
+    rows.filter((row) => row.matches(alerts)).forEach((row) => row.removeAttribute("aria-disabled"));
+    for (const _ of usable) {
+      fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+      expect(document.activeElement!.matches(alerts)).toBe(false);
+    }
+    expect(usable[0]).toHaveFocus();
+    real.destroy();
+    canvas.mockRestore();
+  });
+
   it("keeps a saved layout the library refused or lost indicators from, until the person replaces it", async () => {
     const reports = [
       { applied: false, reason: "state version 3 is newer than 2" },
@@ -392,7 +517,9 @@ describe("PriceChart", () => {
       const widget = widgets.at(-1)!;
       widget.restoreState.mockReturnValue(report);
       await load([100]);
-      screen.getByText("The saved version couldn't be read, so this is the default.");
+      screen.getByText(
+        report.applied ? /^Some of the saved chart couldn't be shown/ : "The saved version couldn't be read, so this is the default.",
+      );
       expect(widget.chart.addIndicator).toHaveBeenCalledTimes(report.applied ? 0 : 2);
 
       fireEvent.pointerDown(widget.host);

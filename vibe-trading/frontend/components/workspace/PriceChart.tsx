@@ -14,10 +14,17 @@ const SAVE_DELAY_MS = 250;
 // Both would be worked out in the browser from the bars on screen; volume maths belongs to the backend.
 const DROPPED_TOOLS = ["anchored-vwap", "fixed-range-volume-profile"];
 // The page owns the stock and the theme, and shows the data notices in the person's language.
-const HIDDEN = String.raw`[&_.oac-sym]:!hidden [&_.oac-mobile\_\_symbol]:!hidden [&_.oac-topbar\_\_theme]:!hidden [&_.oac-data-status]:!hidden`;
+// Alerts belong to a later release: the library's own stop with the tab.
+const HIDDEN = String.raw`[&_.oac-sym]:!hidden [&_.oac-mobile\_\_symbol]:!hidden [&_.oac-topbar\_\_theme]:!hidden [&_.oac-data-status]:!hidden [&_.oac-topbar\_\_alerts]:!hidden [&_[data-mobile-action=alerts]]:!hidden [&_[data-act=chart-alerts]]:!hidden [&_[data-act^=alert-]]:!hidden`;
+
+/** The arrow keys of the library's menu pass over disabled rows, but would stop at one that is only hidden. */
+const skipAlertRows = (host: HTMLElement) =>
+  host.querySelectorAll("[data-act=chart-alerts], [data-act^=alert-]").forEach((row) => row.setAttribute("aria-disabled", "true"));
 
 type Study = { instanceId: string; name: string; failed: boolean };
 type Chart = { widget: Widget; drawingsKey(id: string): string };
+type Notice = { text: "noHistory" | "chartFailed" | "indicatorsFailed"; stock: string };
+type Held = { text: "partlyRestored" | "unreadable"; replace(): void };
 
 const split = (id: string) => {
   const at = id.indexOf(":");
@@ -31,7 +38,8 @@ const loadLibrary = () =>
     import("openalgo-charts/draw"),
     import("@/lib/workspace/feed"),
     import("@/lib/workspace/indicators"),
-    api.getIndicatorCatalogue(),
+    // Null when it fails: the chart then waits, as saving it without the person's indicators would lose them.
+    api.getIndicatorCatalogue().catch(() => null),
   ]);
 
 interface Props {
@@ -62,10 +70,13 @@ export function PriceChart(props: Props) {
   const [chart, setChart] = useState<Chart | null>(null);
   const [catalogue, setCatalogue] = useState<IndicatorCatalogueEntry[]>([]);
   const [studies, setStudies] = useState<Study[]>([]);
-  const [notice, setNotice] = useState<"noHistory" | "chartFailed" | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [olderFailed, setOlderFailed] = useState(false);
+  /** The page's name for the stock the chart is on. The page can be ahead of it. */
+  const [onChart, setOnChart] = useState(symbol);
   const [picking, setPicking] = useState(false);
-  /** Set while the saved layout did not come back whole: nothing is saved over it until the person calls this. */
-  const [replace, setReplace] = useState<(() => void) | null>(null);
+  /** Set while the saved layout did not come back whole: nothing is saved over it until the person replaces it. */
+  const [held, setHeld] = useState<Held | null>(null);
   /** The stock's saved drawings could not be read yet: a new one would only end in a conflict with them. */
   const [locked, setLocked] = useState(false);
 
@@ -83,6 +94,7 @@ export function PriceChart(props: Props) {
       const [{ createWidget, stripView, RAIL_GROUPS }, { instrumentDrawingsKey }, { createFeed }, indicators, entries] =
         await loadLibrary();
       if (gone) return;
+      if (!entries) return setNotice({ text: "indicatorsFailed", stock: now.current.symbol });
       // Null only for a stock without a name, which the page's address never gives.
       const drawingsKey = (id: string) => instrumentDrawingsKey(split(id)) ?? id;
       let id;
@@ -97,7 +109,7 @@ export function PriceChart(props: Props) {
       shown.current = layout.widget;
       touched.current = false;
       let restored = false;
-      let held = false;
+      let blocked = false;
       const restore = (bars: { time: unknown }[]) => {
         if (restored) return;
         const { widget: saved, shownAgainst: at } = layout;
@@ -117,12 +129,15 @@ export function PriceChart(props: Props) {
         if (!report?.applied) indicators.DEFAULT_INDICATORS.forEach((name) => widget.chart.addIndicator(name));
         // The library leaves out a study it no longer knows, and still says the state was applied.
         const wanted = saved?.chart.indicators?.length ?? 0;
-        held = !!report && (!report.applied || (report.chart?.indicators ?? wanted) < wanted);
-        if (held)
-          setReplace(() => () => {
-            held = false;
-            setReplace(null);
-            save();
+        blocked = !!report && (!report.applied || (report.chart?.indicators ?? wanted) < wanted);
+        if (blocked)
+          setHeld({
+            text: report?.applied ? "partlyRestored" : "unreadable",
+            replace: () => {
+              blocked = false;
+              setHeld(null);
+              save();
+            },
           });
         restored = true;
       };
@@ -184,7 +199,7 @@ export function PriceChart(props: Props) {
       };
       const changed = () => {
         // Only what a person does is saved: the chart moves itself too, and two open tabs would then always conflict.
-        if (!restored || held || !touched.current) return;
+        if (!restored || blocked || !touched.current) return;
         clearTimeout(pending.current);
         pending.current = setTimeout(save, SAVE_DELAY_MS);
       };
@@ -205,8 +220,12 @@ export function PriceChart(props: Props) {
       widget.on("data", ({ bars, error }) => {
         // Fallback when the first load was not for the stock and interval on screen, so no saved view fits.
         if (!error) restore([]);
-        setNotice(error ? "chartFailed" : bars === 0 ? "noHistory" : null);
+        // A refresh that failed leaves its bars on screen, and the library says so itself.
+        else if (widget.dataController?.bars().length) return;
+        const text = error ? "chartFailed" : bars === 0 ? "noHistory" : null;
+        setNotice(text && { text, stock: `${widget.exchange()}:${widget.symbol()}` });
       });
+      widget.dataController?.subscribe(({ historyStatus }) => setOlderFailed(historyStatus === "error"));
       widget.chart.on("objects:change", listStudies);
       widget.chart.on("indicatorRemoved", listStudies);
       widget.chart.on("indicator:data-status", listStudies);
@@ -215,26 +234,40 @@ export function PriceChart(props: Props) {
         const { status } = drawings.document(drawingsKey(now.current.symbol)).snapshot;
         if (tool && status === "loading") widget.draw.setTool(null);
       });
+      widget.chart.on("contextmenu", () => {
+        // The library has just opened its menu and given the first row the focus, which a hidden row cannot take.
+        skipAlertRows(host.current!);
+        host.current!.querySelector<HTMLElement>('.oac-ctx__row:not([aria-disabled="true"])')?.focus();
+      });
 
+      const saveNow = () => {
+        if (pending.current === undefined) return;
+        clearTimeout(pending.current);
+        save();
+      };
+      const onHide = () => {
+        if (document.hidden) saveNow();
+      };
+      // Capture, so that it runs before the saved document sends what it has.
+      document.addEventListener("visibilitychange", onHide, true);
       close = () => {
-        if (pending.current !== undefined) {
-          clearTimeout(pending.current);
-          save();
-        }
+        document.removeEventListener("visibilitychange", onHide, true);
+        saveNow();
         widget.destroy();
       };
       setCatalogue(entries);
       setStudies([]);
+      setOlderFailed(false);
       setChart({ widget, drawingsKey });
     };
     start().catch(() => {
-      if (!gone) setNotice("chartFailed");
+      if (!gone) setNotice({ text: "chartFailed", stock: now.current.symbol });
     });
     return () => {
       gone = true;
       close();
       setChart(null);
-      setReplace(null);
+      setHeld(null);
     };
   }, [build, drawings]);
 
@@ -250,6 +283,7 @@ export function PriceChart(props: Props) {
     let gone = false;
     let stop = () => {};
     const follow = () => {
+      setOnChart(symbol);
       const document = drawings.document(key);
       let { status, value } = document.snapshot;
       setLocked(status === "loading");
@@ -300,7 +334,10 @@ export function PriceChart(props: Props) {
     if (chart) void chart.widget.reload();
     else rebuild();
   };
-  const failed = studies.filter((study) => study.failed);
+  // Until the chart is on the page's stock it still shows the one before, under the new name.
+  const behind = !!chart && onChart !== symbol;
+  const shownNotice = notice?.stock === symbol ? notice.text : null;
+  const failed = behind ? [] : studies.filter((study) => study.failed);
   const ticker = split(symbol).symbol;
 
   return (
@@ -341,26 +378,36 @@ export function PriceChart(props: Props) {
       <div className="relative min-h-0 flex-1">
         <div
           ref={host}
-          className={`h-full ${HIDDEN} ${locked ? "[&_.oac-rail]:!hidden" : ""}`}
+          aria-busy={behind}
+          className={`h-full ${HIDDEN} ${locked ? "[&_.oac-rail]:!hidden" : ""} ${behind ? "invisible" : ""}`}
           onPointerDownCapture={() => setPicking(false)}
+          onKeyDownCapture={(event) => skipAlertRows(event.currentTarget)}
           onClickCapture={openOurs}
         />
-        {(notice || replace || failed.length > 0) && (
+        {(shownNotice || held || (olderFailed && !behind) || failed.length > 0) && (
           <div role="status" className="absolute end-2 top-12 z-40 grid gap-1 rounded-md border bg-background p-2 text-sm">
-            {notice && (
+            {shownNotice && (
               <div className="flex items-center gap-2">
-                <span>{t(`workspace.${notice}`, { symbol: ticker })}</span>
-                {notice === "chartFailed" && (
+                <span>{t(`workspace.${shownNotice}`, { symbol: ticker })}</span>
+                {shownNotice !== "noHistory" && (
                   <button type="button" className={BUTTON} onClick={retry}>
                     {t("workspace.retry")}
                   </button>
                 )}
               </div>
             )}
-            {replace && (
+            {chart && olderFailed && !behind && (
               <div className="flex items-center gap-2">
-                <span>{t("workspace.unreadable")}</span>
-                <button type="button" className={BUTTON} onClick={replace}>
+                <span>{t("workspace.olderFailed")}</span>
+                <button type="button" className={BUTTON} onClick={() => void chart.widget.dataController?.loadMore()}>
+                  {t("workspace.retry")}
+                </button>
+              </div>
+            )}
+            {held && (
+              <div className="flex items-center gap-2">
+                <span>{t(`workspace.${held.text}`)}</span>
+                <button type="button" className={BUTTON} onClick={held.replace}>
                   {t("workspace.replaceIt")}
                 </button>
               </div>

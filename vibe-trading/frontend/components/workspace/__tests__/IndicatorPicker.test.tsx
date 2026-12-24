@@ -27,3 +27,10 @@ it("finds an indicator by name, adds it by its catalogue id and removes one by i
   // The pressed button is about to go: focus must not fall out of the picker with it.
   expect(search).toHaveFocus();
 });
+
+it("says so when nothing matches the search", () => {
+  render(<IndicatorPicker catalogue={catalogue} active={[]} onAdd={vi.fn()} onRemove={vi.fn()} />);
+  expect(screen.queryByRole("status")).toBeNull();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "zzz" } });
+  expect(screen.getByRole("status")).toHaveTextContent("No indicator found");
+});

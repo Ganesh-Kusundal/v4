@@ -17,6 +17,7 @@ export function IndicatorPicker({
   const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const wanted = query.trim().toLowerCase();
+  const found = catalogue.filter(({ name }) => name.toLowerCase().includes(wanted));
 
   return (
     <div className="flex max-h-96 flex-col gap-2 text-sm">
@@ -51,16 +52,15 @@ export function IndicatorPicker({
         placeholder={t("workspace.addIndicator")}
         className="rounded-md border bg-background px-2 py-1"
       />
+      {found.length === 0 && <p role="status">{t("workspace.noIndicatorMatch")}</p>}
       <ul className="min-h-0 overflow-y-auto">
-        {catalogue
-          .filter(({ name }) => name.toLowerCase().includes(wanted))
-          .map(({ id, name }) => (
-            <li key={id}>
-              <button type="button" className="w-full rounded-md px-2 py-1 text-start hover:bg-muted" onClick={() => onAdd(id)}>
-                {name}
-              </button>
-            </li>
-          ))}
+        {found.map(({ id, name }) => (
+          <li key={id}>
+            <button type="button" className="w-full rounded-md px-2 py-1 text-start hover:bg-muted" onClick={() => onAdd(id)}>
+              {name}
+            </button>
+          </li>
+        ))}
       </ul>
     </div>
   );
