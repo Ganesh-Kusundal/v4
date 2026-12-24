@@ -780,6 +780,25 @@ def test_order_by_pace_keeps_stale_stocks_behind_the_newest_day(tmp_path, monkey
     assert [r["symbol"] for r in body["rows"]] == ["FAST", "SLOW"]
 
 
+def test_52_week_range_leaves_out_bars_older_than_a_year(tmp_path, monkeypatch):
+    import duckdb
+    from tradex_interfaces.routes.lake_query import _run_intraday_screener
+
+    root = _seed_minute_lake(tmp_path, {"AAA": [[(_LATE, 100_000)]] * 18})
+    old = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=380)  # 12.5 months
+    folder = root / "ohlcv/symbol=AAA" / f"year={old.year}" / f"month={old.month:02d}"
+    folder.mkdir(parents=True)
+    duckdb.sql(
+        f"COPY (SELECT 'AAA' AS symbol, TIMESTAMP '{old:%Y-%m-%d} 10:00:00' AS timestamp, "
+        "500.0 AS open, 500.0 AS high, 5.0::DECIMAL(4,1) AS low, 500.0 AS close, "
+        "1::BIGINT AS volume) "
+        f"TO '{folder / 'data.parquet'}' (FORMAT PARQUET)"
+    )
+    monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(root))
+    row = _rows(_run_intraday_screener(10, 5, 50_000))["AAA"]
+    assert (row["high_52w"], row["low_52w"]) == (100.0, 100.0)
+
+
 def test_intraday_screener_route_upper_cases_names(monkeypatch):
     from tradex_interfaces.routes import lake_query
 
@@ -902,7 +921,7 @@ def test_screener_uses_the_official_close(monkeypatch):
     assert (row["prev_close"], row["change_basis"]) == (1000.0, "official")
 
 
-@pytest.mark.parametrize("stamp", [{"ts": _epoch_ms(timedelta(days=1))}, {}])
+@pytest.mark.parametrize("stamp", [{"ts": _epoch_ms(timedelta(days=1))}, {"ts": None}, {}])
 def test_screener_ignores_a_quote_that_is_not_from_today(monkeypatch, stamp):
     def quotes(ids, **kwargs):
         return {"quotes": {"NSE:AAA": {"prev_close": 900.0, **stamp}}, "errors": {}}
@@ -915,6 +934,23 @@ def test_screener_answers_when_the_quote_service_fails(monkeypatch):
     def quotes(ids, **kwargs):
         raise RuntimeError("broker down")
 
+    response = _screener_post(monkeypatch, quotes)
+    assert response.status_code == 200
+    [row] = response.json()["rows"]
+    assert (row["prev_close"], row["change_basis"]) == (1003.3, "last_bar")
+
+
+def test_screener_answers_without_waiting_for_slow_quotes(monkeypatch):
+    import time as clock
+
+    from tradex_interfaces.routes import lake_query
+
+    def quotes(ids, **kwargs):
+        clock.sleep(0.5)
+        quote = {"prev_close": 1000.0, "ts": _epoch_ms(timedelta())}
+        return {"quotes": {"NSE:AAA": quote}, "errors": {}}
+
+    monkeypatch.setattr(lake_query, "_OFFICIAL_CHANGE_TIMEOUT_S", 0.05, raising=False)
     response = _screener_post(monkeypatch, quotes)
     assert response.status_code == 200
     [row] = response.json()["rows"]

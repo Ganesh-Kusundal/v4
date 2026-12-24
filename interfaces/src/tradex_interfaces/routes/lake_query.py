@@ -969,8 +969,10 @@ def _run_intraday_screener(
                     SELECT symbol, round(max(high), 2) AS high_52w,
                            round(min(low), 2) AS low_52w
                     FROM ohlcv_raw
+                    WHERE timestamp >= CAST(? AS DATE) - INTERVAL 1 YEAR
                     GROUP BY symbol
                     """,
+                    [data_max_date],
                     limit=_LAKE_ROW_CAP, require_complete=True,
                 ).rows
             for sym, hi, lo in hl_rows:
@@ -1010,6 +1012,10 @@ def _run_intraday_screener(
         }
     finally:
         cat.close()
+
+
+#: How long a screener answer may wait for the brokers' official closes.
+_OFFICIAL_CHANGE_TIMEOUT_S = 3.0
 
 
 def _with_official_change(
@@ -2170,33 +2176,41 @@ async def lake_intraday_screener(
     min_avg_volume = max(1_000, int(body.min_avg_volume or 50_000))
     symbols = sorted({s.upper() for s in body.symbols}) if body.symbols else None
 
-    def screen() -> dict[str, Any]:
-        result = _cached_lake_call(
-            (
-                "intraday_screener",
-                str(_ohlcv_base_path()),
-                limit,
-                min_price,
-                min_avg_volume,
-                tuple(symbols or ()),
-                body.order_by,
-            ),
-            lambda: _run_intraday_screener(
-                limit,
-                min_price,
-                min_avg_volume,
-                symbols=symbols,
-                order_by=body.order_by,
-            ),
-        )
-        # Outside the cache: quotes move while the lake result is held.
-        if result.get("rows"):
-            result["rows"] = _apply_official_change(
-                result["rows"], getattr(request.app.state, "quotes", None)
+    result = await asyncio.to_thread(
+        _cached_lake_call,
+        (
+            "intraday_screener",
+            str(_ohlcv_base_path()),
+            limit,
+            min_price,
+            min_avg_volume,
+            tuple(symbols or ()),
+            body.order_by,
+        ),
+        lambda: _run_intraday_screener(
+            limit,
+            min_price,
+            min_avg_volume,
+            symbols=symbols,
+            order_by=body.order_by,
+        ),
+    )
+    # Outside the cache: quotes move while the lake result is held.
+    if rows := result.get("rows"):
+        try:
+            result["rows"] = await asyncio.wait_for(
+                asyncio.to_thread(
+                    _apply_official_change,
+                    rows,
+                    getattr(request.app.state, "quotes", None),
+                ),
+                _OFFICIAL_CHANGE_TIMEOUT_S,
             )
-        return result
-
-    return _lake_response(await asyncio.to_thread(screen))
+        except TimeoutError:
+            # The thread runs on, so its quotes are ready for the next request.
+            logger.warning("official close is slow; answering from the stored bars")
+            result["rows"] = _with_official_change(rows, {}, date.today())
+    return _lake_response(result)
 
 
 @router.post(
