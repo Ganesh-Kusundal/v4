@@ -20,6 +20,7 @@ from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocket
 from tradex_interfaces.fastapi_app import create_app
+from tradex_interfaces.routes import stream as stream_module
 from tradex_interfaces.routes.stream_connection import run_writer
 from tradex_interfaces.routes.stream_registry import (
     LogicalStream,
@@ -73,6 +74,22 @@ def _read_until(ws, pred, *, max_frames: int = 50) -> dict:
         if pred(frame):
             return frame
     raise AssertionError("condition not met within frame budget")
+
+
+def _types_until_stats(ws) -> list[str]:
+    ws.send_json({"type": "stats"})
+    types: list[str] = []
+    _read_until(ws, lambda f: types.append(f["type"]) or f["type"] == "stats")
+    return types
+
+
+def _wait_for(condition, timeout: float = 2.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.01)
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -577,6 +594,70 @@ def test_replaced_socket_ends_without_a_traceback(caplog) -> None:  # noqa: ANN0
                 release.set()
                 time.sleep(0.2)
     assert "Traceback" not in caplog.text
+
+
+def test_indicator_request_is_answered_after_a_resume() -> None:
+    app, bus = _bus_app()
+    with TestClient(app) as client:
+        with client.websocket_connect("/api/stream?stream=ind") as ws:
+            _subscribe_and_quote(ws, bus)
+        with client.websocket_connect("/api/stream?stream=ind") as ws:
+            item = {"instrument": "NSE:RELIANCE", "interval": "1m", "ids": ["sma"]}
+            ws.send_json({"type": "indicator-sub", "indicators": [item]})
+            assert _types_until_stats(ws) == ["stream_opened", "indicator-subscribed", "stats"]
+
+
+@pytest.mark.parametrize("attached", ["before_the_cleanup", "during_the_cleanup"])
+def test_replaced_session_does_not_stop_the_new_replay(attached: str, monkeypatch) -> None:  # noqa: ANN001
+    from tradex_domain.enums import Timeframe
+    from tradex_domain.instruments import Equity
+    from tradex_domain.market import OHLC, Candle
+    from tradex_domain.value_objects import Price, Quantity
+
+    price = Price(Decimal("100"))
+    candle = Candle(
+        instrument=Equity.of("NSE", "TEST"),
+        timeframe=Timeframe.M1,
+        ohlc=OHLC(open=price, high=price, low=price, close=price),
+        volume=Quantity(Decimal("10")),
+        timestamp=datetime(2026, 1, 5, 9, 15),
+    )
+    monkeypatch.setattr(stream_module, "_load_replay_candles", lambda *_a, **_k: (candle,))
+    entered, release = threading.Event(), threading.Event()
+
+    def _hold(*_args) -> dict:  # noqa: ANN002
+        entered.set()
+        release.wait(5)
+        return {}
+
+    app, bus = _bus_app()
+    app.state.session.broker.quote_batch.side_effect = _hold
+    app.state.session.broker.get_quote.return_value = None
+    with TestClient(app) as client, client.websocket_connect("/api/stream?stream=rp") as old:
+        _subscribe_and_quote(old, bus)
+        stream = app.state.stream_registry.get("rp")
+        if attached == "before_the_cleanup":
+            old.send_json({"type": "snapshot"})
+        else:
+            close = stream.replay_controller.close
+
+            async def _slow_close() -> None:
+                await asyncio.to_thread(_hold)
+                await close()
+
+            stream.replay_controller.close = _slow_close
+            old.close()
+        assert entered.wait(2)
+        with client.websocket_connect("/api/stream?stream=rp") as new:
+            new.send_json(
+                {"type": "replay-start", "instrument": "NSE:TEST", "interval": "1m", "paused": True}
+            )
+            _read_until(new, lambda f: f["type"] == "replay-started")
+            release.set()
+            assert _wait_for(lambda: stream.attach_count == 1)  # the old session has ended
+            new.send_json({"type": "replay-resume"})
+            answer = _read_until(new, lambda f: f["type"] in ("replay-resumed", "replay-error"))
+            assert answer["type"] == "replay-resumed"
 
 
 # ---------------------------------------------------------------------------

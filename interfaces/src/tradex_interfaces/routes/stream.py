@@ -452,7 +452,8 @@ class _WsClientSession:
                     lambda frame_dict: self._track_drop(self._enqueue_tick(frame_dict))
                 )
                 self.stream.indicator_registry = self.indicator_registry
-                self.indicator_stream = IndicatorStream(self.indicator_registry, self._ack)
+                # Not _ack: this callback serves later sessions too, _ack stops at a takeover.
+                self.indicator_stream = IndicatorStream(self.indicator_registry, self._control)
                 self.stream.indicator_stream = self.indicator_stream
             else:
                 self.indicator_registry = self.stream.indicator_registry
@@ -517,11 +518,13 @@ class _WsClientSession:
             if not str(exc).startswith("WebSocket is not connected"):
                 raise
         finally:
-            try:
-                await self.replay_controller.close()
-            except Exception:
-                log.exception("replay teardown failed")
-            self.stream.replay_controller = None
+            if self.stream.attached_ws is self.ws:
+                # Before close(): a socket that attaches meanwhile must build its own.
+                self.stream.replay_controller = None
+                try:
+                    await self.replay_controller.close()
+                except Exception:
+                    log.exception("replay teardown failed")
             # Cancel and drain the writer so no "task was destroyed but it is
             # pending" warning leaks on loop teardown (it may be parked in
             # ``outbound.get()`` when the client leaves).
@@ -708,7 +711,8 @@ class _WsClientSession:
         })
 
     def _ack(self, message: dict[str, Any]) -> None:
-        self._control(message)
+        if self.stream.attached_ws is self.ws:  # else it would reach the newer client
+            self._control(message)
 
     def _drop_replay_frames(self, run_id: str) -> None:
         retained: list[dict[str, Any]] = []
@@ -792,11 +796,16 @@ class _WsClientSession:
             # feed (NSE only), or a broker/socket failure: roll back the
             # connection's local state and surface a loud error instead of
             # silently dropping keys or tearing down the connection.
-            for iid in ids:
-                self.wanted.pop(iid, None)
+            for inst in instruments:
+                iid = inst.instrument_id
+                if self.wanted.get(iid) is not inst:
+                    continue  # changed since, by a newer socket
+                del self.wanted[iid]
                 self.depth_mode.pop(iid, None)
-            self.wanted.update(earlier_wanted)
-            self.depth_mode.update(earlier_depth)
+                if iid in earlier_wanted:
+                    self.wanted[iid] = earlier_wanted[iid]
+                if iid in earlier_depth:
+                    self.depth_mode[iid] = earlier_depth[iid]
             self.stream.note_selection_change()
             if isinstance(exc, (ValueError, CapabilityNotSupportedError)):
                 message = str(exc)

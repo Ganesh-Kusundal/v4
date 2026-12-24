@@ -6,6 +6,7 @@ import threading
 import time
 from unittest.mock import MagicMock
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from tradex_interfaces.fastapi_app import create_app
@@ -13,7 +14,12 @@ from tradex_interfaces.routes import stream as stream_module
 from tradex_market_data.feed.service import MarketFeed
 from tradex_runtime.metrics import MetricsRegistry
 
-from interfaces.tests.test_stream_registry_resume import _publish_quote, _read_until
+from interfaces.tests.test_stream_registry_resume import (
+    _publish_quote,
+    _read_until,
+    _types_until_stats,
+    _wait_for,
+)
 from runtime.tests.test_market_feed import _FakeBroker, _make
 
 
@@ -166,3 +172,58 @@ def test_takeover_is_logged_and_the_old_socket_does_not_detach(caplog) -> None:
                 assert "resumed=True" in caplog.text
                 assert "stream detached" not in caplog.text
                 assert metrics.get("stream_clients") == 1
+
+
+def _hold_first_subscribe(app: FastAPI, monkeypatch, *, fails: bool):
+    """The first registry subscribe waits for ``release``, then fails or goes through."""
+    entered, release = threading.Event(), threading.Event()
+    real = app.state.feed_registry.subscribe
+
+    def _held(*args, **kwargs):
+        if entered.is_set():
+            return real(*args, **kwargs)
+        entered.set()
+        release.wait(5)
+        if fails:
+            raise RuntimeError("down")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(app.state.feed_registry, "subscribe", _held)
+    return entered, release
+
+
+def test_late_failure_of_a_replaced_session_keeps_the_new_selection(monkeypatch) -> None:
+    app, feed = _feed_app(grace=0.05)
+    url = "/api/stream?stream=a"
+    with TestClient(app) as client:
+        with client.websocket_connect(url) as old:
+            entered, release = _hold_first_subscribe(app, monkeypatch, fails=True)
+            old.send_json({"type": "subscribe", "instruments": ["NSE:RELIANCE"], "depth": "off"})
+            assert entered.wait(2)
+            stream = app.state.stream_registry.get("a")
+            with client.websocket_connect(url) as new:
+                assert _subscribe(new, "off")["type"] == "subscribed"
+                release.set()
+                assert _wait_for(lambda: stream.attach_count == 1)  # the old session has ended
+                _publish_quote(app.state.session.bus, "RELIANCE", "101")
+                ltp = _next(new, "quote").get("ltp")
+        released = _wait_for(lambda: not feed.instruments)
+    assert (ltp, released) == ("101", True)
+
+
+@pytest.mark.parametrize("fails", [True, False])
+def test_late_answer_of_a_replaced_session_is_not_sent(fails: bool, monkeypatch) -> None:
+    app, _ = _feed_app()
+    url = "/api/stream?stream=a"
+    with TestClient(app) as client, client.websocket_connect(url) as old:
+        entered, release = _hold_first_subscribe(app, monkeypatch, fails=fails)
+        old.send_json({"type": "subscribe", "instruments": ["NSE:RELIANCE"], "depth": "off"})
+        assert entered.wait(2)
+        stream = app.state.stream_registry.get("a")
+        with client.websocket_connect(url) as new:
+            assert new.receive_json()["type"] == "stream_opened"
+            release.set()
+            assert _wait_for(lambda: stream.attach_count == 1)  # the old session has ended
+            assert _types_until_stats(new) == ["stats"]
+            # Nobody asked for the instrument again, so a failure still takes it out.
+            assert bool(stream.wanted) is bool(stream.depth_mode) is not fails
