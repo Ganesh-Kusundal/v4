@@ -68,6 +68,21 @@ async def _get(app, path: str, **kwargs):
 
 
 
+def _paper_session(tmp_path) -> TradingSession:
+    return TradingSession.paper(
+        config=AppConfig(
+            mode="paper",
+            runtime_dir=str(tmp_path),
+            risk=RiskConfig(
+                max_order_value=UNBOUNDED,
+                max_position_value=UNBOUNDED,
+                max_orders_per_minute=1000,
+                max_daily_loss_amt=UNBOUNDED,
+                max_drawdown_pct=UNBOUNDED,
+            ),
+        )
+    )
+
 
 def test_broker_account_call_leaves_event_loop_free() -> None:
     beat = _Heartbeat()
@@ -99,19 +114,7 @@ def test_broker_account_call_leaves_event_loop_free() -> None:
 @pytest.mark.parametrize("path", ["/api/portfolio", "/api/portfolio/export.csv"])
 def test_paper_position_marks_leave_event_loop_free(tmp_path, path) -> None:
     """Pricing an open paper position is a broker REST call when served."""
-    session = TradingSession.paper(
-        config=AppConfig(
-            mode="paper",
-            runtime_dir=str(tmp_path),
-            risk=RiskConfig(
-                max_order_value=UNBOUNDED,
-                max_position_value=UNBOUNDED,
-                max_orders_per_minute=1000,
-                max_daily_loss_amt=UNBOUNDED,
-                max_drawdown_pct=UNBOUNDED,
-            ),
-        )
-    )
+    session = _paper_session(tmp_path)
     try:
         session.engine.cache.set_position(
             Position(
@@ -146,6 +149,68 @@ def test_paper_position_marks_leave_event_loop_free(tmp_path, path) -> None:
     assert beat.observed, "the position was never priced"
     assert beat.observed[0] > 0, f"GET {path} priced a position on the event loop"
     assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize(
+    ("path", "legs"),
+    [
+        ("/api/orders", {}),
+        ("/api/orders/bracket", {"stop_loss_price": "95", "target_price": "110"}),
+    ],
+)
+def test_paper_order_pricing_leaves_event_loop_free(tmp_path, path, legs) -> None:
+    """Pricing a manual paper order is a broker REST call when served."""
+    session = _paper_session(tmp_path)
+    submitted = []
+    submit = session.engine.submit
+
+    def _record(order_request, *args, **kwargs):
+        submitted.append(order_request)
+        return submit(order_request, *args, **kwargs)
+
+    try:
+        beat = _Heartbeat()
+
+        def _slow_reference(_inst):
+            beat.park()
+            return Decimal("101"), datetime.now(UTC)
+
+        session.broker.reference_price = _slow_reference
+        session.engine.submit = _record
+        # The paper account refuses brackets; only the pricing before that is under test.
+        session.broker._capabilities = SimpleNamespace(supports_super_order=True)
+
+        async def scenario():
+            transport = httpx.ASGITransport(app=create_app(session=session))
+            task = asyncio.create_task(beat.run())
+            try:
+                async with httpx.AsyncClient(
+                    transport=transport, base_url="http://testserver"
+                ) as client:
+                    return await client.post(
+                        path,
+                        json={
+                            "exchange": "NSE",
+                            "symbol": "RELIANCE",
+                            "side": "BUY",
+                            "quantity": "1",
+                            "order_type": "LIMIT",
+                            "price": "105",
+                            **legs,
+                        },
+                        headers={"Idempotency-Key": "t13-order"},
+                    )
+            finally:
+                beat.entered.set()
+                await task
+
+        response = asyncio.run(scenario())
+    finally:
+        session.stop()
+
+    assert beat.observed, f"the order was never priced: {response.text}"
+    assert all(beat.observed), f"POST {path} priced the order on the event loop"
+    assert [r.price.value for r in submitted] == [Decimal("101")], response.text
 
 
 def test_ensure_loaded_does_not_wait_for_slow_lake_read(monkeypatch) -> None:

@@ -7,6 +7,7 @@ Auth dependencies are preserved unchanged.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, cast
 
@@ -248,7 +249,7 @@ async def get_order(
         raise HTTPException(status_code=404, detail=str(e)) from e
 
 
-def _paper_priced(session: Any, order_request: Any) -> Any:
+async def _paper_priced(session: Any, order_request: Any) -> Any:
     """Price a manual paper order at the instrument's last real price.
 
     A served paper session has no feed, and the simulated fill takes the
@@ -267,7 +268,8 @@ def _paper_priced(session: Any, order_request: Any) -> Any:
         return order_request
     if order_request.order_type not in (OrderType.MARKET, OrderType.LIMIT):
         return order_request
-    reference = broker.reference_price(order_request.instrument)
+    # A served reference is a broker REST call: never on the event loop.
+    reference = await asyncio.to_thread(broker.reference_price, order_request.instrument)
     if reference is None:
         raise ValueError(
             f"paper has no stored price for {order_request.instrument.instrument_id}"
@@ -299,7 +301,7 @@ async def place_order(
     if is_live and not _live_orders_enabled(request, session):
         raise HTTPException(status_code=503, detail="live_orders_disabled")
     try:
-        order_request = _paper_priced(
+        order_request = await _paper_priced(
             session, build_order_request(payload, correlation_id)
         )
         receipt = app_submit_order(session.engine, order_request)
@@ -348,7 +350,7 @@ async def place_bracket_order(
     if broker is None:
         raise HTTPException(status_code=503, detail=BROKER_UNAVAILABLE_MESSAGE)
     try:
-        order_request = _paper_priced(
+        order_request = await _paper_priced(
             session, app_build_bracket_request(payload, correlation_id)
         )
         receipt = app_submit_bracket_order(session.engine, broker, order_request)

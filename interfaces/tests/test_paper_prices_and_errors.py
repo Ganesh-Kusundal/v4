@@ -1,5 +1,6 @@
 """Paper prices come from a real reference; errors and origins stay in shape."""
 
+import asyncio
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -49,17 +50,21 @@ def test_paper_quote_is_the_reference_and_unknown_symbols_have_none() -> None:
 
 def test_paper_orders_fill_at_the_reference_or_are_refused() -> None:
     session = _session()
-    market = _paper_priced(session, _order("RELIANCE", OrderType.MARKET, OrderSide.BUY, None))
+
+    def priced(*order):
+        return asyncio.run(_paper_priced(session, _order(*order)))
+
+    market = priced("RELIANCE", OrderType.MARKET, OrderSide.BUY, None)
     assert market.price.value == Decimal("1281.9")
     # A marketable limit fills at the market, not at its own (worse) limit.
-    crossing = _paper_priced(session, _order("RELIANCE", OrderType.LIMIT, OrderSide.BUY, "1300"))
+    crossing = priced("RELIANCE", OrderType.LIMIT, OrderSide.BUY, "1300")
     assert crossing.price.value == Decimal("1281.9")
     with pytest.raises(ValueError, match="below the last price"):
-        _paper_priced(session, _order("RELIANCE", OrderType.LIMIT, OrderSide.BUY, "50"))
+        priced("RELIANCE", OrderType.LIMIT, OrderSide.BUY, "50")
     with pytest.raises(ValueError, match="above the last price"):
-        _paper_priced(session, _order("RELIANCE", OrderType.LIMIT, OrderSide.SELL, "5000"))
+        priced("RELIANCE", OrderType.LIMIT, OrderSide.SELL, "5000")
     with pytest.raises(ValueError, match="no stored price"):
-        _paper_priced(session, _order("NOPE123", OrderType.MARKET, OrderSide.BUY, None))
+        priced("NOPE123", OrderType.MARKET, OrderSide.BUY, None)
 
 
 def test_both_loopback_names_of_the_ui_are_allowed() -> None:
