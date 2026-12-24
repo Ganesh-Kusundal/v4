@@ -72,3 +72,27 @@ def test_no_stored_bars_keeps_the_requested_window(provider):
     series = provider.history(Equity.of("NSE", "NOSUCH"), Timeframe.D1, START, END)
     assert list(series.candles) == []
     assert (series.start, series.end) == (START, END)
+
+
+def test_a_renamed_symbol_is_one_series_in_time_order(tmp_path):
+    day = DAYS[0]
+    store = ParquetStorage(tmp_path)
+    rows = _minutes().head(375)
+    store.upsert(rows)
+    # After a rename one partition holds both names; the old one sorts later.
+    (path,) = tmp_path.rglob("*.parquet")
+    stored = pd.read_parquet(path)
+    morning = stored["timestamp"] < day + timedelta(hours=15, minutes=15)
+    stored.loc[morning, "symbol"] = "ICICIPRULI"
+    stored.to_parquet(path, index=False)
+    provider = ParquetMarketProvider(store=store)
+
+    minutes = provider.history(INST, Timeframe.M1, START, END).candles
+    assert [c.timestamp for c in minutes] == list(rows["timestamp"])
+
+    (bar,) = provider.history(INST, Timeframe.D1, START, END).candles
+    got = (bar.ohlc.open, bar.ohlc.high, bar.ohlc.low, bar.ohlc.close)
+    assert [float(p.value) for p in got] == pytest.approx(
+        [rows["open"].iloc[0], rows["high"].max(), rows["low"].min(), rows["close"].iloc[-1]]
+    )
+    assert bar.volume.value == int(rows["volume"].sum())

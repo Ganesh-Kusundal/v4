@@ -309,6 +309,8 @@ class ParquetMarketProvider:
                 start=start,
                 end=end,
             )
+        # A renamed symbol's partition holds both names, and ``read`` sorts by name.
+        df = df.assign(symbol=symbol).sort_values("timestamp", kind="stable")
         if timeframe == Timeframe.M1:
             candles = self._to_candles(instrument, df)
         else:
