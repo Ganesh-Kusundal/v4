@@ -365,6 +365,35 @@ describe("PriceChart", () => {
     });
   });
 
+  it("keeps a saved layout the library refused or lost indicators from, until the person replaces it", async () => {
+    const reports = [
+      { applied: false, reason: "state version 3 is newer than 2" },
+      // The saved VWAP is no longer in the catalogue.
+      { applied: true, chart: { indicators: 0 } },
+    ];
+    for (const report of reports) {
+      const { props, unmount } = await show({ layout: layout({ widget: saved }) });
+      const widget = widgets.at(-1)!;
+      widget.restoreState.mockReturnValue(report);
+      await load([100]);
+      screen.getByText("The saved version couldn't be read, so this is the default.");
+      expect(widget.chart.addIndicator).toHaveBeenCalledTimes(report.applied ? 0 : 2);
+
+      fireEvent.pointerDown(widget.host);
+      widget.emitChart("pan");
+      await act(() => new Promise((done) => setTimeout(done, 300)));
+      expect(props.onLayout).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: "Replace it" }));
+      expect(props.onLayout).toHaveBeenCalledOnce();
+      expect(screen.queryByRole("button", { name: "Replace it" })).toBeNull();
+      fireEvent.pointerDown(widget.host);
+      widget.emitChart("pan");
+      unmount();
+      expect(props.onLayout).toHaveBeenCalledTimes(2);
+    }
+  });
+
   it("reports an interval picked in the chart, not one the page set", async () => {
     const { props, update } = await show();
     await update({ interval: "1h" });

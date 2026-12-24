@@ -64,6 +64,8 @@ export function PriceChart(props: Props) {
   const [studies, setStudies] = useState<Study[]>([]);
   const [notice, setNotice] = useState<"noHistory" | "chartFailed" | null>(null);
   const [picking, setPicking] = useState(false);
+  /** Set while the saved layout did not come back whole: nothing is saved over it until the person calls this. */
+  const [replace, setReplace] = useState<(() => void) | null>(null);
   /** The stock's saved drawings could not be read yet: a new one would only end in a conflict with them. */
   const [locked, setLocked] = useState(false);
 
@@ -95,6 +97,7 @@ export function PriceChart(props: Props) {
       shown.current = layout.widget;
       touched.current = false;
       let restored = false;
+      let held = false;
       const restore = (bars: { time: unknown }[]) => {
         if (restored) return;
         const { widget: saved, shownAgainst: at } = layout;
@@ -107,8 +110,17 @@ export function PriceChart(props: Props) {
           const { drawings: _own, ...view } = sameView ? saved.chart : stripView(saved.chart);
           state = { ...saved, ...current, theme: now.current.dark ? ("dark" as const) : ("light" as const), chart: view };
         }
-        if (!state || !widget.restoreState(state).applied)
-          indicators.DEFAULT_INDICATORS.forEach((name) => widget.chart.addIndicator(name));
+        const report = state && widget.restoreState(state);
+        if (!report?.applied) indicators.DEFAULT_INDICATORS.forEach((name) => widget.chart.addIndicator(name));
+        // The library leaves out a study it no longer knows, and still says the state was applied.
+        const wanted = saved?.chart.indicators?.length ?? 0;
+        held = !!report && (!report.applied || (report.chart?.indicators ?? wanted) < wanted);
+        if (held)
+          setReplace(() => () => {
+            held = false;
+            setReplace(null);
+            save();
+          });
         restored = true;
       };
 
@@ -169,7 +181,7 @@ export function PriceChart(props: Props) {
       };
       const changed = () => {
         // Only what a person does is saved: the chart moves itself too, and two open tabs would then always conflict.
-        if (!restored || !touched.current) return;
+        if (!restored || held || !touched.current) return;
         clearTimeout(pending.current);
         pending.current = setTimeout(save, SAVE_DELAY_MS);
       };
@@ -219,6 +231,7 @@ export function PriceChart(props: Props) {
       gone = true;
       close();
       setChart(null);
+      setReplace(null);
     };
   }, [build, drawings]);
 
@@ -329,7 +342,7 @@ export function PriceChart(props: Props) {
           onPointerDownCapture={() => setPicking(false)}
           onClickCapture={openOurs}
         />
-        {(notice || failed.length > 0) && (
+        {(notice || replace || failed.length > 0) && (
           <div role="status" className="absolute end-2 top-12 z-40 grid gap-1 rounded-md border bg-background p-2 text-sm">
             {notice && (
               <div className="flex items-center gap-2">
@@ -339,6 +352,14 @@ export function PriceChart(props: Props) {
                     {t("workspace.retry")}
                   </button>
                 )}
+              </div>
+            )}
+            {replace && (
+              <div className="flex items-center gap-2">
+                <span>{t("workspace.unreadable")}</span>
+                <button type="button" className={BUTTON} onClick={replace}>
+                  {t("workspace.replaceIt")}
+                </button>
               </div>
             )}
             {chart &&
