@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import asyncio
 from decimal import Decimal
+from types import SimpleNamespace
 
-from tradex_domain.instruments import Equity
+from fastapi.testclient import TestClient
+from tradex_domain.instruments import Equity, Index
 from tradex_domain.market import Quote
 from tradex_domain.value_objects import Price, Quantity
+from tradex_interfaces.fastapi_app import create_app
 from tradex_interfaces.routes import market_data
+from tradex_interfaces.routes.deps import get_session
 
 
 class _Broker:
@@ -45,6 +49,68 @@ def test_search_handler_returns_metadata_dicts():
     ]
 
 
+def _search(query, *found):
+    session = SimpleNamespace(broker=SimpleNamespace(search=lambda _q: list(found)))
+    return asyncio.run(market_data.search_instruments(query, session))
+
+
+def test_search_lists_the_exact_symbol_first_and_at_most_50():
+    longer = [Equity.of("NSE", f"ITC{i:02d}") for i in range(60)]
+    found = _search(" itc ", *longer, Equity.of("NSE", "ITC"))
+    assert found[0].instrument_id == "NSE:ITC"
+    assert len(found) == 50
+
+
+def test_search_order_is_equity_then_nse_then_closest_name():
+    found = _search(
+        "itc",
+        Index.of("IDX", "ITC"),
+        Equity.of("BSE", "ITC"),
+        Equity.of("NSE", "XITC"),
+        Equity.of("NSE", "ITCHOTELS"),
+        Equity.of("NSE", "ITC"),
+    )
+    assert [r.instrument_id for r in found] == [
+        "NSE:ITC", "NSE:ITCHOTELS", "NSE:XITC", "BSE:ITC", "IDX:ITC",
+    ]
+
+
+def test_a_failed_search_is_an_error_not_an_empty_list():
+    def search(_q):
+        raise RuntimeError("no instrument master")
+
+    app = create_app()
+    app.dependency_overrides[get_session] = lambda: SimpleNamespace(
+        broker=SimpleNamespace(search=search)
+    )
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.get("/api/market/instruments?q=ITC")
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal"
+    assert "instrument master" not in response.text
+
+
+def _seed_calls(aggregator_state, bar_time):
+    from tradex_interfaces.routes.stream import _apply_bar_seed
+
+    calls = []
+    aggregator = SimpleNamespace(
+        **aggregator_state,
+        seed_last_closed=lambda bar: calls.append(("closed", bar.time)),
+        seed_current_bucket=lambda bar, provisional: calls.append(("current", bar.time)),
+    )
+    _apply_bar_seed(
+        aggregator, SimpleNamespace(time=bar_time - 60), SimpleNamespace(time=bar_time), True
+    )
+    return calls
+
+
+def test_bar_seed_skips_a_bar_that_already_closed():
+    closed = {"is_forming": False, "last_closed_time": 600}
+    assert _seed_calls(closed, 600) == []
+    assert _seed_calls(closed, 660) == [("closed", 600), ("current", 660)]
+
+
 def test_stream_module_imports():
     import tradex_interfaces.routes.stream as stream
 
@@ -52,10 +118,6 @@ def test_stream_module_imports():
 
 
 def test_batch_quotes_and_live_sync_status_routes():
-    from types import SimpleNamespace
-    from fastapi.testclient import TestClient
-    from tradex_interfaces.fastapi_app import create_app
-
     app = create_app()
     fake_quotes = SimpleNamespace(
         quotes=lambda ids, broker=None, max_age_seconds=4.0: {
@@ -99,10 +161,6 @@ def test_live_sync_status_response_defaults_new_fields():
 
 
 def test_quote_declares_change_pct():
-    from types import SimpleNamespace
-
-    from fastapi.testclient import TestClient
-    from tradex_interfaces.fastapi_app import create_app
     from tradex_interfaces.routes.surface import MarketQuote
     from tradex_market_data.quotes import quote_payload
 
@@ -119,9 +177,6 @@ def test_quote_declares_change_pct():
 
 
 def test_universe_lists_nifty50():
-    from fastapi.testclient import TestClient
-    from tradex_interfaces.fastapi_app import create_app
-
     client = TestClient(create_app())
     rows = client.get("/api/market/universe/nifty50").json()
     assert len(rows) == 50

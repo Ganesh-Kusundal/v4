@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import heapq
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
+from tradex_domain.enums import AssetClass
 from tradex_domain.universe import available_universes, load_universe
 
 from tradex_interfaces.contracts import (
@@ -34,11 +36,22 @@ async def search_instruments(
     q: str,
     session: Any | None = Depends(get_session),
 ) -> list[SearchResultItem]:
-    """Search instruments by query string."""
+    """The 50 best matches for ``q``, best first."""
     if session is None:
         return []
-    try:
-        results = await asyncio.to_thread(data_broker(session).search, q)
+
+    def search() -> list[SearchResultItem]:
+        wanted = q.strip().upper()
+
+        def rank(instrument: Any) -> tuple[bool, ...]:
+            symbol = instrument.symbol.upper()
+            return (
+                instrument.asset_class != AssetClass.EQUITY,
+                str(instrument.exchange) != "NSE",
+                symbol != wanted,
+                not symbol.startswith(wanted),
+            )
+
         return [
             SearchResultItem(
                 instrument_id=str(instrument.instrument_id),
@@ -46,10 +59,10 @@ async def search_instruments(
                 exchange=str(instrument.exchange),
                 asset_class=str(instrument.asset_class.value).lower(),
             )
-            for instrument in results
+            for instrument in heapq.nsmallest(50, data_broker(session).search(q), key=rank)
         ]
-    except Exception:
-        return []
+
+    return await asyncio.to_thread(search)
 
 
 @router.get(
