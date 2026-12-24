@@ -120,12 +120,13 @@ async def run_writer(
         if take_pending_resync is not None:
             resync = take_pending_resync()
             if resync is not None:
+                frame = stamp(resync)
+                if emit_snapshot is not None:  # before the send, which can be cancelled
+                    emit_snapshot()
                 try:
-                    await ws.send_json(stamp(resync))
+                    await ws.send_json(frame)
                 except Exception:
                     return
-                if emit_snapshot is not None:
-                    emit_snapshot()
                 continue
         batch: list[tuple[int, dict[str, Any]]] = []
         # Strict priority for anything already queued: control first.

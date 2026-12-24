@@ -444,7 +444,7 @@ async def _steps(n: int) -> None:
         await asyncio.sleep(0)
 
 
-def _start_writer(socket: _Socket):
+def _start_writer(socket: _Socket, **kwargs):
     lanes = {name: asyncio.Queue(maxsize=8) for name in ("ticks", "control", "barrier")}
     stamped: list[str] = []
 
@@ -453,7 +453,7 @@ def _start_writer(socket: _Socket):
         return payload
 
     task = asyncio.create_task(
-        run_writer(socket, **lanes, control_overflow=[False], stamp=_stamp)
+        run_writer(socket, **lanes, control_overflow=[False], stamp=_stamp, **kwargs)
     )
     return task, lanes, stamped
 
@@ -508,6 +508,21 @@ def test_cancel_never_puts_a_barrier_before_a_bar(steps: int) -> None:
     assert sorted(stamped + ticks + barrier) == ["bar1", "bar2", "stepped"]
     if "stepped" in stamped:
         assert stamped == ["bar1", "bar2", "stepped"]
+
+
+def test_cancel_during_a_blocked_resync_keeps_its_snapshot() -> None:
+    async def _run() -> tuple[list[str], list[str]]:
+        pending = [{"type": "resync_required"}]
+        task, lanes, stamped = _start_writer(
+            _Socket(blocked=True),
+            take_pending_resync=lambda: pending.pop() if pending else None,
+            emit_snapshot=lambda: lanes["barrier"].put_nowait({"type": "snapshot_complete"}),
+        )
+        await _steps(5)
+        await _stop(task)
+        return stamped, _queued(lanes["barrier"])
+
+    assert asyncio.run(_run()) == (["resync_required"], ["snapshot_complete"])
 
 
 def _publish_fill(bus: ReactiveBus, quantity: int) -> None:
