@@ -12,15 +12,16 @@ describe("StockHeader", () => {
   it("shows '—', never 0, for a price, change or ATR that is missing", () => {
     const { container } = render(<StockHeader symbol="NSE:TCS" quote={null} facts={null} />);
     expect(screen.getAllByText("—")).toHaveLength(3);
+    screen.getByText("Volume —× normal for this time");
     expect(container).toHaveTextContent("— – —");
     expect(container.textContent).not.toMatch(/0/);
   });
 
-  it("shows no volume figure for a stock whose last_date is not today", () => {
+  it("shows the volume label with a dash for a stock whose last_date is not today", () => {
     const { rerender } = render(
       <StockHeader symbol="NSE:TCS" quote={quote} facts={{ symbol: "TCS", last_date: "2020-01-01", pace_ratio: 3.2 }} />,
     );
-    expect(screen.queryByText(/normal for this time/)).toBeNull();
+    screen.getByText("Volume —× normal for this time");
     rerender(<StockHeader symbol="NSE:TCS" quote={quote} facts={{ symbol: "TCS", last_date: istDate(), pace_ratio: 3.2 }} />);
     screen.getByText("Volume 3.2× normal for this time");
   });
@@ -45,8 +46,11 @@ describe("StockHeader", () => {
     expect(screen.queryByText("-9.00%")).toBeNull();
   });
 
-  it("fills the day change from the screener until a quote arrives", () => {
-    render(<StockHeader symbol="NSE:TCS" quote={null} facts={{ symbol: "TCS", day_change_pct: -9 }} />);
+  it("fills the day change from today's screener row until a quote arrives, never from an older day", () => {
+    const facts = { symbol: "TCS", last_date: istDate(), day_change_pct: -9 };
+    const { rerender } = render(<StockHeader symbol="NSE:TCS" quote={null} facts={facts} />);
     screen.getByText("-9.00%");
+    rerender(<StockHeader symbol="NSE:TCS" quote={null} facts={{ ...facts, last_date: "2020-01-01" }} />);
+    expect(screen.queryByText("-9.00%")).toBeNull();
   });
 });

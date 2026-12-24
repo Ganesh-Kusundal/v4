@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import i18n from "@/i18n";
 import { istDate } from "@/hooks/useWorkspaceQuotes";
 import type { FactsState } from "@/hooks/useStockFacts";
 import { api } from "@/lib/api";
@@ -41,6 +42,69 @@ describe("StockList", () => {
   it("says when nothing is unusual", async () => {
     await setup([]);
     screen.getByText("Nothing unusual yet today");
+  });
+
+  it("dates the unusual list when none of its rows is from today", async () => {
+    await setup([], { unusual: { ...NONE, rows: [{ symbol: "A", last_date: "2020-01-03" }, { symbol: "B", last_date: "2020-01-02" }] } });
+    screen.getByText("As of 2020-01-03");
+    expect(screen.queryByText("Nothing unusual yet today")).toBeNull();
+  });
+
+  it("fills a watchlist row's change from today's unusual row only", async () => {
+    await setup(["NSE:TCS", "NSE:INFY"], {
+      unusual: {
+        ...NONE,
+        rows: [
+          { symbol: "TCS", last_date: istDate(), day_change_pct: -9 },
+          { symbol: "INFY", last_date: "2020-01-01", day_change_pct: 7 },
+        ],
+      },
+    });
+    expect(section("Watchlist").getByText("-9.00%")).toBeTruthy();
+    expect(screen.queryByText("+7.00%")).toBeNull();
+  });
+
+  it("aligns rows and search results to the start of the line, for right-to-left languages", async () => {
+    vi.spyOn(api, "searchInstruments").mockResolvedValue([
+      { instrument_id: "NSE:ITC", symbol: "ITC", exchange: "NSE", asset_class: "equity" },
+    ]);
+    await setup(["NSE:TCS"]);
+    await userEvent.click(screen.getByRole("button", { name: "Add a stock" }));
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search stocks" }), "itc");
+    for (const button of [await screen.findByRole("button", { name: "ITC" }), screen.getByRole("button", { name: /TCS.*—/ })]) {
+      expect(button).toHaveClass("text-start");
+    }
+  });
+
+  it("moves the focus to the neighbour's remove button, or to Add a stock, when a stock is removed", async () => {
+    await setup(["NSE:A", "NSE:B", "NSE:C"]);
+    const press = async (symbol: string) => {
+      screen.getByRole("button", { name: `Remove ${symbol}` }).focus();
+      await userEvent.keyboard("{Enter}");
+    };
+    await press("B");
+    expect(screen.getByRole("button", { name: "Remove C" })).toHaveFocus();
+    await press("C");
+    expect(screen.getByRole("button", { name: "Remove A" })).toHaveFocus();
+    await press("A");
+    expect(screen.getByRole("button", { name: "Add a stock" })).toHaveFocus();
+  });
+
+  it("says no match only for a finished search that found nothing", async () => {
+    let answer: (found: []) => void = () => {};
+    const search = vi.spyOn(api, "searchInstruments").mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await setup([]);
+    await userEvent.click(screen.getByRole("button", { name: "Add a stock" }));
+    const box = screen.getByRole("searchbox", { name: "Search stocks" });
+    expect(screen.queryByRole("status")).toBeNull();
+    await userEvent.type(box, "z");
+    expect(screen.queryByRole("status")).toBeNull();
+    await act(async () => answer([]));
+    expect(screen.getByRole("status")).toHaveTextContent(i18n.t("workspace.noMatch"));
+    search.mockRejectedValue(new Error("down"));
+    await userEvent.type(box, "z");
+    await screen.findByText("Couldn't load this list");
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("offers Try again when the unusual list fails", async () => {
@@ -94,9 +158,10 @@ describe("StockList", () => {
     expect(screen.getByText("Held").closest("button")).toHaveTextContent("INFY");
   });
 
-  it("accepts no watchlist edits while it is loading", () => {
+  it("accepts no watchlist edits while it is loading, and says it is loading", () => {
     const watchlist = new SavedDocument<WatchlistDoc>("workspace:watchlist", parseWatchlist, { v: 1, symbols: [] });
     render(<StockList selected="" onSelect={() => {}} watchlist={watchlist} held={new Set()} unusual={NONE} quotes={{}} />);
     expect(screen.queryByRole("button", { name: "Add a stock" })).toBeNull();
+    screen.getByText("Loading…");
   });
 });

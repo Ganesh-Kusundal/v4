@@ -22,6 +22,14 @@ function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
   rows[at + step]?.focus();
 }
 
+// Called before the row goes, so the focus is not dropped with it.
+function focusBeside(button: HTMLButtonElement) {
+  const li = button.closest("li")!;
+  const near = li.nextElementSibling ?? li.previousElementSibling;
+  const next = near ? near.querySelector<HTMLButtonElement>("button:last-child") : li.parentElement!.nextElementSibling?.querySelector("button");
+  next?.focus();
+}
+
 export function StockList({
   selected,
   onSelect,
@@ -66,22 +74,20 @@ export function StockList({
   };
 
   const today = istDate();
-  const unusualIds = unusual.rows
-    .filter((row) => row.last_date === today)
-    .slice(0, 10)
-    .map((row) => `NSE:${row.symbol}`);
+  const todays = unusual.rows.filter((row) => row.last_date === today);
+  const unusualIds = todays.slice(0, 10).map((row) => `NSE:${row.symbol}`);
 
   const row = (id: string, removable: boolean) => {
     const symbol = id.replace(/^NSE:/, "");
     const quote = quotes[id];
-    const change = quote ? quote.changePct : unusual.rows.find((r) => r.symbol === symbol)?.day_change_pct;
+    const change = quote ? quote.changePct : todays.find((r) => r.symbol === symbol)?.day_change_pct;
     return (
       <li key={id} className="flex items-center gap-1">
         <button
           type="button"
           data-row
           aria-current={id === selected || undefined}
-          className="flex min-w-0 flex-1 items-baseline gap-2 rounded-md px-2 py-1 text-left text-sm aria-[current]:bg-muted"
+          className="flex min-w-0 flex-1 items-baseline gap-2 rounded-md px-2 py-1 text-start text-sm aria-[current]:bg-muted"
           onClick={() => onSelect(id)}
         >
           <span className="flex-1 truncate font-medium">{symbol}</span>
@@ -90,7 +96,15 @@ export function StockList({
           <span className="tabular-nums">{formatChange(change)}</span>
         </button>
         {removable && (
-          <button type="button" className={BUTTON} aria-label={t("workspace.remove", { symbol })} onClick={() => remove(id)}>
+          <button
+            type="button"
+            className={BUTTON}
+            aria-label={t("workspace.remove", { symbol })}
+            onClick={(event) => {
+              focusBeside(event.currentTarget);
+              remove(id);
+            }}
+          >
             ×
           </button>
         )}
@@ -110,13 +124,21 @@ export function StockList({
             </button>
           </div>
         )}
-        {unusual.status === "ready" && unusualIds.length === 0 && <p className="text-sm">{t("workspace.unusualEmpty")}</p>}
+        {unusual.status === "ready" && unusualIds.length === 0 && (
+          <p className="text-sm">
+            {/* Rows come newest day first: none from today means the lake has no data for today yet. */}
+            {unusual.rows.length > 0
+              ? t("runDetail.positions.asOf", { date: unusual.rows[0].last_date })
+              : t("workspace.unusualEmpty")}
+          </p>
+        )}
         <ul>{unusualIds.map((id) => row(id, false))}</ul>
       </section>
 
       <section aria-label={t("workspace.watchlist")}>
         <h2 className="text-sm font-semibold">{t("workspace.watchlist")}</h2>
         <SavedNotice document={watchlist} />
+        {status === "loading" && <p className="text-sm">{t("settings.loading")}</p>}
         {status !== "loading" && (
           <>
             <ul>{value.symbols.map((id) => row(id, true))}</ul>
@@ -143,25 +165,24 @@ export function StockList({
 function AddStock({ onAdd }: { onAdd(id: string): void }) {
   const { t } = useTranslation();
   const [text, setText] = useState("");
-  const [matches, setMatches] = useState<InstrumentMatch[]>([]);
-  const [failed, setFailed] = useState(false);
+  // `matches` is null when the search failed.
+  const [found, setFound] = useState<{ query: string; matches: InstrumentMatch[] | null }>({ query: "", matches: [] });
+  const query = text.trim();
+  // An answer to other text is never shown, so "no match" can't appear before the search ends.
+  const current = query !== "" && found.query === query ? found : null;
 
   useEffect(() => {
-    setMatches([]);
-    setFailed(false);
-    if (!text.trim()) return;
+    if (!query) return;
     const request = new AbortController();
-    api.searchInstruments(text.trim(), request.signal).then(
-      (found) => {
-        if (request.signal.aborted) return;
-        setMatches(found.filter((m) => m.exchange === "NSE" && m.asset_class === "equity"));
-      },
-      () => {
-        if (!request.signal.aborted) setFailed(true);
-      },
+    const finish = (matches: InstrumentMatch[] | null) => {
+      if (!request.signal.aborted) setFound({ query, matches });
+    };
+    api.searchInstruments(query, request.signal).then(
+      (all) => finish(all.filter((m) => m.exchange === "NSE" && m.asset_class === "equity")),
+      () => finish(null),
     );
     return () => request.abort();
-  }, [text]);
+  }, [query]);
 
   return (
     <div className="mt-1">
@@ -174,11 +195,12 @@ function AddStock({ onAdd }: { onAdd(id: string): void }) {
         value={text}
         onChange={(event) => setText(event.target.value)}
       />
-      {failed && <p role="alert" className="text-sm">{t("workspace.listFailed")}</p>}
+      {current?.matches === null && <p role="alert" className="text-sm">{t("workspace.listFailed")}</p>}
+      {current?.matches?.length === 0 && <p role="status" className="text-sm">{t("workspace.noMatch")}</p>}
       <ul>
-        {matches.map((match) => (
+        {current?.matches?.map((match) => (
           <li key={match.instrument_id}>
-            <button type="button" className="w-full px-2 py-1 text-left text-sm" onClick={() => onAdd(match.instrument_id)}>
+            <button type="button" className="w-full px-2 py-1 text-start text-sm" onClick={() => onAdd(match.instrument_id)}>
               {match.symbol}
             </button>
           </li>

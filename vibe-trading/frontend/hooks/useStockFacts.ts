@@ -33,7 +33,8 @@ export function useStockFacts(request: { symbols: string[] } | { unusual: 10 }):
 
   useEffect(() => void load(), [load]);
   useSmartPolling(async () => {
-    if (isNseMarketHours()) await load();
+    // A failed read is tried again at any hour; the header has no retry of its own.
+    if (isNseMarketHours() || (loaded.key === key && loaded.status === "failed")) await load();
   }, REFRESH_MS);
 
   const retry = () => {
