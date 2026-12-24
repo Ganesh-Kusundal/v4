@@ -25,7 +25,7 @@ export class SavedDocument<T> {
     this.parse = parse;
     this.fallback = fallback;
     this.state = { status: "loading", value: fallback };
-    // Never removed: a page holds a handful of documents, and a clean one ignores it.
+    // Never removed: one for the layout, the watchlist and each stock viewed, and a clean one ignores it.
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") void this.flush();
     });

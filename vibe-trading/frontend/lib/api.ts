@@ -44,6 +44,7 @@ export { ApiError, AUTH_REQUIRED_MESSAGE, isAuthRequiredError };
 type S = Schemas;
 
 export type InstrumentMatch = S["SearchResultItem"];
+export type StockFacts = S["LakeIntradayScreenerRow"];
 
 /* ------------------------------------------------------------------ views */
 
@@ -1040,6 +1041,27 @@ export const api = {
     }),
   searchInstruments: (q: string, signal?: AbortSignal) =>
     getJson<InstrumentMatch[]>(`/api/market/instruments${qs({ q })}`, { signal }),
+
+  getUniverse: (name: string, signal?: AbortSignal) =>
+    getJson<InstrumentMatch[]>(`/api/market/universe/${encodeURIComponent(name)}`, { signal }),
+
+  getStockFacts: async (
+    body: { symbols?: string[]; order_by?: "rank" | "pace"; limit?: number },
+    signal?: AbortSignal,
+  ): Promise<StockFacts[]> => {
+    try {
+      const response = await postJson<S["LakeIntradayScreenerResponse"]>(
+        "/api/lake/intraday-screener",
+        { symbols: body.symbols, order_by: body.order_by ?? "rank", limit: body.limit },
+        { signal },
+      );
+      return response.rows;
+    } catch (error) {
+      // A 404 here means that the lake holds none of the named stocks.
+      if (error instanceof ApiError && error.status === 404) return [];
+      throw error;
+    }
+  },
 
   getMarketOverview: (
     range: MarketOverviewRange = "3M",

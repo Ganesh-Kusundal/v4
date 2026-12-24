@@ -136,4 +136,27 @@ describe("saved workspace and instrument search", () => {
     await expect(api.searchInstruments("M&M")).resolves.toEqual(rows);
     expect(fetchMock.mock.calls[0][0]).toBe("/api/market/instruments?q=M%26M");
   });
+
+  it("reads a universe's stocks", async () => {
+    const rows = [{ instrument_id: "NSE:M&M", symbol: "M&M", exchange: "NSE", asset_class: "equity" }];
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(rows));
+    vi.stubGlobal("fetch", fetchMock);
+    const { api } = await loadApiModule();
+    await expect(api.getUniverse("nifty500")).resolves.toEqual(rows);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/market/universe/nifty500");
+  });
+
+  it("asks the screener for facts on the named stocks, and reads 'none stored' as no facts", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ rows: [{ symbol: "INFY" }] }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false, error: "no_matching_existing_symbols" }), { status: 404 }))
+      .mockResolvedValueOnce(new Response("{}", { status: 500 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { api } = await loadApiModule();
+    await expect(api.getStockFacts({ symbols: ["INFY"] })).resolves.toEqual([{ symbol: "INFY" }]);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/lake/intraday-screener");
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ symbols: ["INFY"], order_by: "rank" });
+    await expect(api.getStockFacts({ symbols: ["NOPE"] })).resolves.toEqual([]);
+    await expect(api.getStockFacts({ order_by: "pace", limit: 20 })).rejects.toMatchObject({ status: 500 });
+  });
 });
