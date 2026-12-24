@@ -11,12 +11,12 @@ vi.mock("@/hooks/useLiveQuotes", () => ({ useLiveQuotes: () => ({ ...stream, las
 const IDS = ["NSE:RELIANCE"];
 const at = (iso: string) => new Date(iso).getTime();
 
-function batch(ts: number, ltp = 100) {
+function batch(ts: number | null, ltp = 100) {
   return vi.spyOn(api, "getBatchQuotes").mockResolvedValue({
     quotes: { "NSE:RELIANCE": { instrument: "NSE:RELIANCE", ltp, change_pct: 1.5, ts } },
     errors: {},
     count: 1,
-    ts,
+    ts: ts ?? 0,
   });
 }
 
@@ -79,6 +79,7 @@ describe("useWorkspaceQuotes", () => {
     await pass(0);
     expect(holiday.result.current).toMatchObject({ state: "closed", asOf: close });
   });
+
   it("tries again after a failed or partial read at 18:00, and stops once one succeeds", async () => {
     vi.setSystemTime(new Date("2026-12-24T18:00:00+05:30"));
     const close = at("2026-12-24T15:29:00+05:30");
@@ -118,6 +119,91 @@ describe("useWorkspaceQuotes", () => {
     expect(result.current.quotes["NSE:RELIANCE"].ltp).toBe(105);
     await pass(120_000);
     expect(again).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads nothing when only the order of the list changes", async () => {
+    const get = batch(at("2026-12-24T10:59:00+05:30"));
+    const { rerender } = renderHook(({ ids }) => useWorkspaceQuotes(ids), {
+      initialProps: { ids: ["NSE:RELIANCE", "NSE:TCS"] },
+    });
+    await pass(0);
+    rerender({ ids: ["NSE:TCS", "NSE:RELIANCE"] });
+    await pass(0);
+    expect(get).toHaveBeenCalledTimes(1);
+    rerender({ ids: ["NSE:TCS", "NSE:RELIANCE", "NSE:INFY"] });
+    await pass(0);
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it("after the close, takes a read with quotes and only unknown instruments as good", async () => {
+    vi.setSystemTime(new Date("2026-12-24T18:00:00+05:30"));
+    const close = at("2026-12-24T15:29:00+05:30");
+    const quotes = { "NSE:RELIANCE": { instrument: "NSE:RELIANCE", ltp: 100, ts: close } };
+    const get = batch(close);
+    get.mockResolvedValueOnce({ quotes, errors: { "NSE:GONE": { code: "timeout" } }, count: 1, ts: close });
+    get.mockResolvedValue({ quotes, errors: { "NSE:GONE": { code: "instrument_not_found" } }, count: 1, ts: close });
+    renderHook(() => useWorkspaceQuotes(["NSE:RELIANCE", "NSE:GONE"]));
+    await pass(200_000);
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it("never shows the old price of a stock that was removed and added again", async () => {
+    const time = at("2026-12-24T10:59:00+05:30");
+    let answerLate: () => void = () => {};
+    const get = batch(time);
+    const { result, rerender } = renderHook(({ ids }) => useWorkspaceQuotes(ids), { initialProps: { ids: IDS } });
+    await pass(0);
+    expect(result.current.quotes["NSE:RELIANCE"].ltp).toBe(100);
+
+    // One read is still on its way when the stock leaves the list.
+    get.mockImplementationOnce(() => new Promise((resolve) => (answerLate = () =>
+      resolve({ quotes: { "NSE:RELIANCE": { instrument: "NSE:RELIANCE", ltp: 100, ts: time } }, errors: {}, count: 1, ts: time }))));
+    rerender({ ids: [...IDS, "NSE:INFY"] });
+    get.mockRejectedValue(new Error("down"));
+    rerender({ ids: ["NSE:TCS"] });
+    await act(async () => answerLate());
+    rerender({ ids: IDS });
+    await pass(0);
+    expect(result.current.quotes["NSE:RELIANCE"]).toBeUndefined();
+  });
+
+  describe("with quotes that have no time", () => {
+    const send = (rerender: () => void, ltp: number) => {
+      stream.quotes = { "NSE:RELIANCE": { instrument: "NSE:RELIANCE", ltp } };
+      rerender();
+    };
+
+    it("does not say live for the snapshot sent on subscribe, but does for a real new price", async () => {
+      batch(null);
+      const { result, rerender } = renderHook(() => useWorkspaceQuotes(IDS));
+      await pass(0);
+      send(rerender, 100);
+      send(rerender, 100); // the snapshot again, after a reconnect
+      expect(result.current).toMatchObject({ state: "none", asOf: null });
+      send(rerender, 100.5);
+      expect(result.current).toMatchObject({ state: "live", asOf: Date.now() });
+    });
+
+    it("does not take the next day's snapshot for a new price", async () => {
+      batch(null);
+      const { result, rerender } = renderHook(() => useWorkspaceQuotes(IDS));
+      await pass(0);
+      send(rerender, 100);
+      vi.setSystemTime(new Date("2026-12-25T11:00:00+05:30")); // a Friday holiday
+      send(rerender, 101);
+      expect(result.current).toMatchObject({ state: "none", asOf: null });
+    });
+
+    it("says closed after the close and delayed while the stream is down, with no time", async () => {
+      stream.status = "reconnecting";
+      batch(null);
+      const { result } = renderHook(() => useWorkspaceQuotes(IDS));
+      await pass(0);
+      expect(result.current).toMatchObject({ state: "delayed", asOf: null });
+      vi.setSystemTime(new Date("2026-12-24T18:00:00+05:30"));
+      await pass(60_000);
+      expect(result.current).toMatchObject({ state: "closed", asOf: null });
+    });
   });
 });
 

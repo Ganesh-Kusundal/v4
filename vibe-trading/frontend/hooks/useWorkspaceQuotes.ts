@@ -21,7 +21,7 @@ const DOWN_POLL_MS = 5_000;
 // Stream frames carry no change %, so it is read again while live to keep it beside a moving price.
 const LIVE_REFRESH_MS = 30_000;
 
-/** Stream prices over batch quotes, whichever arrived last. `asOf` is epoch milliseconds. */
+/** Stream prices over batch quotes, whichever arrived last. `asOf` is epoch milliseconds, null when unknown. */
 export function useWorkspaceQuotes(instruments: string[]): {
   quotes: Record<string, LiveQuote>;
   state: PriceState;
@@ -31,35 +31,48 @@ export function useWorkspaceQuotes(instruments: string[]): {
   const [quotes, setQuotes] = useState<Record<string, LiveQuote>>({});
   const [tickAt, setTickAt] = useState<number | null>(null);
   const [, setMinute] = useState(0);
+  // The IST day on which a stream price was last seen to change, during the session.
+  const [movedOn, setMovedOn] = useState<string | null>(null);
   const seen = useRef<Record<string, LiveQuote>>({});
+  const heard = useRef<Record<string, { day: string; ltp: number }>>({});
   const readAt = useRef(0);
   const succeeded = useRef({ key: "", at: 0 });
-  const key = instruments.join("|");
+  // Sorted: the same stocks in another order are the same read.
+  const key = [...instruments].sort().join("|");
+  const wanted = useRef(instruments);
 
   const read = async () => {
     if (instruments.length === 0) return;
     const started = Date.now();
     readAt.current = started;
     const response = await api.getBatchQuotes(instruments);
-    if (Object.keys(response.errors).length === 0) succeeded.current = { key, at: started };
+    // Asking again does not help a stock the server does not know.
+    const complete = Object.values(response.errors).every(({ code }) => code === "instrument_not_found");
+    if (complete && Object.keys(response.quotes).length > 0) succeeded.current = { key, at: started };
     setQuotes((previous) => {
       const next = { ...previous };
       for (const [instrument, raw] of Object.entries(response.quotes)) {
         const quote = quoteFromPayload({ instrument, ...raw });
-        if (quote) next[quote.instrument] = quote;
+        // The stock may have left the list while the read was on its way.
+        if (quote && wanted.current.includes(quote.instrument)) next[quote.instrument] = quote;
       }
       return next;
     });
   };
 
   useEffect(() => {
+    wanted.current = instruments;
+    // A stock that comes back later must not show the price it left with.
+    setQuotes((previous) => Object.fromEntries(Object.entries(previous).filter(([id]) => instruments.includes(id))));
     // A failed read leaves the old time on screen; the poll tries again.
     void read().catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
   useEffect(() => {
-    const fresh = Object.values(streamed).filter((quote) => seen.current[quote.instrument] !== quote);
+    const fresh = Object.values(streamed).filter(
+      (quote) => seen.current[quote.instrument] !== quote && wanted.current.includes(quote.instrument),
+    );
     seen.current = streamed;
     if (fresh.length === 0) return;
     setQuotes((previous) => {
@@ -70,8 +83,17 @@ export function useWorkspaceQuotes(instruments: string[]): {
       }
       return next;
     });
+    const day = istDate();
+    let moved = false;
+    for (const { instrument, ltp } of fresh) {
+      const last = heard.current[instrument];
+      if (last?.day === day && last.ltp !== ltp) moved = true;
+      heard.current[instrument] = { day, ltp };
+    }
     // The snapshot on subscribe repeats the last price after the close; that is not a new price.
-    if (isNseMarketHours()) setTickAt(Date.now());
+    if (!isNseMarketHours()) return;
+    setTickAt(Date.now());
+    if (moved) setMovedOn(day);
   }, [streamed]);
 
   useSmartPolling(async () => {
@@ -84,15 +106,18 @@ export function useWorkspaceQuotes(instruments: string[]): {
     await read();
   }, DOWN_POLL_MS);
 
-  const times = instruments.map((id) => quotes[id]?.ts).filter((ts): ts is number => ts !== undefined);
+  const times = instruments.map((id) => quotes[id]?.ts).filter((ts): ts is number => ts != null);
   const batchAt = times.length ? Math.max(...times) : null;
   // Stream frames have no time of their own. On a holiday the quoted time is an earlier day's, and wins.
-  const tradedToday = batchAt === null || istDate(batchAt) === istDate();
+  // With no quoted time, only a price that changed today shows that the market is open.
+  const tradedToday = (batchAt === null ? movedOn : istDate(batchAt)) === istDate();
   const asOf = tradedToday && tickAt !== null ? Math.max(batchAt ?? tickAt, tickAt) : batchAt;
 
   let state: PriceState = status === "live" ? "live" : "delayed";
-  if (asOf === null) state = "none";
-  else if (!isNseMarketHours() || istDate(asOf) < istDate()) state = "closed";
+  if (!instruments.some((id) => quotes[id])) state = "none";
+  else if (!isNseMarketHours() || (asOf !== null && istDate(asOf) < istDate())) state = "closed";
+  // Never "live" without a time.
+  else if (asOf === null && state === "live") state = "none";
 
   return { quotes, state, asOf };
 }
