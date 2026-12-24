@@ -15,6 +15,29 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 
+def _lake_frame(candles):
+    """The rows ``ParquetStorage.read`` would return for *candles*."""
+    import pandas as pd
+    from tradex_market_data.parquet_storage import _BASE_COLUMNS
+
+    rows = [
+        {
+            "symbol": c.instrument.symbol,
+            "exchange": "NSE",
+            "kind": "equity",
+            "timeframe": "1m",
+            "timestamp": c.timestamp,
+            "open": float(c.ohlc.open.value),
+            "high": float(c.ohlc.high.value),
+            "low": float(c.ohlc.low.value),
+            "close": float(c.ohlc.close.value),
+            "volume": int(c.volume.value),
+        }
+        for c in candles
+    ]
+    return pd.DataFrame(rows, columns=_BASE_COLUMNS)
+
+
 class _OID:
     def __init__(self, value: str) -> None:
         self.value = value
@@ -89,7 +112,6 @@ def _fake_session():
 
 def _install_replay_dataset(monkeypatch) -> None:
     """Same fake-datalake seam as trading/tests/interface/test_ws_bars_replay.py."""
-    import tradex_domain
     import tradex_market_data.parquet_storage as parquet_storage
     from tradex_domain.enums import Timeframe
     from tradex_domain.instruments import Equity
@@ -124,25 +146,17 @@ def _install_replay_dataset(monkeypatch) -> None:
         ),
     ]
 
-    class _DataFrame:
-        empty = False
-
     class _FakeStore:
         def __init__(self, _base_path, **_kwargs) -> None:
             pass
 
         def read(self, *_args, **_kwargs):
-            return _DataFrame()
+            return _lake_frame(candles)
 
         def date_range(self, _symbol):
             return None
 
     monkeypatch.setattr(parquet_storage, "ParquetStorage", _FakeStore)
-    monkeypatch.setattr(
-        tradex_domain,
-        "candles_from_dataframe",
-        lambda *_a, **_k: candles,
-    )
 
 
 def _receive_until(ws, wanted: str, timeout: float = 5.0) -> dict:

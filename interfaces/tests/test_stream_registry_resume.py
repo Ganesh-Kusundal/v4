@@ -39,6 +39,29 @@ from tradex_reactive.bus import ReactiveBus
 # ---------------------------------------------------------------------------
 
 
+def _lake_frame(candles):
+    """The rows ``ParquetStorage.read`` would return for *candles*."""
+    import pandas as pd
+    from tradex_market_data.parquet_storage import _BASE_COLUMNS
+
+    rows = [
+        {
+            "symbol": c.instrument.symbol,
+            "exchange": "NSE",
+            "kind": "equity",
+            "timeframe": "1m",
+            "timestamp": c.timestamp,
+            "open": float(c.ohlc.open.value),
+            "high": float(c.ohlc.high.value),
+            "low": float(c.ohlc.low.value),
+            "close": float(c.ohlc.close.value),
+            "volume": int(c.volume.value),
+        }
+        for c in candles
+    ]
+    return pd.DataFrame(rows, columns=_BASE_COLUMNS)
+
+
 def _quote_frame(iid: str = "NSE:RELIANCE", ltp: str = "100") -> dict:
     return {"type": "quote", "instrument": iid, "ltp": ltp, "bid": None, "ask": None}
 
@@ -738,7 +761,6 @@ def test_replaced_session_does_not_stop_the_new_replay(attached: str, monkeypatc
 
 
 def test_replay_and_live_streams_validate_against_one_schema(monkeypatch) -> None:
-    import tradex_domain
     import tradex_market_data.parquet_storage as parquet_storage
     from tradex_domain.enums import Timeframe
     from tradex_domain.instruments import Equity
@@ -773,23 +795,17 @@ def test_replay_and_live_streams_validate_against_one_schema(monkeypatch) -> Non
         ),
     ]
 
-    class _DataFrame:
-        empty = False
-
     class _FakeStore:
         def __init__(self, _base_path, **_kw) -> None:
             pass
 
         def read(self, *_a, **_k):
-            return _DataFrame()
+            return _lake_frame(candles)
 
         def date_range(self, _symbol):
             return None
 
     monkeypatch.setattr(parquet_storage, "ParquetStorage", _FakeStore)
-    monkeypatch.setattr(
-        tradex_domain, "candles_from_dataframe", lambda *_a, **_k: candles
-    )
 
     app, bus = _bus_app()
     with TestClient(app) as client:

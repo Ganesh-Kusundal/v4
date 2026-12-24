@@ -22,6 +22,29 @@ from trading.tests.risk_support import app_config  # noqa: E402
 # Health endpoints
 # ---------------------------------------------------------------------------
 
+def _lake_frame(candles):
+    """The rows ``ParquetStorage.read`` would return for *candles*."""
+    import pandas as pd
+    from tradex_market_data.parquet_storage import _BASE_COLUMNS
+
+    rows = [
+        {
+            "symbol": c.instrument.symbol,
+            "exchange": "NSE",
+            "kind": "equity",
+            "timeframe": "1m",
+            "timestamp": c.timestamp,
+            "open": float(c.ohlc.open.value),
+            "high": float(c.ohlc.high.value),
+            "low": float(c.ohlc.low.value),
+            "close": float(c.ohlc.close.value),
+            "volume": int(c.volume.value),
+        }
+        for c in candles
+    ]
+    return pd.DataFrame(rows, columns=_BASE_COLUMNS)
+
+
 def test_health():
     app = create_app()
     client = TestClient(app)
@@ -629,7 +652,6 @@ def test_post_order_not_blocked_by_active_replay_run(monkeypatch):
     from datetime import UTC, datetime, timedelta
     from decimal import Decimal
 
-    import tradex_domain
     import tradex_market_data.parquet_storage as parquet_storage
     from tradex_domain.enums import Timeframe
 
@@ -655,23 +677,17 @@ def test_post_order_not_blocked_by_active_replay_run(monkeypatch):
         for i in range(5)
     ]
 
-    class _Frame:
-        empty = False
-
     class _Store:
         def __init__(self, _base_path, **_kwargs):
             pass
 
         def read(self, *_args, **_kwargs):
-            return _Frame()
+            return _lake_frame(_candles)
 
         def date_range(self, _symbol):
             return (_candles[0].timestamp, _candles[-1].timestamp)
 
     monkeypatch.setattr(parquet_storage, "ParquetStorage", _Store)
-    monkeypatch.setattr(
-        tradex_domain, "candles_from_dataframe", lambda *_a, **_k: list(_candles)
-    )
 
     session = TradingSession.paper(config=_CFG)
     # W1A fail-closed cash/risk pricing needs a cache quote (INT wave-1

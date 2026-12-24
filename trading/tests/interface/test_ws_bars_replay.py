@@ -19,6 +19,29 @@ from tradex_interfaces.fastapi_app import create_app  # noqa: E402
 from tradex_reactive.bus import ReactiveBus  # noqa: E402
 
 
+def _lake_frame(candles):
+    """The rows ``ParquetStorage.read`` would return for *candles*."""
+    import pandas as pd
+    from tradex_market_data.parquet_storage import _BASE_COLUMNS
+
+    rows = [
+        {
+            "symbol": c.instrument.symbol,
+            "exchange": "NSE",
+            "kind": "equity",
+            "timeframe": "1m",
+            "timestamp": c.timestamp,
+            "open": float(c.ohlc.open.value),
+            "high": float(c.ohlc.high.value),
+            "low": float(c.ohlc.low.value),
+            "close": float(c.ohlc.close.value),
+            "volume": int(c.volume.value),
+        }
+        for c in candles
+    ]
+    return pd.DataFrame(rows, columns=_BASE_COLUMNS)
+
+
 def _app() -> object:
     bus = ReactiveBus()
     session = MagicMock()
@@ -379,7 +402,6 @@ class TestReplayControl:
         from decimal import Decimal
         from zoneinfo import ZoneInfo
 
-        import tradex_domain
         import tradex_market_data.parquet_storage as parquet_storage
         from tradex_domain.enums import Timeframe
         from tradex_domain.instruments import Equity
@@ -416,26 +438,17 @@ class TestReplayControl:
             ),
         ]
 
-        class _DataFrame:
-            empty = False
-
         class _FakeStore:
             def __init__(self, _base_path, **_kwargs) -> None:
                 pass
 
             def read(self, *_args, **_kwargs):
-                return _DataFrame()
+                return _lake_frame(candles)
 
             def date_range(self, _symbol):
                 return None
 
-        def _candles_from_dataframe(_instrument, _frame, **_kwargs):
-            return candles
-
         monkeypatch.setattr(parquet_storage, "ParquetStorage", _FakeStore)
-        monkeypatch.setattr(
-            tradex_domain, "candles_from_dataframe", _candles_from_dataframe
-        )
 
         client = TestClient(_app())
         with client.websocket_connect("/api/stream") as ws:
@@ -508,9 +521,7 @@ class TestReplayControl:
         class _BadStore:
             def __init__(self, _base_path, **_kwargs) -> None: pass
             def read(self, *_args, **_kwargs):
-                class _Df:
-                    empty = True
-                return _Df()
+                return _lake_frame([])
             def date_range(self, _symbol):
                 return None
 
@@ -538,7 +549,6 @@ class TestReplayControl:
         from datetime import datetime
         from decimal import Decimal
 
-        import tradex_domain
         import tradex_market_data.parquet_storage as parquet_storage
         from tradex_domain.enums import Timeframe
         from tradex_domain.instruments import Equity
@@ -558,19 +568,12 @@ class TestReplayControl:
             timestamp=datetime(2026, 1, 5, 9, 15),
         )
 
-        class _DataFrame:
-            empty = False
-
         class _FakeStore:
             def __init__(self, _base_path, **_kwargs) -> None: pass
-            def read(self, *_args, **_kwargs): return _DataFrame()
+            def read(self, *_args, **_kwargs): return _lake_frame([_candle])
             def date_range(self, _symbol): return None
 
         monkeypatch.setattr(parquet_storage, "ParquetStorage", _FakeStore)
-        monkeypatch.setattr(
-            tradex_domain, "candles_from_dataframe",
-            lambda *_a, **_k: [_candle],
-        )
 
         client = TestClient(_app())
         with client.websocket_connect("/api/stream") as ws:
@@ -652,7 +655,6 @@ class TestReplayControl:
         from decimal import Decimal
         from zoneinfo import ZoneInfo
 
-        import tradex_domain
         import tradex_market_data.parquet_storage as parquet_storage
         from tradex_domain.enums import Timeframe
         from tradex_domain.instruments import Equity
@@ -672,19 +674,12 @@ class TestReplayControl:
             timestamp=datetime(2026, 1, 5, 9, 15),
         )
 
-        class _DataFrame:
-            empty = False
-
         class _FakeStore:
             def __init__(self, _base_path, **_kwargs) -> None: pass
-            def read(self, *_args, **_kwargs): return _DataFrame()
+            def read(self, *_args, **_kwargs): return _lake_frame([_candle])
             def date_range(self, _symbol): return None
 
         monkeypatch.setattr(parquet_storage, "ParquetStorage", _FakeStore)
-        monkeypatch.setattr(
-            tradex_domain, "candles_from_dataframe",
-            lambda *_a, **_k: [_candle],
-        )
 
         bus = ReactiveBus()
         session = MagicMock()
@@ -794,28 +789,19 @@ class TestReplayCursorContract:
 
     @staticmethod
     def _patch_lake(monkeypatch, candles):
-        import tradex_domain
         import tradex_market_data.parquet_storage as parquet_storage
-
-        class _DataFrame:
-            empty = False
 
         class _FakeStore:
             def __init__(self, _base_path, **_kwargs) -> None:
                 pass
 
             def read(self, *_args, **_kwargs):
-                return _DataFrame()
+                return _lake_frame(candles)
 
             def date_range(self, _symbol):
                 return None
 
         monkeypatch.setattr(parquet_storage, "ParquetStorage", _FakeStore)
-        monkeypatch.setattr(
-            tradex_domain,
-            "candles_from_dataframe",
-            lambda *_a, **_k: list(candles),
-        )
 
     def test_subscribe_bars_accepts_daily_D_alias(self):
         with TestClient(_app()).websocket_connect("/api/stream") as ws:
@@ -1011,22 +997,18 @@ class _ReplayFixture:
         self._patch_lake(monkeypatch)
 
     def _patch_lake(self, monkeypatch):
-        import tradex_domain
         import tradex_market_data.parquet_storage as parquet_storage
         from tradex_market_data.market_provider import ParquetMarketProvider
 
         candles = self.candles
         provider_error = self.provider_error
 
-        class _Frame:
-            empty = not candles
-
         class _Store:
             def __init__(self, _base_path, **_kwargs):
                 pass
 
             def read(self, *_args, **_kwargs):
-                return _Frame()
+                return _lake_frame(candles)
 
             def date_range(self, _symbol):
                 if not candles:
@@ -1034,11 +1016,6 @@ class _ReplayFixture:
                 return (candles[0].timestamp, candles[-1].timestamp)
 
         monkeypatch.setattr(parquet_storage, "ParquetStorage", _Store)
-        monkeypatch.setattr(
-            tradex_domain,
-            "candles_from_dataframe",
-            lambda *_a, **_k: list(candles),
-        )
         if provider_error is not None:
             def _raise(*_args, **_kwargs):
                 raise provider_error
@@ -1281,20 +1258,15 @@ def _make_session(bus=None):
 
 
 def _patch_store(monkeypatch, candles):
-    import tradex_domain
     import tradex_market_data.parquet_storage as parquet_storage
-
-    class _Frame:
-        empty = not candles
 
     class _Store:
         def __init__(self, _, **kw): pass
-        def read(self, *a, **kw): return _Frame()
+        def read(self, *a, **kw): return _lake_frame(candles)
         def date_range(self, _):
             return (candles[0].timestamp, candles[-1].timestamp) if candles else None
 
     monkeypatch.setattr(parquet_storage, "ParquetStorage", _Store)
-    monkeypatch.setattr(tradex_domain, "candles_from_dataframe", lambda *a, **k: list(candles))
 
 
 class TestOnBarFrameIntegrityHook:
@@ -1712,18 +1684,14 @@ class TestReplayContractFixes:
         return candles
 
     def _patch_lake(self, monkeypatch, candles):
-        import tradex_domain
         import tradex_market_data.parquet_storage as parquet_storage
-
-        class _Frame:
-            empty = not candles
 
         class _Store:
             def __init__(self, _base_path, **_kwargs):
                 pass
 
             def read(self, *_args, **_kwargs):
-                return _Frame()
+                return _lake_frame(candles)
 
             def date_range(self, _symbol):
                 if not candles:
@@ -1731,11 +1699,6 @@ class TestReplayContractFixes:
                 return (candles[0].timestamp, candles[-1].timestamp)
 
         monkeypatch.setattr(parquet_storage, "ParquetStorage", _Store)
-        monkeypatch.setattr(
-            tradex_domain,
-            "candles_from_dataframe",
-            lambda *_a, **_k: list(candles),
-        )
 
     @pytest.mark.timeout(15, func_only=True)
     def test_replay_ohlc_bar_matches_candle_and_emits_no_quotes(self, monkeypatch):
