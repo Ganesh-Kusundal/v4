@@ -64,23 +64,25 @@ afterEach(() => {
 });
 
 /** Runs one indicator through the library's own fetch, subscribe and align steps. */
-function attach(id: string, dataContext = { symbol: "M&M", exchange: "NSE", interval: "5m" }) {
+function attach(id: string, over: { stock?: object; bars?: Bar[]; settings?: object } = {}) {
+  const dataContext = { symbol: "M&M", exchange: "NSE", interval: "5m", ...over.stock };
+  const bars = over.bars ?? BARS;
   const indicator = getIndicator(id);
   const store = {};
-  const settings = indicatorDefaults(indicator);
+  const settings = { ...indicatorDefaults(indicator), ...over.settings };
   const status = vi.fn<(status: IndicatorDataStatus) => void>();
   const recompute = vi.fn();
   let retry: (() => void) | null = null;
   const stop = indicator.attach!({
     dataContext: () => dataContext,
     settings: () => settings,
-    bars: () => BARS,
+    bars: () => bars,
     store,
     requestRecompute: recompute,
     setDataStatus: status,
     setDataRetry: (next) => (retry = next),
   }) as () => void;
-  return { values: () => indicator.calc(BARS, settings, store), status, recompute, retry: () => retry!(), stop };
+  return { values: () => indicator.calc(bars, settings, store), status, recompute, retry: () => retry!(), stop };
 }
 const barFrame = (over: Record<string, unknown> = {}) => {
   const payload = { instrument: "NSE:M&M", interval: "5m", ...BARS[2], closed: true, ...over };
@@ -180,6 +182,84 @@ it("reads a bar again that closed just before the chart started following it", a
   await settled();
   expect(compute).toHaveBeenCalledTimes(2);
   expect(rsi.values().value).toEqual([40, 41, 45, 45]);
+});
+
+// A refresh makes the library drop every point and ask again, as a new attach does here.
+const [A, B, C, D] = BARS.map(({ time }) => time);
+const NEXT: Bar[] = [...BARS, { ...BARS[3], time: D + 300 }];
+/** One finished answer for M&M, five minutes, default settings. */
+async function answered() {
+  compute.mockResolvedValueOnce({ "rsi.value": points({ [A]: 40, [B]: 41, [C]: 42, [D]: 43 }) });
+  const rsi = attach("server:rsi");
+  await vi.advanceTimersByTimeAsync(0);
+  rsi.stop();
+  compute.mockClear();
+  compute.mockReturnValue(new Promise(() => {}));
+}
+
+it("keeps the values on screen when the chart loads again after a close, and still updates them", async () => {
+  await answered();
+  vi.setSystemTime((D + 302) * 1000);
+  const rsi = attach("server:rsi", { bars: NEXT });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(rsi.values().value).toEqual([40, 41, 42, 43, 43]);
+  expect(compute).not.toHaveBeenCalled();
+
+  compute.mockResolvedValue({ "rsi.value": points({ [A]: 40, [B]: 41, [C]: 42, [D]: 44, [D + 300]: 45 }) });
+  await vi.advanceTimersByTimeAsync(13_000);
+  expect(compute).toHaveBeenCalledOnce();
+  expect(rsi.values().value).toEqual([40, 41, 42, 44, 45]);
+});
+
+it("waits for the backend to store the last minute when the next bar has not opened yet", async () => {
+  await answered();
+  vi.setSystemTime((D + 302) * 1000);
+  attach("server:rsi");
+  await vi.advanceTimersByTimeAsync(12_000);
+  expect(compute).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(compute).toHaveBeenCalledOnce();
+});
+
+it("updates kept values at once when no bar has just closed", async () => {
+  await answered();
+  const rsi = attach("server:rsi");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(rsi.values().value).toEqual([40, 41, 42, 43]);
+  expect(compute).toHaveBeenCalledOnce();
+});
+
+it("never shows kept values for another stock, interval or setting, and fetches older pages and long gaps", async () => {
+  await answered();
+  const older = [{ ...BARS[0], time: A - 300 }, ...BARS];
+  const later = [...NEXT, { ...BARS[3], time: D + 600 }, { ...BARS[3], time: D + 900 }];
+  for (const over of [
+    { stock: { symbol: "TCS" } },
+    { stock: { interval: "15m" } },
+    { settings: { length: 9 } },
+    { bars: older },
+    { bars: later },
+  ]) {
+    compute.mockClear();
+    const rsi = attach("server:rsi", over);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(rsi.values().value).toEqual((over.bars ?? BARS).map(() => null));
+    expect(compute).toHaveBeenCalledOnce();
+    rsi.stop();
+  }
+});
+
+it("keeps the values of the last few stocks only", async () => {
+  await answered();
+  compute.mockResolvedValue({ "rsi.value": points({ [A]: 1 }) });
+  for (let n = 0; n < 8; n++) {
+    attach("server:rsi", { stock: { symbol: `S${n}` } }).stop();
+    await vi.advanceTimersByTimeAsync(0);
+  }
+  compute.mockReturnValue(new Promise(() => {}));
+  const rsi = attach("server:rsi");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(rsi.values().value).toEqual([null, null, null, null]);
 });
 
 it("rejects when the backend rejects, so the chart can offer a retry", async () => {
