@@ -191,3 +191,26 @@ it("searches as you type; arrows and Enter pick a stock; a slow earlier answer i
   expect(box).toHaveValue("");
   expect(screen.queryByRole("listbox")).toBeNull();
 });
+
+it("scrolls the result the arrow keys highlight into view", async () => {
+  vi.mocked(api.searchInstruments).mockResolvedValue([stock("NSE:TCS"), stock("NSE:TATASTEEL"), stock("NSE:TATAPOWER")]);
+  const scrolled: [Element, unknown][] = [];
+  // jsdom has no scrollIntoView to spy on.
+  Element.prototype.scrollIntoView = function (this: Element, options?: unknown) {
+    scrolled.push([this, options]);
+  };
+  try {
+    render(bar());
+    const box = screen.getByRole("combobox", { name: "Search stocks" });
+    fireEvent.change(box, { target: { value: "t" } });
+    const options = within(await screen.findByRole("listbox")).getAllByRole("option");
+    fireEvent.keyDown(box, { key: "ArrowUp" });
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    expect(scrolled).toEqual([
+      [options[2], { block: "nearest" }],
+      [options[0], { block: "nearest" }],
+    ]);
+  } finally {
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  }
+});

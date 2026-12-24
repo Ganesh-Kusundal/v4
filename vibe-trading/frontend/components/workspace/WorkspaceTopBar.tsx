@@ -111,7 +111,10 @@ function StockSearch({ onSelect }: { onSelect(id: string): void }) {
     if (matches.length === 0) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      setActive((active + (event.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
+      const next = (active + (event.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length;
+      setActive(next);
+      // aria-activedescendant does not scroll the box; jsdom has no scrollIntoView.
+      document.getElementById(`${listId}-${next}`)?.scrollIntoView?.({ block: "nearest" });
     } else if (event.key === "Enter") {
       event.preventDefault();
       pick(matches[active]);
