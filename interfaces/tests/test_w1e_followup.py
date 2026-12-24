@@ -888,13 +888,27 @@ def _screener_post(monkeypatch, quotes) -> "object":
         lake_query._invalidate_lake_cache()
 
 
+def _epoch_ms(ago: timedelta) -> int:
+    return int((datetime.now(UTC) - ago).timestamp() * 1000)
+
+
 def test_screener_uses_the_official_close(monkeypatch):
     def quotes(ids, **kwargs):
         assert ids == ["NSE:AAA"] and kwargs == {"max_age_seconds": 900}
-        return {"quotes": {"NSE:AAA": {"prev_close": 1000.0}}, "errors": {}}
+        quote = {"prev_close": 1000.0, "ts": _epoch_ms(timedelta())}
+        return {"quotes": {"NSE:AAA": quote}, "errors": {}}
 
     [row] = _screener_post(monkeypatch, quotes).json()["rows"]
     assert (row["prev_close"], row["change_basis"]) == (1000.0, "official")
+
+
+@pytest.mark.parametrize("stamp", [{"ts": _epoch_ms(timedelta(days=1))}, {}])
+def test_screener_ignores_a_quote_that_is_not_from_today(monkeypatch, stamp):
+    def quotes(ids, **kwargs):
+        return {"quotes": {"NSE:AAA": {"prev_close": 900.0, **stamp}}, "errors": {}}
+
+    [row] = _screener_post(monkeypatch, quotes).json()["rows"]
+    assert (row["prev_close"], row["change_basis"]) == (1003.3, "last_bar")
 
 
 def test_screener_answers_when_the_quote_service_fails(monkeypatch):

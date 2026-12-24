@@ -1048,7 +1048,14 @@ def _apply_official_change(
     quotes: dict[str, dict[str, Any]] = {}
     if ids:
         try:
-            quotes = service.quotes(ids, max_age_seconds=900)["quotes"]
+            # The snapshot's age clock stops while the machine sleeps, so
+            # check the quote's own day: yesterday's has the wrong prev_close.
+            quotes = {
+                key: quote
+                for key, quote in service.quotes(ids, max_age_seconds=900)["quotes"].items()
+                if quote.get("ts") is not None
+                and datetime.fromtimestamp(quote["ts"] / 1000, IST).date() == today
+            }
         except Exception:  # an absent service lands here too
             logger.warning("official close unavailable", exc_info=True)
     return _with_official_change(rows, quotes, today)
