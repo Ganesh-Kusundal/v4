@@ -81,7 +81,8 @@
     "researchArtifacts": "مخرجات البحث",
     "researchLab": "مختبر الأبحاث",
     "brainLab": "Brain Lab",
-    "workspace": "مساحة العمل"
+    "workspace": "مساحة العمل",
+    "dashboard": "نظرة عامة على السوق"
   },
   "researchArtifacts": {
     "compareTitle": "مقارنة المراجعات",
@@ -2344,7 +2345,7 @@
     "indicatorFailed": "تعذر تحميل {{name}}",
     "retry": "إعادة المحاولة",
     "conflict": "تم التغيير في علامة تبويب أخرى",
-    "loadTheirs": "تحميل نسختهم",
+    "loadTheirs": "تحميل نسخة علامة التبويب الأخرى",
     "keepMine": "الاحتفاظ بنسختي",
     "notSaved": "لم يتم الحفظ. تجري إعادة المحاولة.",
     "unreadable": "تعذرت قراءة النسخة المحفوظة، لذا يظهر الإعداد الافتراضي.",

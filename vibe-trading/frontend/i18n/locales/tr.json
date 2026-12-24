@@ -52,7 +52,8 @@
     "researchArtifacts": "Araştırma çıktıları",
     "researchLab": "Araştırma laboratuvarı",
     "brainLab": "Strateji Beyni Laboratuvarı",
-    "workspace": "Çalışma Alanı"
+    "workspace": "Çalışma Alanı",
+    "dashboard": "Piyasa Genel Görünümü"
   },
   "researchArtifacts": {
     "compareTitle": "Revizyon karşılaştırması",
@@ -2327,7 +2328,7 @@
     "live": "Gerçek işlem",
     "cash": "Nakit {{amount}}",
     "ordersAllowed": "Emirlere izin veriliyor",
-    "ordersBlocked": "Emirler engelli",
+    "ordersBlocked": "Emirler engellendi",
     "ordersUnknown": "Emir durumu bilinmiyor",
     "ordersLink": "Bunu Çalışma Zamanı sayfasından değiştirin",
     "pace": "Hacim bu saat için normalin {{ratio}} katı",
@@ -2344,7 +2345,7 @@
     "indicatorFailed": "{{name}} yüklenemedi",
     "retry": "Tekrar Dene",
     "conflict": "Başka bir sekmede değiştirildi",
-    "loadTheirs": "Diğerini yükle",
+    "loadTheirs": "Diğer sekmedeki sürümü yükle",
     "keepMine": "Benimkini koru",
     "notSaved": "Kaydedilmedi. Yeniden deneniyor.",
     "unreadable": "Kayıtlı sürüm okunamadığı için varsayılan gösteriliyor.",

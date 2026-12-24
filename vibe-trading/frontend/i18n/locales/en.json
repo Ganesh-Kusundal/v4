@@ -87,7 +87,8 @@
     "sessionsLoadFailed": "Cannot load conversations.",
     "researchLab": "Research Lab",
     "brainLab": "Brain Lab",
-    "workspace": "Workspace"
+    "workspace": "Workspace",
+    "dashboard": "Market Overview"
   },
   "researchArtifacts": {
     "compareTitle": "Revision comparison",

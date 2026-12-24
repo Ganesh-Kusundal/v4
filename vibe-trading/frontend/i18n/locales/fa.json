@@ -87,7 +87,8 @@
     "researchArtifacts": "خروجی‌های پژوهش",
     "researchLab": "آزمایشگاه پژوهش",
     "brainLab": "Brain Lab",
-    "workspace": "فضای کار"
+    "workspace": "فضای کار",
+    "dashboard": "نمای کلی بازار"
   },
   "researchArtifacts": {
     "compareTitle": "مقایسه بازبینی‌ها",
@@ -2329,7 +2330,7 @@
     "ordersAllowed": "ثبت سفارش مجاز است",
     "ordersBlocked": "ثبت سفارش مسدود است",
     "ordersUnknown": "وضعیت سفارش نامشخص است",
-    "ordersLink": "از وضعیت معاملات تغییر دهید",
+    "ordersLink": "این را در صفحه ران‌تایم تغییر دهید",
     "pace": "حجم {{ratio}}× عادی برای این ساعت",
     "atr": "ATR",
     "range52w": "بازه ۵۲ هفته‌ای",
@@ -2344,7 +2345,7 @@
     "indicatorFailed": "بارگذاری {{name}} ممکن نشد",
     "retry": "تلاش دوباره",
     "conflict": "در برگه دیگری تغییر کرده است",
-    "loadTheirs": "بارگذاری نسخه دیگر",
+    "loadTheirs": "بارگذاری نسخه برگه دیگر",
     "keepMine": "نگه‌داشتن نسخه من",
     "notSaved": "ذخیره نشد. در حال تلاش دوباره.",
     "unreadable": "نسخه ذخیره‌شده خوانده نشد، بنابراین پیش‌فرض نمایش داده می‌شود.",

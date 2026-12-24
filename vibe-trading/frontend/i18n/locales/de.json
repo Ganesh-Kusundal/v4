@@ -87,7 +87,8 @@
     "researchArtifacts": "Recherche-Artefakte",
     "researchLab": "Forschungslabor",
     "brainLab": "Brain Lab",
-    "workspace": "Arbeitsbereich"
+    "workspace": "Arbeitsbereich",
+    "dashboard": "Marktüberblick"
   },
   "researchArtifacts": {
     "compareTitle": "Revisionsvergleich",
@@ -2344,7 +2345,7 @@
     "indicatorFailed": "{{name}} konnte nicht geladen werden",
     "retry": "Erneut versuchen",
     "conflict": "In einem anderen Tab geändert",
-    "loadTheirs": "Andere Version laden",
+    "loadTheirs": "Version aus dem anderen Tab laden",
     "keepMine": "Meine behalten",
     "notSaved": "Nicht gespeichert. Neuer Versuch läuft.",
     "unreadable": "Die gespeicherte Version war nicht lesbar, daher sehen Sie den Standard.",

@@ -87,7 +87,8 @@
     "researchArtifacts": "Artefactos de investigación",
     "researchLab": "Laboratorio de investigación",
     "brainLab": "Brain Lab",
-    "workspace": "Espacio de trabajo"
+    "workspace": "Espacio de trabajo",
+    "dashboard": "Resumen del mercado"
   },
   "researchArtifacts": {
     "compareTitle": "Comparación de revisiones",
@@ -2344,7 +2345,7 @@
     "indicatorFailed": "No se pudo cargar {{name}}",
     "retry": "Reintentar",
     "conflict": "Cambiado en otra pestaña",
-    "loadTheirs": "Cargar la otra versión",
+    "loadTheirs": "Cargar la versión de la otra pestaña",
     "keepMine": "Conservar la mía",
     "notSaved": "Sin guardar. Reintentando.",
     "unreadable": "No se pudo leer la versión guardada, así que se muestra la predeterminada.",

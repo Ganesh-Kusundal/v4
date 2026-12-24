@@ -81,7 +81,8 @@
     "researchArtifacts": "研究资料",
     "researchLab": "研究实验室",
     "brainLab": "Brain Lab",
-    "workspace": "工作台"
+    "workspace": "工作台",
+    "dashboard": "市场概览"
   },
   "researchArtifacts": {
     "compareTitle": "修订比较",
@@ -2344,7 +2345,7 @@
     "indicatorFailed": "无法加载 {{name}}",
     "retry": "重试",
     "conflict": "已在另一个标签页中更改",
-    "loadTheirs": "加载对方版本",
+    "loadTheirs": "加载另一标签页的版本",
     "keepMine": "保留我的版本",
     "notSaved": "未保存。正在重试。",
     "unreadable": "无法读取已保存的版本，当前显示默认设置。",

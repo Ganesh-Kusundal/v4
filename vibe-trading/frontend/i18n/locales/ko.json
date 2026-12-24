@@ -81,7 +81,8 @@
     "researchArtifacts": "연구 산출물",
     "researchLab": "리서치 실험실",
     "brainLab": "Brain Lab",
-    "workspace": "작업 공간"
+    "workspace": "작업 공간",
+    "dashboard": "시장 개요"
   },
   "researchArtifacts": {
     "compareTitle": "리비전 비교",
@@ -2344,7 +2345,7 @@
     "indicatorFailed": "{{name}}을(를) 불러오지 못했습니다",
     "retry": "다시 시도",
     "conflict": "다른 탭에서 변경됨",
-    "loadTheirs": "다른 쪽 불러오기",
+    "loadTheirs": "다른 탭의 버전 불러오기",
     "keepMine": "내 것 유지",
     "notSaved": "저장되지 않았습니다. 다시 시도 중입니다.",
     "unreadable": "저장된 내용을 읽을 수 없어 기본값을 표시합니다.",

@@ -81,7 +81,8 @@
     "researchArtifacts": "リサーチ成果物",
     "researchLab": "リサーチラボ",
     "brainLab": "Brain Lab",
-    "workspace": "ワークスペース"
+    "workspace": "ワークスペース",
+    "dashboard": "市場概況"
   },
   "researchArtifacts": {
     "compareTitle": "リビジョン比較",
@@ -2344,7 +2345,7 @@
     "indicatorFailed": "{{name}} を読み込めませんでした",
     "retry": "再試行",
     "conflict": "別のタブで変更されました",
-    "loadTheirs": "相手の内容を読み込む",
+    "loadTheirs": "別のタブの内容を読み込む",
     "keepMine": "自分の内容を残す",
     "notSaved": "未保存です。再試行しています。",
     "unreadable": "保存内容を読み取れなかったため、初期設定を表示しています。",

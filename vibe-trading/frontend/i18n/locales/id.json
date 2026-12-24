@@ -87,7 +87,8 @@
     "researchArtifacts": "Artefak riset",
     "researchLab": "Laboratorium riset",
     "brainLab": "Brain Lab",
-    "workspace": "Ruang kerja"
+    "workspace": "Ruang kerja",
+    "dashboard": "Ringkasan pasar"
   },
   "researchArtifacts": {
     "compareTitle": "Perbandingan revisi",
@@ -2344,7 +2345,7 @@
     "indicatorFailed": "{{name}} tidak dapat dimuat",
     "retry": "Coba lagi",
     "conflict": "Diubah di tab lain",
-    "loadTheirs": "Muat versi lain",
+    "loadTheirs": "Muat versi tab lain",
     "keepMine": "Simpan versi saya",
     "notSaved": "Belum tersimpan. Mencoba lagi.",
     "unreadable": "Versi tersimpan tidak dapat dibaca, jadi ini versi bawaan.",
