@@ -115,7 +115,8 @@ export class SavedDocument<T> {
   private async save(): Promise<void> {
     while (this.dirty && !this.blocked()) {
       this.dirty = false;
-      const sent = this.changes;
+      // Sending counts as a change too: a read still running is now older than this value.
+      const sent = (this.changes += 1);
       try {
         const saved = await api.putSavedWorkspace(this.id, {
           data: this.state.value,

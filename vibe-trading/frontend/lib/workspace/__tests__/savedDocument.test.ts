@@ -27,7 +27,7 @@ async function inConflict() {
 }
 /** The next read answers only when the returned function is called. */
 function slowRead() {
-  let answer!: (stored: { data: unknown; revision: number }) => void;
+  let answer!: (stored: { data: unknown; revision: number } | null) => void;
   get.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
   return answer;
 }
@@ -321,5 +321,67 @@ describe("SavedDocument", () => {
     // Documents left open by earlier tests hear the event too, so look for this value.
     expect(put).toHaveBeenCalledWith("workspace:test", { data: { name: "hidden" }, revision: 4, force: false });
     state.mockRestore();
+  });
+
+  describe("a change saved while a read was running", () => {
+    const stored = { data: { name: "stored" }, revision: 4 };
+    /** The change is still on screen, and the next PUT builds on its revision. */
+    async function expectKept(doc: SavedDocument<Doc>) {
+      expect(doc.snapshot).toEqual({ status: "ready", value: { name: "new" } });
+      doc.set({ name: "next" });
+      await wait(1000);
+      expect(put.mock.lastCall?.[1].revision).toBe(5);
+    }
+
+    it("survives a read that answers after the save", async () => {
+      const doc = await open();
+      doc.set({ name: "new" });
+      const answer = slowRead();
+      const loading = doc.load();
+      await wait(1000);
+      answer(stored);
+      await loading;
+      await expectKept(doc);
+    });
+
+    it("survives a read that answers while the save is in flight", async () => {
+      const doc = await open();
+      let finish!: (saved: { revision: number }) => void;
+      put.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+      doc.set({ name: "new" });
+      const answer = slowRead();
+      const loading = doc.load();
+      await wait(1000);
+      answer(stored);
+      await loading;
+      finish({ revision: 5 });
+      await wait(0);
+      await expectKept(doc);
+    });
+
+    it("survives a read overtaken by the retry of a failed save", async () => {
+      const doc = await open();
+      put.mockRejectedValueOnce(down);
+      doc.set({ name: "new" });
+      await wait(1000);
+      expect(doc.snapshot.status).toBe("notSaved");
+      const answer = slowRead();
+      const loading = doc.load();
+      await wait(10_000);
+      answer(stored);
+      await loading;
+      await expectKept(doc);
+    });
+
+    it("survives a first read that finds nothing stored", async () => {
+      const answer = slowRead();
+      const doc = new SavedDocument("workspace:test", parse, fallback);
+      doc.set({ name: "new" });
+      const loading = doc.load();
+      await wait(1000);
+      answer(null);
+      await loading;
+      await expectKept(doc);
+    });
   });
 });
