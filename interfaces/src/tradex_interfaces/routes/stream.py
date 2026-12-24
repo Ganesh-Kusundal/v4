@@ -197,6 +197,26 @@ def _parse_bar_seed(
     return last_frame, current_frame, provisional
 
 
+def _apply_bar_seed(
+    aggregator: Any, last_closed: Any, current_bucket: Any, provisional: bool
+) -> None:
+    """Seed a (possibly shared) aggregator, unless it already knows more.
+
+    A second tab or a re-send carries an older copy than a bar that is forming,
+    or one already closed; both seeds are then skipped, not refused.
+    """
+    newest = current_bucket or last_closed
+    if newest is None or aggregator.is_forming:
+        return
+    closed_at = aggregator.last_closed_time
+    if closed_at is not None and newest.time <= closed_at:
+        return
+    if last_closed is not None:
+        aggregator.seed_last_closed(last_closed)
+    if current_bucket is not None:
+        aggregator.seed_current_bucket(current_bucket, provisional=provisional)
+
+
 def _load_replay_candles(
     params: ReplayStartParams, *, metrics: Any = None
 ) -> tuple[Any, ...]:
@@ -1183,30 +1203,24 @@ class _WsClientSession:
                 self._ack({"type": "error", "message": f"bad bar subscription {key}: {exc}"})
                 return
             existing = self.bar_aggregators.get(key)
-            if existing is not None:
-                self.stream.selection_nonce += 1
-                if last_closed is not None:
-                    existing.seed_last_closed(last_closed)
-                if current_bucket is not None:
-                    existing.seed_current_bucket(current_bucket, provisional=provisional)
-                continue
             try:
-                aggregator = self._make_aggregator(
+                aggregator = existing or self._make_aggregator(
                     iid,
                     interval,
                     provisional=provisional,
                 )
-                if last_closed is not None:
-                    aggregator.seed_last_closed(last_closed)
-                if current_bucket is not None:
-                    aggregator.seed_current_bucket(
-                        current_bucket,
-                        provisional=provisional,
-                    )
+                if existing is None:
+                    pending.append((key, aggregator))
+                else:
+                    self.stream.selection_nonce += 1
+                _apply_bar_seed(aggregator, last_closed, current_bucket, provisional)
             except (ValueError, KeyError, TypeError, OverflowError, OSError) as exc:
+                for _, candidate in pending:
+                    candidate.dispose(flush=False)
                 self._ack({"type": "error", "message": f"bad bar subscription {key}: {exc}"})
                 return
-            pending.append((key, aggregator))
+            if existing is not None:
+                continue
             pending_keys.add(key)
             added.append(key)
         for key, aggregator in pending:

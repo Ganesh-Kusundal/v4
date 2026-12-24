@@ -233,3 +233,53 @@ it("ends up subscribed after subscribe, unsubscribe, subscribe before the socket
   FakeWS.made[0].open();
   expect(FakeWS.made[0].sent.map((m) => m.type)).toEqual(["unsubscribe_bars", "subscribe_bars"]);
 });
+
+/** A stream the server knows as s1, holding RELIANCE quotes and bars. */
+function established(): StreamClient {
+  const c = client();
+  FakeWS.made[0].open();
+  FakeWS.made[0].receive({ type: "subscribed", stream: "s1", payload: { type: "subscribed" } });
+  c.subscribe(["NSE:RELIANCE"]);
+  c.subscribeBars([RELIANCE]);
+  return c;
+}
+const TCS = { instrument: "NSE:TCS", interval: "5m" };
+
+it("sends each bar stream once when a change made while down meets resumed:false", () => {
+  const c = established();
+  FakeWS.made[0].drop();
+  c.subscribeBars([TCS]);
+  vi.advanceTimersByTime(1000);
+  const ws = FakeWS.made[1];
+  ws.open();
+  ws.receive(opened(false));
+  expect(barFrames(ws)).toEqual([{ type: "subscribe_bars", bars: [RELIANCE, TCS] }]);
+});
+
+it.each([false, true])("sends a bar stream asked for before stream_opened once (resumed:%s)", (answer) => {
+  const c = established();
+  const ws = reconnect();
+  c.subscribeBars([TCS]);
+  c.subscribe(["NSE:TCS"]);
+  expect(barFrames(ws)).toEqual([]);
+  ws.receive(opened(answer));
+  expect(barFrames(ws)).toEqual([
+    { type: "subscribe_bars", bars: answer ? [TCS] : [RELIANCE, TCS] },
+  ]);
+  expect(subscribed(ws)).toEqual(answer ? ["NSE:TCS"] : ["NSE:RELIANCE", "NSE:TCS"]);
+});
+
+it("tells a resumed stream which quotes changed while the socket was down", () => {
+  const c = established();
+  FakeWS.made[0].drop();
+  c.unsubscribe(["NSE:RELIANCE"]);
+  c.subscribe(["NSE:TCS"]);
+  vi.advanceTimersByTime(1000);
+  const ws = FakeWS.made[1];
+  ws.open();
+  ws.receive(opened(true));
+  expect(ws.sent.filter((m) => m.type === "unsubscribe")).toEqual([
+    { type: "unsubscribe", instruments: ["NSE:RELIANCE"] },
+  ]);
+  expect(subscribed(ws)).toEqual(["NSE:TCS"]);
+});

@@ -278,6 +278,55 @@ class TestSubscribeBarsContract:
             assert frame["time"] == int(base.timestamp())
 
 
+def test_shared_forming_bar_wins_over_a_later_seed():
+    """A second tab, or a re-send, seeds a bar that is already forming."""
+    from datetime import timedelta
+    from decimal import Decimal
+    from zoneinfo import ZoneInfo
+
+    from tradex_domain.instruments import Equity
+    from tradex_domain.market import Quote
+    from tradex_domain.value_objects import Price
+
+    bus = ReactiveBus()
+    session = MagicMock()
+    session.state = "READY"
+    session.bus = bus
+    app = create_app(session=session)
+    base = datetime(2026, 7, 15, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+
+    def subscribe(close):
+        bar = {"time": int(base.timestamp()), "open": close, "high": close,
+               "low": close, "close": close, "volume": 1}
+        return {"type": "subscribe_bars", "bars": [{
+            "instrument": "NSE:TEST", "interval": "1m", "seed": {"currentBucket": bar}}]}
+
+    def next_of(ws, wanted):
+        while True:
+            message = ws.receive_json()
+            assert message["type"] != "error", message
+            if message["type"] == wanted:
+                return message
+
+    client = TestClient(app)
+    with client, client.websocket_connect("/api/stream") as first:
+        first.send_json(subscribe(100))
+        next_of(first, "subscribed_bars")
+        with client.websocket_connect("/api/stream") as second:
+            second.send_json(subscribe(50))
+            next_of(second, "subscribed_bars")
+            first.send_json(subscribe(50))  # re-sent on the same socket
+            next_of(first, "subscribed_bars")
+            bus.publish(Quote(
+                instrument=Equity.of("NSE", "TEST"),
+                ltp=Price(Decimal("101")),
+                timestamp=base + timedelta(seconds=30),
+            ))
+            for ws in (first, second):
+                frame = next_of(ws, "bar")
+                assert (frame["open"], frame["low"], frame["close"]) == (100, 100, 101)
+
+
 class TestReplayControl:
     def test_replay_commands_without_a_run_are_refused(self):
         """No run, no ack — a command that did nothing must not claim success.

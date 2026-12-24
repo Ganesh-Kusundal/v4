@@ -80,9 +80,13 @@ export class StreamClient {
   private wanted = new Map<string, number>();
   /** Bar streams, counted like `wanted`, keyed `instrument|interval`. */
   private wantedBars = new Map<string, BarSubscription & { holders: number }>();
-  /** Bar streams asked for while the socket was down: a resumed stream does
-   * not have them. */
+  /** Asked for while nothing could be sent: a resumed stream does not have
+   * them. */
+  private unsentQuotes = new Set<string>();
   private unsentBars = new Set<string>();
+  /** True on a reconnect until `stream_opened` says what the server still
+   * has; subscribing before that could send the same bar twice. */
+  private holding = false;
   /** Other commands issued while the socket was still opening. */
   private pending: string[] = [];
   /** False once a subscribe ack says the server has no tick feed. */
@@ -156,13 +160,13 @@ export class StreamClient {
     // A resumed stream still holds its subscriptions on the server; a
     // connection without a stream id starts with none.
     const resuming = this.streamId !== null;
+    this.holding = resuming;
 
     ws.onopen = () => {
       if (this.ws !== ws) return;
       // Pending first: a queued unsubscribe_bars must not undo a later subscribe.
       for (const message of this.pending.splice(0)) ws.send(message);
       if (!resuming) this.resubscribe();
-      this.sendBars([...this.unsentBars]);
       this.emitStatus(this.status);
     };
     ws.onmessage = (event) => {
@@ -180,9 +184,14 @@ export class StreamClient {
       if (envelope.stream) this.streamId = this.streamId ?? envelope.stream;
       if (envelope.type === "stream_opened" && typeof envelope.payload.stream === "string") {
         this.streamId = envelope.payload.stream;
+        this.holding = false;
         // The server did not know our stream (restart, or the detach grace
-        // ran out): it has no subscriptions for us, so send them again.
+        // ran out): it has no subscriptions for us, so send them all again.
         if (envelope.payload.resumed === false) this.resubscribe();
+        else {
+          this.sendSubscribe([...this.unsentQuotes]);
+          this.sendBars([...this.unsentBars]);
+        }
       }
       if (envelope.type === "subscribed") {
         const live = (envelope.payload.feed as { live?: unknown } | undefined)?.live;
@@ -230,9 +239,9 @@ export class StreamClient {
   }
 
   private sendSubscribe(instruments: string[]): void {
-    if (instruments.length && this.open) {
-      this.ws!.send(JSON.stringify({ type: "subscribe", instruments, depth: "off", snapshot: true }));
-    }
+    if (!instruments.length || !this.open || this.holding) return;
+    for (const id of instruments) this.unsentQuotes.delete(id);
+    this.ws!.send(JSON.stringify({ type: "subscribe", instruments, depth: "off", snapshot: true }));
   }
 
   private resubscribe(): void {
@@ -241,7 +250,7 @@ export class StreamClient {
   }
 
   private sendBars(keys: string[]): void {
-    if (!keys.length || !this.open) return;
+    if (!keys.length || !this.open || this.holding) return;
     const bars = keys.map((key) => {
       this.unsentBars.delete(key);
       const { instrument, interval, seed } = this.wantedBars.get(key)!;
@@ -255,9 +264,11 @@ export class StreamClient {
     for (const id of instruments) {
       const holders = this.wanted.get(id) ?? 0;
       this.wanted.set(id, holders + 1);
-      if (holders === 0) fresh.push(id);
+      if (holders === 0) {
+        fresh.push(id);
+        this.unsentQuotes.add(id);
+      }
     }
-    // Not open yet: onopen sends the whole wanted set.
     this.sendSubscribe(fresh);
   }
 
@@ -266,14 +277,14 @@ export class StreamClient {
     for (const id of instruments) {
       const holders = this.wanted.get(id) ?? 0;
       if (holders <= 1) {
+        this.unsentQuotes.delete(id);
         if (this.wanted.delete(id)) gone.push(id);
       } else {
         this.wanted.set(id, holders - 1);
       }
     }
-    if (gone.length && this.open) {
-      this.ws!.send(JSON.stringify({ type: "unsubscribe", instruments: gone }));
-    }
+    // `send` queues while the socket is down: a resumed stream still has them.
+    if (gone.length) this.send({ type: "unsubscribe", instruments: gone });
   }
 
   subscribeBars(bars: BarSubscription[]): void {
@@ -303,7 +314,6 @@ export class StreamClient {
         gone.push({ instrument, interval });
       }
     }
-    // `send` queues while the socket is down: a resumed stream still has them.
     if (gone.length) this.send({ type: "unsubscribe_bars", bars: gone });
   }
 

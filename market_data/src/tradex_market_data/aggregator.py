@@ -929,6 +929,11 @@ class BarAggregator:
             self._bucket = None
 
     @property
+    def is_forming(self) -> bool:
+        """True while a bucket is open; it can no longer be seeded."""
+        return self._bucket is not None
+
+    @property
     def last_closed_time(self) -> int | None:
         """UTC seconds of the last closed bucket start, or None."""
         return getattr(self, "_last_closed", None)
