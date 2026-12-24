@@ -1376,7 +1376,7 @@ export interface paths {
         };
         /**
          * Search Instruments
-         * @description Search instruments by query string.
+         * @description The 50 best matches for ``q``, best first.
          */
         get: operations["search_instruments_api_market_instruments_get"];
         put?: never;

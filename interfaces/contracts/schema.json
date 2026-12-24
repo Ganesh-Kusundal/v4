@@ -12899,7 +12899,7 @@
     },
     "/api/market/instruments": {
       "get": {
-        "description": "Search instruments by query string.",
+        "description": "The 50 best matches for ``q``, best first.",
         "operationId": "search_instruments_api_market_instruments_get",
         "parameters": [
           {
