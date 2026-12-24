@@ -8,9 +8,10 @@ INT ruling (W3D OPEN-2, ``.superpowers/sdd/w3d-open2-design.md`` §2/§3.4):
   ts_emit, source`` plus ``payload`` = the bare frame dict. The bare fields
   drop only when the ``/ws/stream`` alias dies at 4c.
 - ``seq`` is per logical stream (live stream id, or ``run:<run_id>`` for a
-  replay run), assigned by the single writer at send time in wire order.
-  Frames dropped or purged before send consume no seq, so the wire is
-  contiguous by construction. Supersedable drops (quote/depth/forming bar)
+  replay run), assigned in wire order when the single writer takes a frame,
+  before sending; a frame can be stamped and never sent. Frames dropped or
+  purged before that consume no seq, so the wire is contiguous by
+  construction. Supersedable drops (quote/depth/forming bar)
   are silent; a dropped non-supersedable frame (closed bar, indicator push,
   replay bar) is signalled by the writer with a sequenced
   ``resync_required`` — see :func:`classify_drop`.
@@ -168,7 +169,8 @@ def _tap_key(space: str, payload: dict[str, Any]) -> tuple[Any, ...]:
 class StreamSerializer:
     """Single-writer sequencer for one logical stream (all its seq spaces).
 
-    The writer calls :meth:`stamp` at actual send. Stamped frames are
+    The writer calls :meth:`stamp` when it takes a frame, before sending; a
+    stamped frame may never be sent. Stamped frames are
     appended verbatim to the per-space ring buffer (what a resumed client is
     sent again, tagged ``replayed``) and tapped per selection key for snapshots.
     """

@@ -3,8 +3,9 @@
 Owns socket-attach concerns: ``stream``/``from_seq`` query parsing (OPEN-2:
 seq namespace + resume point only, never selection), app-scoped registry
 resolution, the passive replay-run attach path, and the single writer task
-(priority lanes control > ticks > barrier, seq stamped at send by the
-serializer callback). Selection/producers live in ``stream_registry``;
+(priority lanes control > ticks > barrier, seq stamped by the serializer
+callback when a frame is taken, before sending; a stamped frame may never be
+sent). Selection/producers live in ``stream_registry``;
 envelope/sequencing in ``stream_serializer``; message handling composition
 stays in ``stream.py`` (the router factory INT wires).
 """
@@ -85,9 +86,10 @@ async def run_writer(
 ) -> None:
     """Drain control first, then ticks; barrier only once ticks are empty.
 
-    ``stamp`` is the serializer callback assigning seq at send (single writer
-    = sole sequencer, design §2.2). ``resume_prelude`` frames are already
-    stamped (buffered replay, tagged ``replayed``) and go first. A frame taken
+    ``stamp`` is the serializer callback assigning seq when a frame is taken,
+    before sending (single writer = sole sequencer, design §2.2).
+    ``resume_prelude`` frames are already stamped (buffered replay, tagged
+    ``replayed``, or control frames left by an overflow) and go first. A frame taken
     off a queue is stamped even if it is never sent, so the replay has it or the
     client sees a gap. ``take_pending_resync``
     returns a bare ``resync_required`` payload when a non-supersedable tick
