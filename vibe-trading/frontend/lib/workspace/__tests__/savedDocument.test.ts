@@ -18,6 +18,19 @@ async function open(stored: { data: unknown; revision: number } | null = { data:
   await doc.load();
   return doc;
 }
+async function inConflict() {
+  const doc = await open();
+  put.mockRejectedValueOnce(conflict);
+  doc.set({ name: "mine" });
+  await vi.advanceTimersByTimeAsync(1000);
+  return doc;
+}
+/** The next read answers only when the returned function is called. */
+function slowRead() {
+  let answer!: (stored: { data: unknown; revision: number }) => void;
+  get.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+  return answer;
+}
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
 beforeEach(() => {
@@ -150,15 +163,30 @@ describe("SavedDocument", () => {
   });
 
   it("reads the stored document again after a failed load, without saving the fallback over it", async () => {
-    get.mockRejectedValueOnce(down);
+    get.mockRejectedValueOnce(down).mockRejectedValueOnce(down);
     const doc = new SavedDocument("workspace:test", parse, fallback);
     await expect(doc.load()).resolves.toEqual(fallback);
-    expect(doc.snapshot.status).toBe("notSaved");
+    expect(doc.snapshot.status).toBe("loading");
     await doc.flush();
+    await wait(10_000);
+    expect(doc.snapshot.status).toBe("loading");
     get.mockResolvedValueOnce({ data: { name: "stored" }, revision: 4 });
     await wait(10_000);
     expect(doc.snapshot).toEqual({ status: "ready", value: { name: "stored" } });
     expect(put).not.toHaveBeenCalled();
+  });
+
+  it("keeps a change made after a failed load, and shows notSaved and then conflict as its save goes", async () => {
+    get.mockRejectedValueOnce(down);
+    const doc = new SavedDocument("workspace:test", parse, fallback);
+    await doc.load();
+    put.mockRejectedValueOnce(down).mockRejectedValueOnce(conflict);
+    doc.set({ name: "mine" });
+    await wait(1000);
+    expect(doc.snapshot).toEqual({ status: "notSaved", value: { name: "mine" } });
+    await wait(10_000);
+    expect(doc.snapshot).toEqual({ status: "conflict", value: { name: "mine" } });
+    expect(get).toHaveBeenCalledTimes(1);
   });
 
   it("never adopts the stored document over a change made before it arrived", async () => {
@@ -187,6 +215,92 @@ describe("SavedDocument", () => {
     expect(doc.snapshot).toEqual({ status: "ready", value: { name: "mine" } });
   });
 
+  it("treats a missing document as ready, not unreadable, when the fallback is null", async () => {
+    get.mockResolvedValueOnce(null);
+    const doc = new SavedDocument<Doc | null>("workspace:test", parse, null);
+    await doc.load();
+    expect(doc.snapshot).toEqual({ status: "ready", value: null });
+    doc.set({ name: "a" });
+    await wait(1200);
+    expect(put.mock.calls[0][1]).toEqual({ data: { name: "a" }, revision: null, force: false });
+  });
+
+  it("drops a late answer to Load theirs once the person has chosen Keep mine", async () => {
+    const doc = await inConflict();
+    const theirs = slowRead();
+    const loading = doc.loadTheirs();
+    put.mockResolvedValueOnce({ revision: 8 });
+    await doc.keepMine();
+    theirs({ data: { name: "theirs" }, revision: 7 });
+    await loading;
+    expect(doc.snapshot).toEqual({ status: "ready", value: { name: "mine" } });
+    doc.set({ name: "next" });
+    await wait(1000);
+    expect(put.mock.calls[2][1].revision).toBe(8);
+  });
+
+  it("drops the second answer to Load theirs, keeping an edit made after the first", async () => {
+    const doc = await inConflict();
+    const first = slowRead();
+    const second = slowRead();
+    const one = doc.loadTheirs();
+    const two = doc.loadTheirs();
+    first({ data: { name: "theirs" }, revision: 7 });
+    await one;
+    doc.set({ name: "edit" });
+    second({ data: { name: "theirs" }, revision: 7 });
+    await two;
+    expect(doc.snapshot).toEqual({ status: "ready", value: { name: "edit" } });
+    await wait(1000);
+    expect(put.mock.calls[1][1]).toEqual({ data: { name: "edit" }, revision: 7, force: false });
+  });
+
+  it("waits for a save in flight before loading again", async () => {
+    const doc = await open();
+    let finish!: (saved: { revision: number }) => void;
+    put.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    doc.set({ name: "new" });
+    await wait(1000);
+    // The server answers with whatever it holds at the moment of the read.
+    let held = { data: { name: "stored" }, revision: 4 };
+    get.mockImplementationOnce(async () => held);
+    const loading = doc.load();
+    held = { data: { name: "new" }, revision: 5 };
+    finish({ revision: 5 });
+    await loading;
+    expect(doc.snapshot).toEqual({ status: "ready", value: { name: "new" } });
+  });
+
+  it("saves a smaller change made while a too-large save was in flight", async () => {
+    const doc = await open();
+    let refuse!: (error: ApiError) => void;
+    put.mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)));
+    doc.set({ name: "big" });
+    await wait(1000);
+    doc.set({ name: "small" });
+    await wait(1000);
+    refuse(new ApiError("too large", 413));
+    await wait(1000);
+    expect(put.mock.calls[1]?.[1].data).toEqual({ name: "small" });
+    expect(doc.snapshot.status).toBe("ready");
+  });
+
+  it("treats a parser that throws as unreadable, not as a failed load", async () => {
+    get.mockResolvedValueOnce({ data: {}, revision: 3 });
+    const doc = new SavedDocument<Doc>(
+      "workspace:test",
+      () => {
+        throw new Error("bad shape");
+      },
+      fallback,
+    );
+    await expect(doc.load()).resolves.toEqual(fallback);
+    expect(doc.snapshot.status).toBe("unreadable");
+    doc.set({ name: "a" });
+    await wait(60_000);
+    expect(put).not.toHaveBeenCalled();
+  });
+
   it("opens an unreadable document with the fallback and does not save changes until keepMine", async () => {
     const doc = await open({ data: { nonsense: true }, revision: 3 });
     expect(doc.snapshot).toEqual({ status: "unreadable", value: fallback });
@@ -201,10 +315,11 @@ describe("SavedDocument", () => {
 
   it("saves a pending change at once when the page is hidden", async () => {
     const doc = await open();
-    doc.set({ name: "a" });
+    doc.set({ name: "hidden" });
     const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     document.dispatchEvent(new Event("visibilitychange"));
-    expect(put).toHaveBeenCalledTimes(1);
+    // Documents left open by earlier tests hear the event too, so look for this value.
+    expect(put).toHaveBeenCalledWith("workspace:test", { data: { name: "hidden" }, revision: 4, force: false });
     state.mockRestore();
   });
 });

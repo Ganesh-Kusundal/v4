@@ -14,7 +14,8 @@ export class SavedDocument<T> {
   private state: { status: SavedStatus; value: T };
   private revision: number | null = null;
   private dirty = false;
-  private edits = 0;
+  /** Counts edits, choices and adopted reads, so that a late answer can tell it is out of date. */
+  private changes = 0;
   private force = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private saving: Promise<void> | null = null;
@@ -35,24 +36,25 @@ export class SavedDocument<T> {
   }
 
   async load(): Promise<T> {
-    const before = this.edits;
+    // A read that overtakes a save would put the old value back on screen.
+    if (this.saving) await this.saving;
+    const before = this.changes;
     // Changed before the stored document arrived: never adopt over it, the server decides on the save.
-    const changed = () => this.dirty || this.edits !== before;
+    const changed = () => this.dirty || this.changes !== before;
+    let stored;
     try {
-      const stored = await api.getSavedWorkspace(this.id);
-      if (!changed()) this.adopt(stored);
+      stored = await api.getSavedWorkspace(this.id);
     } catch {
-      if (!changed()) {
-        this.update("notSaved");
-        this.schedule(() => void this.load(), RETRY_MS);
-      }
+      if (!changed() && this.state.status === "loading") this.schedule(() => void this.load(), RETRY_MS);
+      return this.state.value;
     }
-    if (this.state.status === "loading") this.update("ready");
+    if (!changed()) this.adopt(stored);
+    else if (this.state.status === "loading") this.update("ready");
     return this.state.value;
   }
 
   set(value: T): void {
-    this.edits += 1;
+    this.changes += 1;
     this.dirty = true;
     this.update(this.state.status, value);
     if (!this.blocked()) this.schedule(() => void this.flush(), SAVE_DELAY_MS);
@@ -66,18 +68,21 @@ export class SavedDocument<T> {
   }
 
   async loadTheirs(): Promise<void> {
+    const before = this.changes;
     let stored;
     try {
       stored = await api.getSavedWorkspace(this.id);
     } catch {
       return; // the notice stays, so the person can press again
     }
+    if (this.changes !== before) return;
     clearTimeout(this.timer);
     this.dirty = this.force = false;
     this.adopt(stored);
   }
 
   keepMine(): Promise<void> {
+    this.changes += 1;
     this.dirty = this.force = true;
     this.update("ready");
     return this.flush();
@@ -94,14 +99,23 @@ export class SavedDocument<T> {
   }
 
   private adopt(stored: { data: unknown; revision: number } | null): void {
+    this.changes += 1;
     this.revision = stored?.revision ?? null;
-    const value = stored ? this.parse(stored.data) : this.fallback;
-    this.update(value === null ? "unreadable" : "ready", value ?? this.fallback);
+    if (!stored) return this.update("ready", this.fallback);
+    let value: T | null = null;
+    try {
+      value = this.parse(stored.data);
+    } catch {
+      // A parser that throws cannot read it either.
+    }
+    if (value === null) this.update("unreadable", this.fallback);
+    else this.update("ready", value);
   }
 
   private async save(): Promise<void> {
     while (this.dirty && !this.blocked()) {
       this.dirty = false;
+      const sent = this.changes;
       try {
         const saved = await api.putSavedWorkspace(this.id, {
           data: this.state.value,
@@ -115,8 +129,10 @@ export class SavedDocument<T> {
         this.dirty = true;
         const status = error instanceof ApiError ? error.status : 0;
         this.update(status === 409 ? "conflict" : "notSaved");
-        // A 409 needs a choice and a 413 would only be refused again.
-        if (status !== 409 && status !== 413) this.schedule(() => void this.flush(), RETRY_MS);
+        // A 409 needs a choice. A 413 would only be refused again, unless the value has changed since.
+        if (status === 413) {
+          if (this.changes !== sent) this.schedule(() => void this.flush(), SAVE_DELAY_MS);
+        } else if (status !== 409) this.schedule(() => void this.flush(), RETRY_MS);
         return;
       }
     }
