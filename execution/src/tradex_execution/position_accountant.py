@@ -168,8 +168,11 @@ class PositionAccountant:
         """Apply a quote mark to a position (caller holds the lock).
 
         Selects the conservative mark (bid for longs, ask for shorts, LTP
-        fallback) and recomputes unrealized P&L.
+        fallback) and recomputes unrealized P&L. A quote without a time is
+        never a mark.
         """
+        if quote.timestamp is None:
+            return position
         if position.quantity.value > 0:
             if quote.bid is not None and quote.bid.value > 0:
                 mark, source = quote.bid, "BID"

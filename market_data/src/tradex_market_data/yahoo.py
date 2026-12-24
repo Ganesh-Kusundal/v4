@@ -469,7 +469,7 @@ class YahooBroker:
                 timestamp=(
                     datetime.fromtimestamp(int(market_time), tz=UTC)
                     if market_time is not None
-                    else datetime.now(UTC)
+                    else None
                 ),
                 exchange=EXCHANGE,
                 provider=PROVIDER,

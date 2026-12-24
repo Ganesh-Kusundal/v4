@@ -629,6 +629,27 @@ class TestMarketData:
         assert quote.volume.value == 100000
         assert quote.prev_close.value == Decimal("2480.5")
 
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("23/12/2026 15:14:59", datetime(2026, 12, 23, 9, 44, 59, tzinfo=UTC)),
+            ("01/01/1980 00:00:00", None),  # Dhan's "never traded"
+            ("not a time", None),
+            ("", None),
+            (None, None),
+        ],
+    )
+    def test_quote_time_is_the_last_trade_in_ist(self, raw, expected):
+        row = {"last_price": 2500.0, "last_trade_time": raw}
+        client, _, _ = _make_client([{"data": {"NSE_EQ": {"2885": row}}}])
+        assert client.get_quote(_equity()).timestamp == expected
+
+    def test_index_quote_without_a_trade_time_has_no_time(self):
+        client, _, _ = _make_client([{"data": {"IDX_I": {"13": {"last_price": 24000.0}}}}])
+        quote = client.get_quote(_index())
+        assert quote.ltp.value == Decimal("24000")
+        assert quote.timestamp is None
+
     def test_get_quote_prev_close_aliases(self):
         for field in ("prev_close_price", "previous_close"):
             response = {"data": {"NSE_EQ": {"2885": {"last_price": 2500.0, field: 2480.5}}}}

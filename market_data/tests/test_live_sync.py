@@ -686,6 +686,18 @@ def test_quote_without_timestamp_is_rejected():
     assert agg.rejection_counts().get("missing_timestamp") == 1
 
 
+def test_an_index_quote_without_a_trade_time_is_stamped_on_receipt():
+    from tradex_market_data.paths import BENCHMARK_SYMBOLS
+
+    agg = MinuteBarAggregator(BENCHMARK_SYMBOLS)
+    agg.ingest(
+        {"IDX:NIFTY": {"instrument": "IDX:NIFTY", "broker": "dhan", "ts": None, "ltp": 24000.0}},
+        datetime(2026, 12, 16, 10, 0, 5, tzinfo=IST),
+    )
+    assert agg.rejection_counts() == {}
+    assert [bar.minute_start for bar in agg._active.values()] == [datetime(2026, 12, 16, 10, 0)]
+
+
 def test_poll_once_uses_receipt_time_after_quote_call():
     now = [datetime(2026, 12, 16, 9, 59, 55, tzinfo=IST)]
 

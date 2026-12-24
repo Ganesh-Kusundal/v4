@@ -1230,7 +1230,7 @@ class SessionBarAggregator:
     def _on_quote(self, quote: Quote) -> None:
         """Hand one broker print to its instrument's aggregator."""
         aggregator = self._aggregators.get(quote.instrument.instrument_id)
-        if aggregator is None:
+        if aggregator is None or quote.timestamp is None:
             return
         aggregator.on_quote(
             to_ist_naive(quote.timestamp),

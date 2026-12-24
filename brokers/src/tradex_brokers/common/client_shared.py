@@ -2,8 +2,6 @@
 
 Broker-independent pieces of the per-provider API clients:
 
-- :func:`parse_timestamp_fallback` — wrap :func:`parse_timestamp` with a
-  fallback for empty values.
 - :func:`correlation_id` — parse a native correlation id with a deterministic
   uuid5 fallback seed.
 - :class:`~tradex_brokers.common.resilience.ResiliencePipeline` — the composed
@@ -16,16 +14,13 @@ Broker-independent pieces of the per-provider API clients:
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from tradex_domain.errors import SDKError
 from tradex_domain.execution import OrderResult
 from tradex_domain.value_objects import CorrelationId, OrderId
 
 from tradex_brokers.common.provider_client import ProviderHttpClient
-from tradex_brokers.common.provider_common import parse_timestamp
 from tradex_brokers.common.resilience import (
     BucketedCircuitBreakers,
     ResiliencePipeline,
@@ -34,20 +29,6 @@ from tradex_brokers.common.resilience import (
 )
 from tradex_brokers.common.token_lifecycle import TokenLifecyclePort
 from tradex_brokers.common.transport import HttpTransport
-
-
-def parse_timestamp_fallback(value: object, fallback: datetime) -> datetime:
-    """Parse a timestamp, returning *fallback* for None/empty."""
-    if value is None or value == "":
-        return fallback
-    try:
-        # ponytail: pass value directly — str() breaks epoch int/float parsing
-        return parse_timestamp(value)  # type: ignore[arg-type]
-    except (SDKError, TypeError):
-        try:
-            return parse_timestamp(str(value))
-        except SDKError:
-            return fallback
 
 
 def correlation_id(raw: object, *, fallback_seed: str) -> CorrelationId:
@@ -187,5 +168,4 @@ __all__ = [
     "build_provider_client",
     "correlation_id",
     "order_result_from_dict",
-    "parse_timestamp_fallback",
 ]

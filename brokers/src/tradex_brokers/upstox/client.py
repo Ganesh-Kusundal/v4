@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -20,6 +20,7 @@ from tradex_domain.enums import (
     ProductType,
     TimeInForce,
 )
+from tradex_domain.errors import SDKError
 from tradex_domain.execution import Account, Order, OrderRequest, Position
 from tradex_domain.instruments import Instrument
 from tradex_domain.market import OHLC, Quote
@@ -34,7 +35,6 @@ from tradex_domain.wire import InstrumentRegistry
 from tradex_brokers.common.client_shared import (
     build_provider_client,
     correlation_id,
-    parse_timestamp_fallback,
 )
 from tradex_brokers.common.endpoints import (
     UPSTOX_HFT_BASE_URL,
@@ -48,6 +48,7 @@ from tradex_brokers.common.provider_common import (
     as_price,
     first_mapping,
     instrument_from_id,
+    parse_timestamp,
     provider_key,
     unwrap_data,
 )
@@ -64,6 +65,18 @@ from tradex_brokers.upstox._portfolio import PortfolioMixin
 _as_price = as_price
 _unwrap_data = unwrap_data
 _first_mapping = first_mapping
+
+
+def _trade_time(raw: Any) -> datetime | None:
+    """Upstox's ``last_trade_time`` (an epoch in a string), or None when it has none.
+
+    The row's ``timestamp`` is when Upstox answered, not when the stock traded.
+    """
+    try:
+        epoch = float(raw)
+        return parse_timestamp(epoch) if epoch > 0 else None
+    except (TypeError, ValueError, SDKError):
+        return None
 
 
 class UpstoxApiClient(OrdersMixin, PortfolioMixin, MarketDataMixin, AlertsMixin, AdminMixin):
@@ -327,7 +340,7 @@ class UpstoxApiClient(OrdersMixin, PortfolioMixin, MarketDataMixin, AlertsMixin,
             exchange=instrument.exchange.value,
             provider="upstox",
             metadata=metadata,
-            timestamp=parse_timestamp_fallback(row.get("timestamp"), datetime.now(UTC)))
+            timestamp=_trade_time(row.get("last_trade_time")))
 
     def _positions(self, rows: object) -> list[Position]:
         if not isinstance(rows, list):

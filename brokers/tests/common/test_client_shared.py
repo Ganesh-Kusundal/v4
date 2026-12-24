@@ -6,7 +6,6 @@ file is the single test home for the deduplicated implementations.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import Any
 
 from support.fetch_pipeline import FetchResiliencePipeline
@@ -16,28 +15,7 @@ from tradex_brokers.common.client_shared import (
     build_provider_client,
     correlation_id,
     order_result_from_dict,
-    parse_timestamp_fallback,
 )
-
-
-class TestParseTimestampFallback:
-    def test_none_returns_fallback(self) -> None:
-        fb = datetime(2026, 1, 1, tzinfo=UTC)
-        assert parse_timestamp_fallback(None, fb) is fb
-
-    def test_empty_returns_fallback(self) -> None:
-        fb = datetime(2026, 1, 1, tzinfo=UTC)
-        assert parse_timestamp_fallback("", fb) is fb
-
-    def test_valid_iso_parses(self) -> None:
-        fb = datetime(2026, 1, 1, tzinfo=UTC)
-        result = parse_timestamp_fallback("2026-08-05T10:00:00+00:00", fb)
-        assert result.year == 2026
-        assert result.month == 8
-
-    def test_unparseable_returns_fallback(self) -> None:
-        fb = datetime(2026, 1, 1, tzinfo=UTC)
-        assert parse_timestamp_fallback("not-a-date", fb) is fb
 
 
 class TestCorrelationId:

@@ -12,6 +12,7 @@ from tradex_domain.market import Quote
 from tradex_domain.position_math import apply_fill
 from tradex_domain.value_objects import OrderId, Price, Quantity
 from tradex_execution.mark_to_market import MarkToMarketService
+from tradex_execution.position_accountant import PositionAccountant
 from tradex_execution.risk import RiskManager
 from tradex_execution.trading_cache import TradingCache
 from tradex_reactive.bus import ReactiveBus
@@ -46,7 +47,7 @@ def _position(side: OrderSide = OrderSide.BUY) -> Position:
 
 
 def _quote(
-    timestamp: datetime = _MARKED_AT,
+    timestamp: datetime | None = _MARKED_AT,
     *,
     ltp: str = "110",
     bid: str | None = "109",
@@ -101,6 +102,23 @@ def test_stale_quote_cannot_overwrite_newer_mark() -> None:
     assert position is not None
     assert position.marked_at == _MARKED_AT
     assert position.mark_price == Price(Decimal("109"))
+
+
+def test_quote_without_a_trade_time_never_becomes_a_mark() -> None:
+    cache = TradingCache()
+    cache.update_position(_position())
+    service = MarkToMarketService(cache)
+    accountant = PositionAccountant(cache)
+    untimed = _quote(None, ltp="80", bid="79", ask="81")
+    assert service.on_quote(untimed) is None
+    assert cache.get_quote(_INSTRUMENT) is None
+    assert service.on_quote(_quote()) is not None
+    assert service.on_quote(untimed) is None
+    accountant.remark(untimed)
+    position = cache.get_position(_INSTRUMENT)
+    assert position is not None
+    assert position.mark_price == Price(Decimal("109"))
+    assert position.marked_at == _MARKED_AT
 
 
 def test_live_risk_fails_closed_without_fresh_mark_but_allows_reduction() -> None:

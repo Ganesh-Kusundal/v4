@@ -148,3 +148,23 @@ def test_paper_reference_prefers_the_feeds_last_tick_over_a_venue_call() -> None
     ))
     assert paper.reference_price(inst)[0] == Decimal("1310")
     assert calls == []
+
+
+def test_paper_marks_a_venue_price_with_the_time_it_was_read() -> None:
+    """The risk gate asks how old our read is, not when the stock last traded."""
+    from tradex_domain import Equity
+    from tradex_domain.market import Quote
+    from tradex_domain.value_objects import Price
+    from tradex_interfaces.fastapi_app import price_paper_from_lake
+
+    paper, data = PaperBroker(), PaperBroker()
+    price_paper_from_lake(SimpleNamespace(broker=paper, data_broker=data))
+    for symbol, traded in (("RELIANCE", None), ("ITC", datetime(2026, 12, 14, tzinfo=UTC))):
+        inst = Equity.of("NSE", symbol)
+        data.get_quote = lambda i, t=traded: Quote(
+            instrument=i, ltp=Price(value=Decimal("1310")), timestamp=t,
+        )
+        before = datetime.now(UTC)
+        price, stamp = paper.reference_price(inst)
+        assert price == Decimal("1310")
+        assert before <= stamp <= datetime.now(UTC)

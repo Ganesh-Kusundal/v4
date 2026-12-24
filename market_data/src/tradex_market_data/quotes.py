@@ -72,7 +72,7 @@ def quote_payload(quote: Quote, broker: str) -> dict[str, Any]:
             if ohlc is not None
             else None
         ),
-        "ts": to_epoch_ms(quote.timestamp),
+        "ts": to_epoch_ms(quote.timestamp) if quote.timestamp is not None else None,
         "broker": broker,
     }
     if ltp_val is not None and prev_val is not None and prev_val > 0:

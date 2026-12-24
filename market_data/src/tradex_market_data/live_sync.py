@@ -291,6 +291,8 @@ class MinuteBarAggregator:
                 if ltp is None:
                     continue
                 source_ts = _quote_timestamp(payload)
+                if source_ts is None and kind == "index":
+                    source_ts = cur_ist  # an index is computed, not traded
                 if source_ts is None:
                     self._reject("missing_timestamp")
                     continue

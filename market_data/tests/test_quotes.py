@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
@@ -16,13 +17,22 @@ from gateway_support import (
 from tradex_domain.errors import BudgetExhaustedError, CapabilityNotSupportedError, RateLimitError
 from tradex_domain.instruments import Future, Option
 from tradex_domain.value_objects import Price
+from tradex_market_data.aggregator import SessionBarAggregator
 from tradex_market_data.directory import InstrumentDirectory
 from tradex_market_data.errors import BudgetExhausted, NoHealthyBroker
 from tradex_market_data.feed.broker_runtime import BrokerRuntime
 from tradex_market_data.feed.router import MarketDataRouter
 from tradex_market_data.feed.snapshots import QuoteSnapshots
+from tradex_market_data.feed.tape import TapeRecorder
 from tradex_market_data.history import to_epoch_ms
-from tradex_market_data.quotes import CachedDepth, ChainService, DepthService, QuoteService
+from tradex_market_data.quotes import (
+    CachedDepth,
+    ChainService,
+    DepthService,
+    QuoteService,
+    quote_payload,
+)
+from tradex_reactive.bus import ReactiveBus
 
 
 def _setup(*brokers: FakeBroker):
@@ -53,6 +63,27 @@ def _quote_recording_then_failing(broker: FakeBroker, error: Exception):
         raise error
 
     return fail
+
+
+def test_quote_payload_keeps_an_unknown_trade_time_unknown():
+    quote = dataclasses.replace(make_quote(index()), timestamp=None)
+    assert quote_payload(quote, "dhan")["ts"] is None
+
+
+def test_bus_readers_survive_a_quote_without_a_time(tmp_path, monkeypatch):
+    quote = dataclasses.replace(make_quote(index()), timestamp=None)
+    bars = []
+    aggregator = SessionBarAggregator(
+        ReactiveBus(), [quote.instrument], publish_forming=True, on_bar_frame=bars.append,
+    )
+    aggregator._on_quote(quote)  # called directly: the bus logs and hides an error
+    assert bars == []  # no time, no bar
+
+    monkeypatch.setenv("TRADEX_RECORD_TAPE", "1")
+    path = tmp_path / "tape-dhan.jsonl"
+    with TapeRecorder(path, broker="dhan") as recorder:
+        recorder.record(quote)
+    assert json.loads(path.read_text())["ts"].endswith("+05:30")  # receive time
 
 
 def test_quote_and_batch_shapes():

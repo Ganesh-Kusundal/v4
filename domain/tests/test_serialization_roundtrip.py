@@ -14,6 +14,7 @@ from tradex_domain.enums import (
 )
 from tradex_domain.execution import Fill, Order, Position
 from tradex_domain.instruments import Equity
+from tradex_domain.market import Quote
 from tradex_domain.serialization import from_dict, to_dict
 from tradex_domain.value_objects import (
     InstrumentId,
@@ -30,6 +31,14 @@ class TestPriceRoundtrip:
         d = p.to_dict()
         restored = Price.from_dict(d)
         assert restored.value == p.value
+
+
+class TestQuoteRoundtrip:
+    def test_unknown_trade_time_stays_unknown(self):
+        quote = Quote(
+            instrument=Equity.of("NSE", "RELIANCE"), ltp=Price(Decimal("100")), timestamp=None,
+        )
+        assert Quote.from_dict(quote.to_dict()).timestamp is None
 
 
 class TestQuantityRoundtrip:

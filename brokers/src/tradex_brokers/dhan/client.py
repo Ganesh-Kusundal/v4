@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -25,6 +25,7 @@ from tradex_domain.errors import InstrumentNotFoundError
 from tradex_domain.execution import Account, Order, OrderRequest, Position
 from tradex_domain.instruments import Future, Instrument, Option
 from tradex_domain.market import OHLC, Quote
+from tradex_domain.timezones import IST_ZONE
 from tradex_domain.value_objects import InstrumentId, Money, OrderId, Price, Quantity
 from tradex_domain.wire import InstrumentRegistry
 
@@ -32,7 +33,6 @@ from tradex_brokers.common import dhan_segments
 from tradex_brokers.common.client_shared import (
     build_provider_client,
     correlation_id,
-    parse_timestamp_fallback,
 )
 from tradex_brokers.common.dhan_segments import (
     DEFAULT_OPTION_LEG_EXCHANGE,
@@ -62,6 +62,16 @@ from tradex_brokers.dhan._portfolio import PortfolioMixin
 #: a module-level name so existing importers of this module keep working
 #: unchanged.
 _DHAN_EXCHANGE_SEGMENT: dict[str, str] = dhan_segments.DHAN_EXCHANGE_SEGMENT
+
+
+def _trade_time(raw: object) -> datetime | None:
+    """Dhan's ``last_trade_time`` (IST wall clock), or None when it has none."""
+    try:
+        stamp = datetime.strptime(str(raw), "%d/%m/%Y %H:%M:%S").replace(tzinfo=IST_ZONE)
+    except ValueError:
+        return None
+    # An instrument that never traded comes back as 01/01/1980.
+    return stamp if stamp.year > 1980 else None
 
 
 def dhan_exchange_segment(exchange: Any) -> str:
@@ -406,7 +416,7 @@ class DhanApiClient(OrdersMixin, PortfolioMixin, MarketDataMixin, AdminMixin):
             exchange=instrument.exchange.value,
             provider="dhan",
             metadata=metadata,
-            timestamp=parse_timestamp_fallback(row.get("last_trade_time"), datetime.now(UTC)))
+            timestamp=_trade_time(row.get("last_trade_time")))
 
     def _positions(self, rows: object) -> list[Position]:
         if not isinstance(rows, list):

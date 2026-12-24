@@ -306,7 +306,7 @@ class TapeRecorder:
                 {
                     "broker": str(quote.provider or self._broker),
                     "symbol": str(quote.instrument.instrument_id),
-                    "ts": _as_ist(quote.timestamp).isoformat(),
+                    "ts": _as_ist(quote.timestamp or datetime.now(UTC)).isoformat(),
                     "price": str(quote.ltp.value),
                     "qty": None if quote.volume is None else str(quote.volume.value),
                 },

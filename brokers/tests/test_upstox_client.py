@@ -548,6 +548,28 @@ class TestMarketData:
         assert quote.prev_close.value == Decimal("2490.5")
         assert fake.last_call()["url"].startswith("https://api.upstox.com/v3/")
 
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("1788513150000", datetime(2026, 9, 4, 9, 12, 30, tzinfo=UTC)),
+            ("1788513150", datetime(2026, 9, 4, 9, 12, 30, tzinfo=UTC)),
+            (1788513150000, datetime(2026, 9, 4, 9, 12, 30, tzinfo=UTC)),
+            ("0", None),
+            ("", None),
+            (None, None),
+            ("not a time", None),
+        ],
+    )
+    def test_quote_time_is_the_last_trade_not_the_response(self, raw, expected):
+        row = {**self._V3_QUOTE_ROW, "last_trade_time": raw}
+        client, _, _ = _make_client([{"data": {"NSE_EQ:RELIANCE": row}}])
+        assert client.get_quote(_equity()).timestamp == expected
+
+    def test_quote_without_a_trade_time_has_no_time(self):
+        response = {"data": {"NSE_EQ:RELIANCE": dict(self._V3_QUOTE_ROW)}}
+        client, _, _ = _make_client([response])
+        assert client.get_quote(_equity()).timestamp is None
+
     def test_get_quote_prev_close_aliases(self):
         for field in ("prev_close", "previous_close"):
             row = dict(self._V3_QUOTE_ROW)

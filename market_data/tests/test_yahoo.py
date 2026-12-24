@@ -311,6 +311,12 @@ def test_quote_prev_close_falls_back_to_the_chart_previous_close():
     assert wired.quotes.quote(_AAPL)["prev_close"] == 219.9
 
 
+def test_quote_without_a_market_time_has_no_time():
+    body = chart_body()
+    del body["chart"]["result"][0]["meta"]["regularMarketTime"]
+    assert _wired(FakeYahooHTTP(body)).quotes.quote(_AAPL)["ts"] is None
+
+
 def test_quote_is_cached_for_the_ttl():
     wired = _wired()
     first = wired.quotes.quote(_AAPL)

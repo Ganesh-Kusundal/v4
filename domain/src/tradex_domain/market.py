@@ -134,7 +134,8 @@ class Quote(Serializable):
     open_interest: Quantity | None = None
     ohlc: OHLC | None = None
     depth: Depth | None = None
-    timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
+    #: When the instrument last traded; None when the broker did not say.
+    timestamp: datetime | None = field(default_factory=lambda: datetime.now(UTC))
     exchange: str = ""
     provider: str = ""
     metadata: dict[str, object] | None = None

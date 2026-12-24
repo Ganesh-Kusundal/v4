@@ -1070,6 +1070,7 @@ def price_paper_from_lake(session: Any) -> None:
     call this: a test or replay session keeps its own seeded tape.
     """
     import time
+    from datetime import UTC, datetime
     from decimal import Decimal
 
     from tradex_brokers.paper.adapter import PaperBroker
@@ -1139,7 +1140,9 @@ def price_paper_from_lake(session: Any) -> None:
         if hit is None:
             try:
                 quote = data.get_quote(instrument)
-                hit = (Decimal(str(quote.ltp.value)), quote.timestamp)
+                # The read time, not the last trade: the risk gate asks how old
+                # our price is, and a thin stock's last trade is always old.
+                hit = (Decimal(str(quote.ltp.value)), datetime.now(UTC))
             except (SDKError, GatewayError, OSError):  # a venue failure must not unprice paper
                 return last_price(instrument)
             live_cache.put(key, hit, 5.0, now)  # one venue call per symbol per 5s
