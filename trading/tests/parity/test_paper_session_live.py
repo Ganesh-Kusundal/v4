@@ -49,7 +49,7 @@ from tradex_runtime.session_impl import TradingSession
 from tradex_runtime.startup import boot
 from tradex_strategy import ReactiveStrategyEngine
 from tradex_strategy.extensions import all_strategies
-from trading.tests.risk_support import app_config, permissive_risk
+from trading.tests.risk_support import app_config, permissive_risk, publish_fresh_quote
 
 # The shipped SMA-crossover example: BUY on the fast/SMA crossing above the
 # slow/SMA. Discovered via the public ``all_strategies`` registry.
@@ -142,6 +142,7 @@ class TestPaperSessionLiveParity:
             # 20 flat closes then a rising leg → fast SMA5 crosses above SMA20 → BUY.
             closes = [10.0] * 20 + [11.0, 12.0, 13.0]
             for day, close in enumerate(closes, start=1):
+                publish_fresh_quote(session, strategy.instrument, str(close))
                 session.bus.publish(_candle(strategy.instrument, close, day))
 
             # The Signal was bridged into an order that filled on the paper engine.
@@ -200,6 +201,7 @@ class TestPaperSessionLiveParity:
             # model — same fill timing as BacktestEngine).
             closes = [10.0 + i for i in range(15)] + [25.0]
             for day, close in enumerate(closes, start=1):
+                publish_fresh_quote(session, strategy.instrument, str(close))
                 session.bus.publish(_candle(strategy.instrument, close, day))
 
             orders = session.engine.cache.all_orders()
@@ -255,6 +257,7 @@ class TestPaperSessionLiveParity:
         try:
             closes = [10.0] * 20 + [11.0, 12.0, 13.0]
             for day, close in enumerate(closes, start=1):
+                publish_fresh_quote(session, strategy.instrument, str(close))
                 session.bus.publish(_candle(strategy.instrument, close, day))
             assert len(fills) == 1
             assert fills[0].fill.instrument.instrument_id == strategy.instrument.instrument_id

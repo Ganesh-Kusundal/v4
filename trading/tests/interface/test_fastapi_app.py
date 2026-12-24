@@ -16,7 +16,7 @@ from tradex_interfaces.fastapi_app import (  # noqa: E402
     create_app,
     start_fastapi_server,
 )
-from trading.tests.risk_support import app_config  # noqa: E402
+from trading.tests.risk_support import app_config, publish_fresh_quote  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Health endpoints
@@ -154,6 +154,7 @@ def test_modify_order_end_to_end_paper_session(tmp_path):
         # Register RELIANCE in the paper universe and seed an open order.
         reliance = Equity.of("NSE", "RELIANCE")
         session.broker.set_quote(reliance, ltp=Price(value=Decimal("2500")))
+        publish_fresh_quote(session, reliance, "2500")
         oid = OrderId(value="e2e-1")
         session.engine.cache.update_order(
             Order(
@@ -808,12 +809,14 @@ def test_post_order_same_key_reaches_engine_with_same_correlation_id():
 
 def test_post_order_http_retry_is_deduplicated_by_engine(tmp_path):
     """The same HTTP idempotency key produces one paper order and one ID."""
+    from tradex_domain.instruments import Equity
     from tradex_runtime.session_impl import TradingSession
 
     # Use a temporary runtime directory to avoid idempotency DB persistence
     # across test runs.
     session = TradingSession.paper(config=app_config(runtime_dir=str(tmp_path)))
     try:
+        publish_fresh_quote(session, Equity.of("NSE", "RELIANCE"), "100")
         client = TestClient(create_app(session=session))
         body = {
             "exchange": "NSE",
@@ -1675,6 +1678,7 @@ class TestPaperSessionEndToEnd:
                 timestamp=datetime.now(UTC),
             )
         )
+        publish_fresh_quote(session, Equity.of("NSE", "TCS"), "100")
         app = create_app(session=session)
         yield TestClient(app)
         session.stop()

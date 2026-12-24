@@ -37,6 +37,7 @@ from tradex_domain.instruments import Equity
 from tradex_domain.value_objects import Price, Quantity
 from tradex_interfaces.fastapi_app import create_app
 from tradex_runtime.session import TradingSession
+from trading.tests.risk_support import publish_fresh_quote
 
 _INSTRUMENT = Equity.of("NSE", "RELIANCE")
 
@@ -144,6 +145,7 @@ def _buy_market(session: TradingSession, qty: Decimal) -> None:
     assert strategy_engine is not None
     strategy_engine.register(_OneBuyStrategy(qty))
     t0 = datetime(2026, 8, 3, 10, 30, tzinfo=UTC)
+    publish_fresh_quote(session, _INSTRUMENT, "100.25")
     session.bus.publish(_bar("100.25", t0))
     session.bus.publish(
         _bar("100.25", datetime(2026, 8, 3, 10, 31, tzinfo=UTC))

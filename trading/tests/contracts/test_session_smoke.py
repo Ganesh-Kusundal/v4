@@ -21,7 +21,7 @@ from tradex_domain.events import OrderFilled, OrderPlaced
 from tradex_domain.execution import OrderRequest
 from tradex_domain.instruments import Equity
 from tradex_domain.value_objects import Price, Quantity
-from trading.tests.risk_support import app_config
+from trading.tests.risk_support import app_config, publish_fresh_quote
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -117,6 +117,7 @@ class TestOrderSubmissionSmoke:
         from tradex_runtime.startup import boot
 
         session = boot(_CFG)
+        publish_fresh_quote(session, _make_equity(), "2500")
         receipt = session.engine.submit(_make_request())
         assert isinstance(receipt, OrderReceipt)
         assert receipt.status in (OrderStatus.FILLED, OrderStatus.SUBMITTED)
@@ -129,6 +130,7 @@ class TestOrderSubmissionSmoke:
         events: list[Any] = []
         session.bus.stream().subscribe(lambda m: events.append(m))
 
+        publish_fresh_quote(session, _make_equity(), "2500")
         session.engine.submit(_make_request())
 
         # Should have at least OrderPlaced and OrderFilled
@@ -153,6 +155,8 @@ class TestOrderSubmissionSmoke:
 
         session = boot(_CFG)
         for i in range(5):
+            # Each fill opens a position that needs its own fresh mark.
+            publish_fresh_quote(session, _make_equity(), "2500")
             receipt = session.engine.submit(_make_request(quantity="1"))
             assert receipt.status in (OrderStatus.FILLED, OrderStatus.SUBMITTED)
         session.stop()

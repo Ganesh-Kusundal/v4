@@ -129,13 +129,22 @@ def app_config(**overrides: Any) -> AppConfig:
     return AppConfig(**overrides)
 
 
-def publish_fresh_quote(session: Any, instrument: Equity, ltp: str) -> None:
+def publish_fresh_quote(
+    session: Any, instrument: Equity, ltp: str | Decimal, *, at: datetime | None = None
+) -> None:
     """Price ``instrument`` now, as a live feed would.
 
     A paper or live boot refuses a new order (``marks_not_fresh``) until the
-    session holds a quote younger than ``max_mark_age_seconds``.
+    session holds a quote younger than ``max_mark_age_seconds``. Pass ``at`` when
+    the session runs on a pinned clock.
     """
-    session.bus.publish(Quote(instrument=instrument, ltp=Price(value=Decimal(ltp))))
+    session.bus.publish(
+        Quote(
+            instrument=instrument,
+            ltp=Price(value=Decimal(ltp)),
+            timestamp=at or datetime.now(UTC),
+        )
+    )
 
 
 class FrozenClock:

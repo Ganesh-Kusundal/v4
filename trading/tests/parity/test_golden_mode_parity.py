@@ -57,7 +57,7 @@ from tradex_runtime.session_impl import TradingSession
 from tradex_strategy import ReactiveStrategyEngine
 from tradex_strategy.core.sizing import PositionSizer
 from tradex_strategy.extensions.strategies.sma_cross import SmaCrossStrategy
-from trading.tests.risk_support import app_config
+from trading.tests.risk_support import app_config, publish_fresh_quote
 
 INSTRUMENT = Equity.of("NSE", "RELIANCE")
 CLOSES = [10.0] * 20 + [11.0, 12.0, 13.0]
@@ -143,6 +143,7 @@ class TestGoldenReactiveParity:
         sub = session.bus.of_type(OrderFilled).subscribe(fills.append)
         try:
             for candle in _candles():
+                publish_fresh_quote(session, INSTRUMENT, candle.ohlc.open.value)
                 session.bus.publish(candle)
             assert len(fills) == 1
             fill = fills[0].fill
@@ -407,6 +408,7 @@ class TestAccountingConvergence:
         sub = session.bus.of_type(OrderFilled).subscribe(fills.append)
         try:
             for candle in _candles():
+                publish_fresh_quote(session, INSTRUMENT, candle.ohlc.open.value)
                 session.bus.publish(candle)
             assert len(fills) == 1
             assert fills[0].fill.price.value == Decimal("12")
@@ -467,6 +469,7 @@ class TestAccountingConvergence:
         sub = session.bus.of_type(OrderFilled).subscribe(fills.append)
         try:
             for c in candles:
+                publish_fresh_quote(session, INSTRUMENT, c.ohlc.open.value)
                 session.bus.publish(c)
             # Unified next-open model: reactive fills land at the SAME prices
             # as BacktestEngine — 110/120/130/140 — not signal closes.

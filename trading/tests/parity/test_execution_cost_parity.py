@@ -33,7 +33,7 @@ from tradex_reactive.bus import ReactiveBus
 from tradex_replay.backtest import BacktestEngine
 from tradex_runtime.startup import boot
 from tradex_strategy import ReactiveStrategyEngine
-from trading.tests.risk_support import permissive_risk
+from trading.tests.risk_support import permissive_risk, publish_fresh_quote
 
 INSTRUMENT = Equity.of("NSE", "RELIANCE")
 
@@ -215,6 +215,7 @@ class TestExecutionConfigWiring:
             )
         )
         try:
+            publish_fresh_quote(session, INSTRUMENT, "100")
             session.engine.submit(
                 OrderRequest(
                     instrument=INSTRUMENT,
@@ -245,6 +246,7 @@ class TestExecutionConfigWiring:
             )
         )
         try:
+            publish_fresh_quote(session, INSTRUMENT, "100")
             session.engine.submit(
                 OrderRequest(
                     instrument=INSTRUMENT,

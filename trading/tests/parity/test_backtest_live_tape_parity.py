@@ -110,7 +110,7 @@ from tradex_runtime.tape_recorder import (
 )
 from tradex_strategy import ReactiveStrategyEngine
 from tradex_strategy.core.sizing import PositionSizer
-from trading.tests.risk_support import permissive_risk
+from trading.tests.risk_support import permissive_risk, publish_fresh_quote
 
 #: The backtest engine under test, imported under a private alias so the two
 #: paths stay visually distinct in the helpers below.
@@ -389,6 +389,7 @@ def _run_live(
     session.bus.of_type(OrderFilled).subscribe(lambda event: fills.append(event.fill))
     try:
         for candle in bars:
+            publish_fresh_quote(session, candle.instrument, candle.ohlc.open.value)
             bus.publish(candle)
         positions = tuple(session.engine.cache.all_positions())
         snapshot = session.engine.cash_snapshot()

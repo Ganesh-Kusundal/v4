@@ -66,7 +66,7 @@ import os
 import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -98,7 +98,7 @@ from tradex_runtime.tape_recorder import (
 )
 from tradex_strategy import ReactiveStrategyEngine
 from tradex_strategy.core.sizing import PositionSizer
-from trading.tests.risk_support import permissive_risk
+from trading.tests.risk_support import permissive_risk, publish_fresh_quote
 
 IST = ZoneInfo("Asia/Kolkata")
 INSTRUMENT = Equity.of("NSE", "RELIANCE")
@@ -350,6 +350,10 @@ def _run_path(
     session.bus.of_type(OrderFilled).subscribe(lambda event: fills.append(event.fill))
     try:
         for candle in bars:
+            publish_fresh_quote(
+                session, candle.instrument, candle.ohlc.open.value,
+                at=_session_clock().replace(tzinfo=UTC),
+            )
             bus.publish(candle)
         positions = tuple(session.engine.cache.all_positions())
         snapshot = session.engine.cash_snapshot()
