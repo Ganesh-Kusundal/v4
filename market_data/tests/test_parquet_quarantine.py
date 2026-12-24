@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import os
 import re
+import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -446,6 +448,44 @@ def test_a_healthy_file_is_never_quarantined(tmp_path) -> None:
     assert len(result) == 2
     assert registry.get(QUARANTINE_METRIC) == 0.0
     assert _quarantined(tmp_path) == []
+
+
+def test_a_file_replaced_mid_read_is_not_mistaken_for_a_corrupt_one(tmp_path) -> None:
+    """Live sync replaces the current month's file while charts read it.
+
+    A filtered read that opens the path twice can pair one version's footer with
+    the other version's pages, fail to decode, and quarantine the good new file.
+    That happened to GMDCLTD on 2026-12-24: its December history left the lake.
+    """
+    store = ParquetStorage(tmp_path)
+    days = pd.bdate_range("2026-07-01", periods=12)
+    stamps = [d + pd.Timedelta(minutes=555 + m) for d in days for m in range(375)]
+    full = pd.DataFrame([_bar("RELIANCE", ts) for ts in stamps])
+    full["volume"] = range(1, len(full) + 1)
+    assert store.upsert(full[:4000]) == 4000
+    path = _partition_file(tmp_path, "RELIANCE")
+    done = threading.Event()
+    lengths: list[int] = []
+
+    def read_until_done() -> None:
+        while not done.is_set():
+            lengths.append(len(store.read(["RELIANCE"], start=stamps[0], end=stamps[-1])))
+
+    readers = [threading.Thread(target=read_until_done) for _ in range(4)]
+    for reader in readers:
+        reader.start()
+    try:
+        until = time.monotonic() + 3
+        while time.monotonic() < until and not _quarantined(tmp_path):
+            for rows in (4100, 4200, 4300, 4400):
+                store._write_atomic(full[:rows], path)
+    finally:
+        done.set()
+        for reader in readers:
+            reader.join()
+
+    assert _quarantined(tmp_path) == []
+    assert lengths and min(lengths) >= 4000
 
 
 # ---------------------------------------------------------------------------

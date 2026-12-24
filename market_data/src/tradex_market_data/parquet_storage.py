@@ -129,11 +129,6 @@ _BASE_COLUMNS = [
 #: ask for a silently-empty read by typo'ing the string.
 _TIMESTAMP_COLUMN = "timestamp"
 
-#: Local filesystem used to build one-file fragments. Module-level because it
-#: is stateless and constructing it per partition was measurable overhead in
-#: a 500-symbol scan for no benefit.
-_local_fs = pa.fs.LocalFileSystem()
-
 #: Parquet read failures that mean "this file is unreadable" and must be
 #: quarantined, rather than "this process is in trouble".
 #:
@@ -555,10 +550,11 @@ class ParquetStorage:
         contract is unchanged by this lane, and a typed empty frame is a
         separate improvement for a separate change.
         """
-        fragment = ds.ParquetFileFormat().make_fragment(
-            str(path), filesystem=_local_fs
-        )
-        return fragment.to_table(filter=filter, columns=columns)
+        # One open file for footer and pages: a fragment built from a path opens it
+        # twice, and a writer's replace in between looks like corruption.
+        with pa.OSFile(str(path)) as source:
+            fragment = ds.ParquetFileFormat().make_fragment(source)
+            return fragment.to_table(filter=filter, columns=columns)
 
     # ------------------------------------------------------------------ write
 
