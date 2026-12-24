@@ -53,12 +53,30 @@ def test_a_tape_cut_mid_line_is_read_and_a_silent_id_is_shown(
 
     m.main([str(tape), "--day", DAY.isoformat(), "X", "Y"])
 
-    out = capsys.readouterr().out.split()
-    assert out[:7] == ["X", "20", "levels", "25.0%", "0", "levels", "75.0%"]
-    assert out[7:10] == ["Y", "no", "credited"]
+    assert capsys.readouterr().out.splitlines() == [
+        "X  credited 4 s of 22500 s (0.0%)",
+        "   20 levels   25.0%",
+        "    0 levels   75.0%",
+        "Y  credited 0 s of 22500 s (0.0%)",
+    ]
 
 
 def test_credit_stops_at_the_close() -> None:
     close = (6 * 60 + 15) * 60_000  # 15:30, as ms after the open
     lines = [_tick(close - 2000, 20), _tick(close - 1000, 1), _tick(close + 5000, 20)]
     assert m.presence(lines, {"X"}, DAY)["X"] == pytest.approx({20: 50.0, 1: 50.0})
+
+
+def test_a_feed_that_stops_shows_how_little_of_the_session_it_covers(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tape = tmp_path / "tape.ndjson.gz"
+    with gzip.open(tape, "wb") as f:
+        f.writelines(_tick(ms, 20) + b"\n" for ms in range(0, 225_001, 9000))
+
+    m.main([str(tape), "--day", DAY.isoformat(), "X"])
+
+    assert capsys.readouterr().out.splitlines() == [
+        "X  credited 225 s of 22500 s (1.0%)",
+        "   20 levels  100.0%",
+    ]
