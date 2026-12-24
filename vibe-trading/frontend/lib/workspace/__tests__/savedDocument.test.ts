@@ -186,7 +186,7 @@ describe("SavedDocument", () => {
     expect(doc.snapshot).toEqual({ status: "notSaved", value: { name: "mine" } });
     await wait(10_000);
     expect(doc.snapshot).toEqual({ status: "conflict", value: { name: "mine" } });
-    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledTimes(2); // the load, and the look at what caused the 409
   });
 
   it("never adopts the stored document over a change made before it arrived", async () => {
@@ -382,6 +382,157 @@ describe("SavedDocument", () => {
       answer(null);
       await loading;
       await expectKept(doc);
+    });
+  });
+
+  describe("a 409", () => {
+    type View = { stock: string; drawn: string };
+    const base: View = { stock: "INFY", drawn: "line" };
+    const mine: View = { stock: "TCS", drawn: "line" };
+    const parseView = (raw: unknown) => (typeof (raw as View | null)?.stock === "string" ? (raw as View) : null);
+    async function openView(same?: (a: View, b: View) => boolean) {
+      get.mockResolvedValueOnce({ data: base, revision: 4 });
+      const doc = new SavedDocument<View>("workspace:test", parseView, base, same);
+      await doc.load();
+      return doc;
+    }
+    const sameDrawn = (a: View, b: View) => a.drawn === b.drawn;
+    const theirs = { data: { stock: "SBIN", drawn: "line" }, revision: 7 };
+
+    it("sends mine again, still checking the revision, when the other tab changed only the stock", async () => {
+      const doc = await openView(sameDrawn);
+      const seen: string[] = [];
+      doc.subscribe(() => seen.push(doc.snapshot.status));
+      get.mockResolvedValueOnce(theirs);
+      put.mockRejectedValueOnce(conflict).mockResolvedValueOnce({ revision: 8 });
+      doc.set(mine);
+      await wait(1000);
+      expect(put.mock.calls[1]?.[1]).toEqual({ data: mine, revision: 7, force: false });
+      expect(doc.snapshot).toEqual({ status: "ready", value: mine });
+      expect(seen).not.toContain("conflict");
+      await wait(60_000);
+      expect(put).toHaveBeenCalledTimes(2);
+    });
+
+    it("is a conflict when the other tab drew something, now or after an earlier change of stock", async () => {
+      const doc = await openView(sameDrawn);
+      get.mockResolvedValueOnce(theirs);
+      put.mockRejectedValueOnce(conflict);
+      doc.set(mine);
+      await wait(1000);
+      get.mockResolvedValueOnce({ data: { stock: "SBIN", drawn: "line, box" }, revision: 9 });
+      put.mockRejectedValueOnce(conflict);
+      doc.set({ ...mine, stock: "ITC" });
+      await wait(1000);
+      expect(put).toHaveBeenCalledTimes(3);
+      expect(doc.snapshot).toEqual({ status: "conflict", value: { ...mine, stock: "ITC" } });
+    });
+
+    it("compares with the value last saved, so what I drew myself is not a difference", async () => {
+      const doc = await openView(sameDrawn);
+      doc.set({ stock: "TCS", drawn: "mine" });
+      await wait(1000);
+      get.mockResolvedValueOnce({ data: { stock: "SBIN", drawn: "mine" }, revision: 7 });
+      put.mockRejectedValueOnce(conflict);
+      doc.set({ stock: "TCS", drawn: "mine, more" });
+      await wait(1000);
+      expect(put.mock.lastCall?.[1]).toEqual({ data: { stock: "TCS", drawn: "mine, more" }, revision: 7, force: false });
+      expect(doc.snapshot.status).toBe("ready");
+    });
+
+    it("is a conflict for any change when the document has no `same`", async () => {
+      const doc = await openView();
+      get.mockResolvedValueOnce(theirs);
+      put.mockRejectedValueOnce(conflict);
+      doc.set(mine);
+      await wait(1000);
+      expect(put).toHaveBeenCalledTimes(1);
+      expect(doc.snapshot.status).toBe("conflict");
+    });
+
+    it("counts a save whose answer was lost as saved", async () => {
+      const doc = await openView();
+      put.mockRejectedValueOnce(down).mockRejectedValueOnce(conflict);
+      get.mockResolvedValueOnce({ data: mine, revision: 5 });
+      doc.set(mine);
+      await wait(11_000);
+      expect(put).toHaveBeenCalledTimes(2);
+      expect(doc.snapshot).toEqual({ status: "ready", value: mine });
+      await wait(60_000);
+      expect(put).toHaveBeenCalledTimes(2);
+      doc.set({ ...mine, drawn: "box" });
+      await wait(1000);
+      expect(put.mock.calls[2][1].revision).toBe(5);
+    });
+
+    it("saves an edit made after a save whose answer was lost", async () => {
+      const doc = await openView();
+      put.mockRejectedValueOnce(down);
+      doc.set(mine);
+      await wait(1000);
+      put.mockRejectedValueOnce(conflict);
+      get.mockResolvedValueOnce({ data: mine, revision: 5 });
+      doc.set({ ...mine, drawn: "box" });
+      await wait(1000);
+      expect(put.mock.calls[2]?.[1]).toEqual({ data: { ...mine, drawn: "box" }, revision: 5, force: false });
+      expect(doc.snapshot).toEqual({ status: "ready", value: { ...mine, drawn: "box" } });
+    });
+
+    it.each([
+      ["unreadable", () => get.mockResolvedValueOnce({ data: { v: 2 }, revision: 7 })],
+      ["gone", () => get.mockResolvedValueOnce(null)],
+      ["out of reach", () => get.mockRejectedValueOnce(down)],
+    ])("never writes over a stored document that is %s", async (_, answer) => {
+      const doc = await openView(() => true);
+      answer();
+      put.mockRejectedValueOnce(conflict);
+      doc.set(mine);
+      await wait(60_000);
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(put).toHaveBeenCalledTimes(1);
+      expect(doc.snapshot).toEqual({ status: "conflict", value: mine });
+    });
+
+    it("is a conflict when the two values cannot be compared", async () => {
+      const doc = await openView(() => {
+        throw new Error("no chart in it");
+      });
+      get.mockResolvedValueOnce(theirs);
+      put.mockRejectedValueOnce(conflict);
+      doc.set(mine);
+      await expect(doc.flush()).resolves.toBeUndefined();
+      expect(doc.snapshot).toEqual({ status: "conflict", value: mine });
+    });
+
+    it("ends in conflict when the second try is refused too", async () => {
+      const doc = await openView(sameDrawn);
+      get.mockResolvedValue(theirs);
+      put.mockRejectedValue(conflict);
+      doc.set(mine);
+      await wait(60_000);
+      expect(put).toHaveBeenCalledTimes(2);
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(doc.snapshot).toEqual({ status: "conflict", value: mine });
+    });
+
+    it.each([
+      ["only the stock had changed", theirs],
+      ["my own save had arrived", { data: mine, revision: 7 }],
+    ])("keeps a change made while it looks at the stored document, when %s", async (_, stored) => {
+      const doc = await openView(sameDrawn);
+      const answer = slowRead();
+      put.mockRejectedValueOnce(conflict);
+      doc.set(mine);
+      await wait(1000);
+      const later = { stock: "TCS", drawn: "later" };
+      doc.set(later);
+      await wait(5000);
+      expect(put).toHaveBeenCalledTimes(1);
+      answer(stored);
+      await wait(1000);
+      expect(put).toHaveBeenCalledTimes(2);
+      expect(put.mock.calls[1][1]).toEqual({ data: later, revision: 7, force: false });
+      expect(doc.snapshot).toEqual({ status: "ready", value: later });
     });
   });
 });

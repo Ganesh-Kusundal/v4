@@ -4,7 +4,9 @@ import type { SavedDocument } from "@/lib/workspace/savedDocument";
 
 const BUTTON = "rounded-md border px-2 py-0.5";
 
-export function SavedNotice({ document }: { document: SavedDocument<unknown> }) {
+type Choices = Pick<SavedDocument<unknown>, "snapshot" | "subscribe" | "loadTheirs" | "keepMine">;
+
+export function SavedNotice({ document }: { document: Choices }) {
   const { t } = useTranslation();
   const { status } = useSyncExternalStore(document.subscribe, () => document.snapshot);
   if (status === "loading" || status === "ready") return null;
