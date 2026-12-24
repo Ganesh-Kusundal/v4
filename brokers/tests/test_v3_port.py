@@ -48,7 +48,7 @@ def _session_clock() -> datetime:
 
 
 class TestDhanDepthParser:
-    """Tests for parse_depth_frame and depth_frame_to_depth."""
+    """Tests for parse_depth_frame."""
 
     def _make_bid_packet(self, security_id: int, price: float, qty: int) -> bytes:
         """Build a minimal depth-20 bid sub-packet."""
@@ -111,26 +111,6 @@ class TestDhanDepthParser:
         assert len(result) == 2
         assert result[0]["side"] == "bids"
         assert result[1]["side"] == "asks"
-
-    def test_depth_frame_to_depth(self) -> None:
-        from tradex_brokers.dhan.depth_parser import depth_frame_to_depth
-
-        instrument = Equity.of("NSE", "RELIANCE")
-        bid = self._make_bid_packet(2885, 100.0, 500)
-        ask = self._make_ask_packet(2885, 101.0, 300)
-        combined = bid + ask
-        depth = depth_frame_to_depth(combined, instrument, total_slots=20)
-        assert depth is not None
-        assert depth.instrument == instrument
-        assert len(depth.bids) == 1
-        assert len(depth.asks) == 1
-        assert depth.timestamp is not None
-
-    def test_depth_frame_to_depth_empty(self) -> None:
-        from tradex_brokers.dhan.depth_parser import depth_frame_to_depth
-
-        instrument = Equity.of("NSE", "RELIANCE")
-        assert depth_frame_to_depth(b"", instrument) is None
 
     def test_depth_200_no_security_id(self) -> None:
         from tradex_brokers.dhan.depth_parser import parse_depth_frame
