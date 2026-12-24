@@ -582,4 +582,25 @@ it("hides the market strip at 1180 px, turns the list into a Stocks button at 10
 
 ## Task 1 results
 
-Filled in by Task 1.
+Measured on 24 December 2026 with `openalgo-charts` 2.7.5 and real RELIANCE history, in the desktop app's Browser pane. The stop rule was not triggered.
+
+| # | Check | Result | Measured |
+|---|---|---|---|
+| 1 | Live price | Pass | Made-up ticks. Same time: still 300 bars, close 1,227.90 to 1,229.40. Next time: 301 bars |
+| 2 | Older bars | Pass | 300 to 1,950 to 3,525 to 5,175 bars, times strictly increasing, bars on screen moved 0 px each time |
+| 3 | Smooth panning | Pass | 5,175 bars, 10 s: 100% of frames within 33 ms, slowest 9.4 ms, load about 8. An earlier run at load 21.6 (78.68%, slowest 42.6 ms) was not judged |
+| 4 | Dates | Pass | Day bars show the API's dates (22 and 24 December). First 5m bar reads 09:15 |
+| 5 | Same bar times | Waiting for an open market | Monday 28 December 2026 at the earliest |
+| 6 | Hidden picker | Pass with a block | See below |
+| 7 | Restore | Pass | `applied: true`, one history request in total, state identical after the restore |
+
+**Check 6.** With `indicators: false`, the right-click menu still has an "Indicators..." row that opens the library's own list, and no option removes it. No shortcut tried opens the list (547 key presses), so `keyboardRoute` is not needed. The block that worked is a capture-phase `click` listener on the chart's host element: for `[data-act="chart-indicators"]`, call `stopPropagation()`, close the menu by sending Escape to the row, and open our own picker. That attribute is not a documented name, so cover it with a test.
+
+**For Tasks 8 and 9:**
+
+- Every live tick makes the library fetch every server indicator again. Limit this in the feed.
+- The library reloads the first window each time the page is shown again, and its time-out is 15 s. Don't queue history behind indicator requests.
+- Make the chart with the saved symbol and interval. Restoring to another interval costs a second history request.
+- `lookbackBars` counts clock time: 1,500 five-minute bars gave 300.
+- `widget.ready` can resolve before the first bars arrive.
+- Keep `timezone: "Asia/Kolkata"`: day bars are stamped midnight IST.
