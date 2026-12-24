@@ -72,7 +72,7 @@ async def export_portfolio_csv(
     projection rows, never a second book. Exempt from the response-model
     guard: a CSV download is not a JSON wire shape.
     """
-    rows = _position_rows(session)
+    rows = await asyncio.to_thread(_position_rows, session)
     broker = str(
         getattr(session, "broker_id", None)
         or getattr(getattr(session, "broker", None), "broker_id", None)
@@ -163,6 +163,8 @@ async def get_portfolio(session: Any | None = Depends(get_session)) -> Portfolio
         # A funds-call failure must not turn a working book into an error:
         # the money is unknown (null, never a made-up zero), the book is not.
         acct = None
+    # Marking a paper book asks the broker for prices: never on the event loop.
+    rows = await asyncio.to_thread(_position_rows, session)
     return PortfolioResponse(
         mode=getattr(session, "mode", None),
         account=acct and PortfolioAccount(
@@ -191,6 +193,6 @@ async def get_portfolio(session: Any | None = Depends(get_session)) -> Portfolio
                 ),
                 mark_source=row.mark_source,
             )
-            for row in _position_rows(session)
+            for row in rows
         ],
     )

@@ -14,6 +14,8 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from datetime import UTC, datetime
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -21,8 +23,14 @@ import pytest
 fastapi = pytest.importorskip("fastapi")
 httpx = pytest.importorskip("httpx")
 
+from tradex_config.schema import AppConfig, RiskConfig  # noqa: E402
+from tradex_domain import UNBOUNDED  # noqa: E402
+from tradex_domain.execution import Position  # noqa: E402
+from tradex_domain.instruments import Equity  # noqa: E402
+from tradex_domain.value_objects import Money, Price, Quantity  # noqa: E402
 from tradex_interfaces.fastapi_app import create_app  # noqa: E402
 from tradex_interfaces.routes import stream_indicators as si  # noqa: E402
+from tradex_runtime.session_impl import TradingSession  # noqa: E402
 
 _BUDGET = 5.0
 
@@ -85,6 +93,58 @@ def test_broker_account_call_leaves_event_loop_free() -> None:
     assert beat.observed[0] > 0, (
         "GET /api/portfolio ran the sync broker REST call on the event loop"
     )
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("path", ["/api/portfolio", "/api/portfolio/export.csv"])
+def test_paper_position_marks_leave_event_loop_free(tmp_path, path) -> None:
+    """Pricing an open paper position is a broker REST call when served."""
+    session = TradingSession.paper(
+        config=AppConfig(
+            mode="paper",
+            runtime_dir=str(tmp_path),
+            risk=RiskConfig(
+                max_order_value=UNBOUNDED,
+                max_position_value=UNBOUNDED,
+                max_orders_per_minute=1000,
+                max_daily_loss_amt=UNBOUNDED,
+                max_drawdown_pct=UNBOUNDED,
+            ),
+        )
+    )
+    try:
+        session.engine.cache.set_position(
+            Position(
+                instrument=Equity.of("NSE", "RELIANCE"),
+                quantity=Quantity(value=Decimal("1")),
+                avg_price=Price(value=Decimal("100")),
+                realized_pnl=Money(amount=Decimal("0"), currency="INR"),
+                unrealized_pnl=Money(amount=Decimal("0"), currency="INR"),
+            )
+        )
+
+        beat = _Heartbeat()
+
+        def _slow_reference(_inst):
+            beat.park()
+            return Decimal("101"), datetime.now(UTC)
+
+        session.broker.reference_price = _slow_reference
+
+        async def scenario():
+            task = asyncio.create_task(beat.run())
+            try:
+                return await _get(create_app(session=session), path)
+            finally:
+                beat.entered.set()
+                await task
+
+        response = asyncio.run(scenario())
+    finally:
+        session.stop()
+
+    assert beat.observed, "the position was never priced"
+    assert beat.observed[0] > 0, f"GET {path} priced a position on the event loop"
     assert response.status_code == 200, response.text
 
 
