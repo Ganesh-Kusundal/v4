@@ -10,6 +10,13 @@ export type PriceState = "live" | "delayed" | "closed" | "none";
 export const istDate = (ms = Date.now()): string =>
   new Date(ms).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 
+/** The latest weekday 15:35 IST, where `isNseMarketHours` ends, at or before `now`. */
+const lastNseClose = (now = Date.now()): number => {
+  let close = Date.parse(`${istDate(now)}T15:35:00+05:30`);
+  while (close > now || [0, 6].includes(new Date(close).getUTCDay())) close -= 86_400_000;
+  return close;
+};
+
 const DOWN_POLL_MS = 5_000;
 // Stream frames carry no change %, so it is read again while live to keep it beside a moving price.
 const LIVE_REFRESH_MS = 30_000;
@@ -26,11 +33,15 @@ export function useWorkspaceQuotes(instruments: string[]): {
   const [, setMinute] = useState(0);
   const seen = useRef<Record<string, LiveQuote>>({});
   const readAt = useRef(0);
+  const succeeded = useRef({ key: "", at: 0 });
+  const key = instruments.join("|");
 
   const read = async () => {
     if (instruments.length === 0) return;
-    readAt.current = Date.now();
+    const started = Date.now();
+    readAt.current = started;
     const response = await api.getBatchQuotes(instruments);
+    if (Object.keys(response.errors).length === 0) succeeded.current = { key, at: started };
     setQuotes((previous) => {
       const next = { ...previous };
       for (const [instrument, raw] of Object.entries(response.quotes)) {
@@ -41,9 +52,8 @@ export function useWorkspaceQuotes(instruments: string[]): {
     });
   };
 
-  const key = instruments.join("|");
   useEffect(() => {
-    // A failed read leaves the old time on screen; the next poll tries again.
+    // A failed read leaves the old time on screen; the poll tries again.
     void read().catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
@@ -67,8 +77,10 @@ export function useWorkspaceQuotes(instruments: string[]): {
   useSmartPolling(async () => {
     // Re-render so that the open and the close show without a new price.
     setMinute(Math.floor(Date.now() / 60_000));
-    if (!isNseMarketHours()) return;
-    if (status === "live" && Date.now() - readAt.current < LIVE_REFRESH_MS) return;
+    const open = isNseMarketHours();
+    // After the close, one good read of this list is enough.
+    if (!open && succeeded.current.key === key && succeeded.current.at > lastNseClose()) return;
+    if ((!open || status === "live") && Date.now() - readAt.current < LIVE_REFRESH_MS) return;
     await read();
   }, DOWN_POLL_MS);
 

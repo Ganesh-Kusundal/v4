@@ -79,6 +79,46 @@ describe("useWorkspaceQuotes", () => {
     await pass(0);
     expect(holiday.result.current).toMatchObject({ state: "closed", asOf: close });
   });
+  it("tries again after a failed or partial read at 18:00, and stops once one succeeds", async () => {
+    vi.setSystemTime(new Date("2026-12-24T18:00:00+05:30"));
+    const close = at("2026-12-24T15:29:00+05:30");
+    const get = batch(close);
+    get.mockRejectedValueOnce(new Error("down"));
+    get.mockResolvedValueOnce({ quotes: {}, errors: { "NSE:RELIANCE": { code: "timeout" } }, count: 0, ts: close });
+    const { result } = renderHook(() => useWorkspaceQuotes(IDS));
+    await pass(0);
+    expect(result.current.state).toBe("none");
+    await pass(70_000);
+    expect(get).toHaveBeenCalledTimes(3);
+    expect(result.current).toMatchObject({ state: "closed", asOf: close });
+    await pass(120_000);
+    expect(get).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ["during the session", "2026-12-24T14:30:00+05:30"],
+    ["before the open", "2026-12-24T08:00:00+05:30"],
+  ])("reads once more when a tab last read %s comes back after the close", async (_, left) => {
+    vi.setSystemTime(new Date(left));
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const get = batch(at(left));
+    const { result } = renderHook(() => useWorkspaceQuotes(IDS));
+    await pass(0);
+
+    visibility.mockReturnValue("hidden");
+    vi.setSystemTime(new Date("2026-12-24T16:00:00+05:30"));
+    const close = at("2026-12-24T15:29:00+05:30");
+    const again = batch(close, 105); // a new spy: counts only the reads from here
+    visibility.mockReturnValue("visible");
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(again).toHaveBeenCalledTimes(1);
+    expect(result.current).toMatchObject({ state: "closed", asOf: close });
+    expect(result.current.quotes["NSE:RELIANCE"].ltp).toBe(105);
+    await pass(120_000);
+    expect(again).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("useStockFacts", () => {
