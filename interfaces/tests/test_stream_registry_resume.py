@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocket
 from tradex_interfaces.fastapi_app import create_app
 from tradex_interfaces.routes import stream as stream_module
+from tradex_interfaces.routes import stream_registry
 from tradex_interfaces.routes.stream_connection import run_writer
 from tradex_interfaces.routes.stream_registry import (
     LogicalStream,
@@ -507,6 +508,62 @@ def test_cancel_never_puts_a_barrier_before_a_bar(steps: int) -> None:
     assert sorted(stamped + ticks + barrier) == ["bar1", "bar2", "stepped"]
     if "stepped" in stamped:
         assert stamped == ["bar1", "bar2", "stepped"]
+
+
+def _publish_fill(bus: ReactiveBus, quantity: int) -> None:
+    from tradex_domain.enums import OrderSide
+    from tradex_domain.events import OrderFilled
+    from tradex_domain.execution import Fill
+    from tradex_domain.instruments import Equity
+    from tradex_domain.value_objects import OrderId, Price, Quantity
+
+    bus.publish(
+        OrderFilled(
+            fill=Fill(
+                order_id=OrderId("o1"),
+                instrument=Equity.of("NSE", "RELIANCE"),
+                side=OrderSide.BUY,
+                quantity=Quantity(Decimal(quantity)),
+                price=Price(Decimal("100")),
+            )
+        )
+    )
+
+
+@pytest.mark.timeout(10)  # a missing resync would block the read for good
+@pytest.mark.parametrize("with_from_seq", [True, False])
+def test_control_overflow_costs_one_resync(with_from_seq: bool, monkeypatch) -> None:  # noqa: ANN001
+    monkeypatch.setattr(stream_registry, "CONTROL_QUEUE_MAX", 3)
+    app, bus = _bus_app()
+
+    def _url(seq: int) -> str:
+        return "/api/stream?stream=ov" + (f"&from_seq={seq}" if with_from_seq else "")
+
+    with TestClient(app) as client:
+        with client.websocket_connect(_url(0)) as ws:
+            _, last = _subscribe_and_quote(ws, bus)
+        stream = app.state.stream_registry.get("ov")
+        assert _wait_for(lambda: stream.attach_count == 0)
+        for quantity in (1, 2, 3, 4):
+            _publish_fill(bus, quantity)
+        assert _wait_for(lambda: stream.control_overflow_cell[0])
+
+        frames: list[dict] = []
+        with client.websocket_connect(_url(last)) as ws:
+            _read_until(ws, lambda f: frames.append(f) or f["type"] == "snapshot_complete")
+            _types_until_stats(ws)  # still open
+        assert [f["seq"] for f in frames] == list(range(last + 1, last + 1 + len(frames)))
+        assert [f["quantity"] for f in frames[:3]] == ["1", "2", "3"]
+        assert [f["type"] for f in frames[3:] if f["type"] != "quote"] == [
+            "stream_opened",
+            "resync_required",
+            "snapshot_complete",
+        ]
+        assert [f["reason"] for f in frames if "reason" in f] == ["control_overflow"]
+
+        head = stream.serializer.head("ov")
+        with client.websocket_connect(_url(head)) as ws:
+            assert _types_until_stats(ws) == ["stream_opened", "stats"]
 
 
 def test_resume_with_changed_selection_forces_resnapshot() -> None:

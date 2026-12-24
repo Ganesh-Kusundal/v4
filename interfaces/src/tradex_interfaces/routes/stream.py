@@ -367,9 +367,15 @@ class _WsClientSession:
         elif client_supplied_id and not stream_created:
             # A replay goes first, tagged: this untagged frame marks where it ends.
             # An unsent marker from an earlier connection would pass for this one.
+            overflowed = self.control_overflow[0]
+            self.control_overflow[0] = False
             for _ in range(self.control.qsize()):
                 frame = self.control.get_nowait()
-                if frame.get("type") != "stream_opened":
+                if frame.get("type") == "stream_opened":
+                    continue
+                if overflowed:  # a full queue would refuse the marker and set the flag again
+                    resume_prelude.append(self._stamp(frame))
+                else:
                     self.control.put_nowait(frame)
             self._control({
                 "type": "stream_opened",
@@ -377,8 +383,11 @@ class _WsClientSession:
                 "epoch": self.stream.epoch,
                 "resumed": True,
             })
-            if from_seq:
-                kind, decision = self.stream.resume_decision(from_seq)
+            if overflowed or from_seq:
+                if from_seq and not overflowed:
+                    kind, decision = self.stream.resume_decision(from_seq)
+                else:
+                    kind, decision = "resync", "control_overflow"
                 if kind == "replay":
                     resume_prelude = [{**frame, "replayed": True} for frame in decision]
                 else:
