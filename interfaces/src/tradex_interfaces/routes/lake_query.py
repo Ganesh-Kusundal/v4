@@ -772,7 +772,12 @@ def _run_intraday_screener(
               AND bar_count >= 16
               AND close >= {min_price}
               AND avg_daily_volume >= {min_avg_volume}"""
-    order = "l.pace_ratio DESC NULLS LAST" if order_by == "pace" else "l.rank_score DESC"
+    # Pace from an older day is not comparable with the newest day's.
+    order = (
+        "(l.last_date = m.data_max_date) DESC, l.pace_ratio DESC NULLS LAST"
+        if order_by == "pace"
+        else "l.rank_score DESC"
+    )
     cap = "" if symbols else f"LIMIT {limit}"
 
     cat, svc = _service_for_files(recent_files)
@@ -788,9 +793,8 @@ def _run_intraday_screener(
             SELECT
                 symbol,
                 timestamp::DATE AS dt,
-                COALESCE(
-                    sum(volume) FILTER (WHERE timestamp::TIME <= at_time), 0
-                ) AS pace_volume,
+                -- NULL, so left out of the average, when nothing is stored by then
+                sum(volume) FILTER (WHERE timestamp::TIME <= at_time) AS pace_volume,
                 arg_min(open, timestamp) AS open,
                 max(high) AS high,
                 min(low) AS low,
@@ -2111,7 +2115,7 @@ async def lake_intraday_screener(body: LakeIntradayScreenerRequest) -> Any:
     limit = max(5, min(500, int(body.limit or 60)))
     min_price = max(5.0, float(body.min_price or 20))
     min_avg_volume = max(1_000, int(body.min_avg_volume or 50_000))
-    symbols = sorted(set(body.symbols)) if body.symbols else None
+    symbols = sorted({s.upper() for s in body.symbols}) if body.symbols else None
     return _lake_response(
         await asyncio.to_thread(
             _cached_lake_call,

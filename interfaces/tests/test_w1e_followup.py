@@ -4,6 +4,7 @@ brief tasks T1–T8. RED-first tests for each; see .superpowers/sdd/W1E-report.m
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -755,6 +756,43 @@ def test_order_by_pace_puts_the_highest_first_and_unknown_last(tmp_path, monkeyp
         tmp_path, monkeypatch, series, symbols=list(series), order_by="pace"
     )
     assert [r["symbol"] for r in body["rows"]] == ["FAST", "SLOW", "UNKNOWN"]
+
+
+def test_pace_leaves_out_sessions_with_nothing_up_to_the_cutoff(tmp_path, monkeypatch):
+    # Half the earlier sessions start after today's last minute (no 09:45 bar).
+    earlier = [[(_MORNING, 100_000)]] * 10 + [[(_LATE, 100_000)]] * 10
+    series = {"AAA": earlier + [[(_MORNING, 200_000)]]}
+    row = _rows(_screen(tmp_path, monkeypatch, series))["AAA"]
+    assert row["pace_ratio"] == pytest.approx(2.0)
+
+
+def test_order_by_pace_keeps_stale_stocks_behind_the_newest_day(tmp_path, monkeypatch):
+    from tradex_interfaces.routes.lake_query import _run_intraday_screener
+
+    usual = [[(_LATE, 100_000)]] * 17
+    series = {
+        "STALE": usual + [[(_LATE, 900_000)], []],
+        "SLOW": usual + [[(_LATE, 100_000)]] * 2,
+        "FAST": usual + [[(_LATE, 100_000)], [(_LATE, 300_000)]],
+    }
+    monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(_seed_minute_lake(tmp_path, series)))
+    body = _run_intraday_screener(2, 5, 50_000, order_by="pace")
+    assert [r["symbol"] for r in body["rows"]] == ["FAST", "SLOW"]
+
+
+def test_intraday_screener_route_upper_cases_names(monkeypatch):
+    from tradex_interfaces.routes import lake_query
+
+    seen: list = []
+
+    def fake(*_args, symbols, **_kwargs) -> dict:
+        seen.append(symbols)
+        return {"ok": False, "error": "empty_datalake"}
+
+    monkeypatch.setattr(lake_query, "_run_intraday_screener", fake)
+    body = lake_query.LakeIntradayScreenerRequest(symbols=["m&m", "M&M", "aaa"])
+    asyncio.run(lake_query.lake_intraday_screener(body))
+    assert seen == [["AAA", "M&M"]]
 
 
 @pytest.mark.parametrize("symbols", [[], ["A*"], ["../AAA"], ["A"] * 51])
