@@ -160,6 +160,7 @@ export function IntradayChartSidecar({
     client.subscribeBars([{ instrument, interval }]);
     return () => {
       off();
+      client.unsubscribeBars([{ instrument, interval }]);
     };
   }, [cleanSymbol, interval, liveEnabled]);
 

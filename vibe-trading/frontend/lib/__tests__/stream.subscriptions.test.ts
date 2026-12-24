@@ -140,3 +140,96 @@ it("backoff grows until a message arrives", () => {
   ws.receive({ type: "heartbeat" });
   expect(delayAfterDrop()).toBe(1000);
 });
+
+const barFrames = (ws: FakeWS, type = "subscribe_bars") => ws.sent.filter((m) => m.type === type);
+const RELIANCE = { instrument: "NSE:RELIANCE", interval: "5m" };
+const seedBar = (close: number) => ({ time: 1_766_000_000, open: 1, high: 3, low: 1, close, volume: 10 });
+const opened = (resumed: boolean) => ({
+  type: "stream_opened",
+  stream: "s1",
+  payload: { type: "stream_opened", stream: "s1", resumed },
+});
+/** Drop the newest socket and open the one that replaces it. */
+function reconnect(): FakeWS {
+  FakeWS.made[FakeWS.made.length - 1].drop();
+  vi.advanceTimersByTime(1000);
+  const ws = FakeWS.made[FakeWS.made.length - 1];
+  ws.open();
+  return ws;
+}
+
+it("sends one subscribe_bars when asked before the socket opens", () => {
+  const c = client();
+  c.subscribeBars([RELIANCE]);
+  FakeWS.made[0].open();
+  expect(barFrames(FakeWS.made[0])).toEqual([{ type: "subscribe_bars", bars: [RELIANCE] }]);
+});
+
+it("keeps a bar stream until its last holder leaves, then sends unsubscribe_bars", () => {
+  const c = client();
+  const ws = FakeWS.made[0];
+  ws.open();
+  c.subscribeBars([RELIANCE]);
+  c.subscribeBars([RELIANCE]);
+  expect(barFrames(ws)).toHaveLength(1);
+  c.unsubscribeBars([RELIANCE]);
+  expect(barFrames(ws, "unsubscribe_bars")).toEqual([]);
+  c.unsubscribeBars([RELIANCE]);
+  c.unsubscribeBars([RELIANCE]); // nothing left to release
+  expect(barFrames(ws, "unsubscribe_bars")).toEqual([{ type: "unsubscribe_bars", bars: [RELIANCE] }]);
+});
+
+it("re-sends bar streams with a fresh seed after stream_opened resumed:false", () => {
+  const c = client();
+  const ws = FakeWS.made[0];
+  ws.open();
+  ws.receive(opened(false));
+  let close = 2;
+  c.subscribeBars([{ ...RELIANCE, seed: () => ({ currentBucket: seedBar(close++) }) }]);
+  expect(barFrames(ws)).toEqual([
+    { type: "subscribe_bars", bars: [{ ...RELIANCE, seed: { currentBucket: seedBar(2) } }] },
+  ]);
+
+  const fresh = reconnect();
+  fresh.receive(opened(false));
+  expect(barFrames(fresh)).toEqual([
+    { type: "subscribe_bars", bars: [{ ...RELIANCE, seed: { currentBucket: seedBar(3) } }] },
+  ]);
+});
+
+it("does not re-send bar streams after stream_opened resumed:true", () => {
+  const c = client();
+  FakeWS.made[0].open();
+  FakeWS.made[0].receive(opened(false));
+  c.subscribeBars([RELIANCE]);
+  const resumed = reconnect();
+  resumed.receive(opened(true));
+  expect(barFrames(resumed)).toEqual([]);
+});
+
+it("tells a resumed stream what changed while the socket was down", () => {
+  const c = client();
+  FakeWS.made[0].open();
+  FakeWS.made[0].receive(opened(false));
+  c.subscribeBars([RELIANCE]);
+  FakeWS.made[0].drop();
+  const tcs = { instrument: "NSE:TCS", interval: "5m" };
+  c.unsubscribeBars([RELIANCE]);
+  c.subscribeBars([tcs]);
+  vi.advanceTimersByTime(1000);
+  FakeWS.made[1].open();
+  FakeWS.made[1].receive(opened(true));
+  expect(FakeWS.made[1].sent).toEqual([
+    { type: "unsubscribe_bars", bars: [RELIANCE] },
+    { type: "subscribe_bars", bars: [tcs] },
+  ]);
+});
+
+it("ends up subscribed after subscribe, unsubscribe, subscribe before the socket opens", () => {
+  const c = client();
+  c.subscribeBars([RELIANCE]);
+  c.unsubscribeBars([RELIANCE]);
+  c.subscribeBars([RELIANCE]);
+  FakeWS.made[0].open();
+  expect(FakeWS.made[0].sent.map((m) => m.type)).toEqual(["unsubscribe_bars", "subscribe_bars"]);
+});
