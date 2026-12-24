@@ -23,7 +23,8 @@ const skipAlertRows = (host: HTMLElement) =>
 
 type Study = { instanceId: string; name: string; failed: boolean };
 type Chart = { widget: Widget; drawingsKey(id: string): string };
-type Notice = { text: "noHistory" | "chartFailed" | "indicatorsFailed"; stock: string };
+/** `stock` is null when no chart could be built at all: that holds for every stock. */
+type Notice = { text: "noHistory" | "chartFailed" | "indicatorsFailed"; stock: string | null };
 type Held = { text: "partlyRestored" | "unreadable"; replace(): void };
 
 const split = (id: string) => {
@@ -94,7 +95,7 @@ export function PriceChart(props: Props) {
       const [{ createWidget, stripView, RAIL_GROUPS }, { instrumentDrawingsKey }, { createFeed }, indicators, entries] =
         await loadLibrary();
       if (gone) return;
-      if (!entries) return setNotice({ text: "indicatorsFailed", stock: now.current.symbol });
+      if (!entries) return setNotice({ text: "indicatorsFailed", stock: null });
       // Null only for a stock without a name, which the page's address never gives.
       const drawingsKey = (id: string) => instrumentDrawingsKey(split(id)) ?? id;
       let id;
@@ -261,7 +262,7 @@ export function PriceChart(props: Props) {
       setChart({ widget, drawingsKey });
     };
     start().catch(() => {
-      if (!gone) setNotice({ text: "chartFailed", stock: now.current.symbol });
+      if (!gone) setNotice({ text: "chartFailed", stock: null });
     });
     return () => {
       gone = true;
@@ -336,7 +337,7 @@ export function PriceChart(props: Props) {
   };
   // Until the chart is on the page's stock it still shows the one before, under the new name.
   const behind = !!chart && onChart !== symbol;
-  const shownNotice = notice?.stock === symbol ? notice.text : null;
+  const shownNotice = notice && (notice.stock ?? symbol) === symbol ? notice.text : null;
   const failed = behind ? [] : studies.filter((study) => study.failed);
   const ticker = split(symbol).symbol;
 

@@ -353,6 +353,18 @@ describe("PriceChart", () => {
     expect(props.onLayout).not.toHaveBeenCalled();
   });
 
+  it("keeps saying that the chart could not be built when another stock is picked", async () => {
+    vi.mocked(api.getIndicatorCatalogue).mockRejectedValueOnce(new Error("down"));
+    const { update } = await show();
+    await update({ symbol: "NSE:TCS" });
+    expect(screen.getByText("Couldn't load the list of indicators")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await settle();
+    expect(widgets).toHaveLength(1);
+    expect(widgets[0]!.options.symbol).toBe("TCS");
+    expect(screen.queryByText("Couldn't load the list of indicators")).toBeNull();
+  });
+
   it("passes no anchored-vwap or fixed-range-volume-profile tool", async () => {
     await show();
     const { tools } = widgets[0]!.options.rail as { tools: string[] };
@@ -486,7 +498,8 @@ describe("PriceChart", () => {
     expect(document.querySelectorAll(alerts).length).toBeGreaterThan(1);
     expect(host.querySelectorAll(alerts)).toHaveLength(document.querySelectorAll(alerts).length);
     for (const entry of [String.raw`.oac-topbar\_\_alerts`, "[data-mobile-action=alerts]", "[data-act=chart-alerts]", "[data-act^=alert-]"])
-      expect(host.className).toContain(`[&_${entry}]:!hidden`);
+      // Joined, as Tailwind reads this file too: a template would be a class to it, with CSS that breaks the build.
+      expect(host.className).toContain("[&_" + entry + "]:!hidden");
 
     // The library puts the focus on the first row, and a hidden one cannot take it.
     act(() => widgets[0]!.emitChart("contextmenu"));

@@ -164,7 +164,7 @@ it("puts the chosen stock and interval in the address, and Back returns to the p
 it("says 'NSE shares only' for a rejected address and opens the saved stock", async () => {
   open("?symbol=BSE:INFY&tf=5m");
   expect(await screen.findByTestId("chart")).toHaveTextContent("NSE:TCS 5m");
-  expect(screen.getByText("BSE:INFY can't be shown. The workspace covers NSE shares only.")).toBeInTheDocument();
+  expect(await screen.findByText("BSE:INFY can't be shown. The workspace covers NSE shares only.")).toBeInTheDocument();
   await pick("INFY");
   await waitFor(() => expect(screen.queryByText(/NSE shares only/)).toBeNull());
 });
@@ -317,7 +317,7 @@ it("hides the market strip at 1180 px, turns the list into a Stocks button at 10
   setWidth(1181);
   let view = open();
   await screen.findByTestId("chart");
-  expect(market).toHaveBeenCalled();
+  await waitFor(() => expect(market).toHaveBeenCalled());
   expect(screen.queryByRole("button", { name: "Stocks" })).toBeNull();
   view.unmount();
 
