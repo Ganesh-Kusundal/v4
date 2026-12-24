@@ -101,9 +101,12 @@ export function PriceChart(props: Props) {
       const restore = (bars: { time: unknown }[]) => {
         if (restored) return;
         const { widget: saved, shownAgainst: at } = layout;
-        const current = { ...split(now.current.symbol), interval: widget.interval() };
+        // The stock on the chart, not the page's: restoring onto another one loads it before its drawings are read.
+        const current = { symbol: widget.symbol(), exchange: widget.exchange(), interval: widget.interval() };
         const sameView =
-          at?.symbol === now.current.symbol && at.interval === current.interval && at.lastTime === bars.at(-1)?.time;
+          at?.symbol === `${current.exchange}:${current.symbol}` &&
+          at.interval === current.interval &&
+          at.lastTime === bars.at(-1)?.time;
         let state = null;
         if (saved) {
           // The drawings have their own document. A copy in the layout would bring back deleted ones.

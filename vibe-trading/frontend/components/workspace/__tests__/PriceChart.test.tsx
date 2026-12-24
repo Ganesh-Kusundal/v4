@@ -248,6 +248,22 @@ describe("PriceChart", () => {
     expect(widgets).toHaveLength(1);
   });
 
+  it("restores the layout on the stock it has bars for while the next stock's drawings are still loading", async () => {
+    const drawings = new WorkspaceDrawings();
+    const { update } = await show({ drawings, layout: layout({ widget: saved }) });
+    let primed = () => {};
+    vi.spyOn(drawings, "prime").mockImplementation(() => new Promise((done) => (primed = done)));
+    await update({ symbol: "NSE:TCS" });
+    await load([100]);
+    // Restoring onto TCS would switch the chart before its drawings are there, and they would never show.
+    expect(widgets[0]!.restoreState).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ symbol: "RELIANCE", exchange: "NSE" }),
+    );
+    primed();
+    await settle();
+    expect(widgets[0]!.setSymbol).toHaveBeenCalledExactlyOnceWith("TCS", "NSE");
+  });
+
   it("shows 'No price history for X' when there are no bars, and 'Couldn't load prices for X' with Try again when the request fails", async () => {
     await show();
     await load([]);
