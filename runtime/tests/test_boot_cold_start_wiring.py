@@ -73,7 +73,7 @@ from tradex_market_data.feed.service import FeedNotReadyError, MarketFeed
 from tradex_runtime.live_fill_bridge import AVG_PRICE_FALLBACK_METRIC
 from tradex_runtime.startup import boot
 
-from trading.tests.risk_support import permissive_risk
+from trading.tests.risk_support import permissive_risk, publish_fresh_quote
 
 INSTRUMENT = Equity.of("NSE", "RELIANCE")
 _EPOCH = int(datetime(2026, 9, 24, 10, 0, tzinfo=UTC).timestamp())
@@ -469,6 +469,7 @@ def test_paper_mode_still_trades() -> None:
     """The paper path still fills an order, now through a READY feed gate."""
     session = boot(AppConfig(risk=permissive_risk(), broker_id=BrokerId.PAPER, mode="paper"))
     try:
+        publish_fresh_quote(session, INSTRUMENT, "100")
         receipt = session.engine.submit(_order("paper-unaffected"))
         assert receipt.status in (OrderStatus.FILLED, OrderStatus.SUBMITTED)
     finally:

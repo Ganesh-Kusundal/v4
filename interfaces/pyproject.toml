@@ -58,9 +58,3 @@ tradex-agent = "tradex_interfaces.agent_bridge:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/tradex_interfaces"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-addopts = "--import-mode=importlib"
-pythonpath = ["src"]
-filterwarnings = ["ignore::DeprecationWarning"]

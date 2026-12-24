@@ -20,7 +20,7 @@ from tradex_domain.instruments import Equity
 from tradex_domain.value_objects import Price, Quantity
 from tradex_runtime.startup import boot
 
-from trading.tests.risk_support import app_config, permissive_risk
+from trading.tests.risk_support import app_config, permissive_risk, publish_fresh_quote
 
 
 def _request() -> OrderRequest:
@@ -52,6 +52,7 @@ class TestPaperWiring:
 
     def test_paper_session_routes_order_through_engine(self) -> None:
         session = boot(AppConfig(risk=permissive_risk(), mode="paper"))
+        publish_fresh_quote(session, Equity.of("NSE", "RELIANCE"), "100")
         receipt = session.engine.submit(_request())
         assert receipt.status in (OrderStatus.FILLED, OrderStatus.SUBMITTED)
         session.stop()

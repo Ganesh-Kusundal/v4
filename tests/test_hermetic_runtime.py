@@ -22,6 +22,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -51,6 +52,23 @@ def test_the_suite_runtime_dir_is_a_temp_directory() -> None:
     assert _REPO_ROOT not in runtime_dir.parents, (
         "a test durable path resolved inside the repository"
     )
+
+
+def test_no_package_declares_its_own_pytest_config() -> None:
+    """A package-level section makes that package the rootdir, so ``pytest
+    <package>/tests`` never loads the root conftest and paper boots write into
+    the operator's real order history."""
+    manifests = [
+        *_REPO_ROOT.glob("*/pyproject.toml"),
+        *_REPO_ROOT.glob("services/*/pyproject.toml"),
+    ]
+    assert manifests, "found no package manifests"
+    offenders = [
+        str(path.relative_to(_REPO_ROOT))
+        for path in manifests
+        if "pytest" in tomllib.loads(path.read_text(encoding="utf-8")).get("tool", {})
+    ]
+    assert offenders == [], "move these pytest settings to the root pyproject.toml"
 
 
 def test_app_config_reads_the_pinned_runtime_dir() -> None:

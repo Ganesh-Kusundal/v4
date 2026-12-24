@@ -45,7 +45,7 @@ from decimal import Decimal
 from typing import Any
 
 from tradex_config.schema import AppConfig, RiskConfig
-from tradex_domain import UNBOUNDED
+from tradex_domain import UNBOUNDED, Equity, Price, Quote
 
 #: The three value/rate limits get real, round, deliberately huge values: well
 #: above any notional a test places, so they are present in the risk path and
@@ -127,6 +127,15 @@ def app_config(**overrides: Any) -> AppConfig:
     """
     overrides.setdefault("risk", permissive_risk())
     return AppConfig(**overrides)
+
+
+def publish_fresh_quote(session: Any, instrument: Equity, ltp: str) -> None:
+    """Price ``instrument`` now, as a live feed would.
+
+    A paper or live boot refuses a new order (``marks_not_fresh``) until the
+    session holds a quote younger than ``max_mark_age_seconds``.
+    """
+    session.bus.publish(Quote(instrument=instrument, ltp=Price(value=Decimal(ltp))))
 
 
 class FrozenClock:

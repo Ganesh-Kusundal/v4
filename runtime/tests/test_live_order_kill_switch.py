@@ -85,7 +85,7 @@ from tradex_domain.execution import OrderRequest
 from tradex_domain.value_objects import Price, Quantity
 from tradex_runtime.session_impl import SessionState
 
-from trading.tests.risk_support import permissive_risk
+from trading.tests.risk_support import permissive_risk, publish_fresh_quote
 
 #: The one instrument the runtime suite's live boots trade. Matches the tape
 #: ``named_tape`` names, because an order for an instrument the feed was never
@@ -404,6 +404,7 @@ class TestPaperModeIsForcedOpen:
 
         session = startup_mod.boot(cfg)
         try:
+            publish_fresh_quote(session, _INSTRUMENT, "2500")
             receipt = session.engine.submit(_order())
             assert receipt.status == OrderStatus.FILLED, (
                 "paper must ignore the live kill switch; it trades against a "
@@ -430,6 +431,8 @@ class TestPaperModeIsForcedOpen:
         closed = startup_mod.boot(_paper_cfg(live_orders_enabled=False))
         opened = startup_mod.boot(_paper_cfg(live_orders_enabled=True))
         try:
+            publish_fresh_quote(closed, _INSTRUMENT, "2500")
+            publish_fresh_quote(opened, _INSTRUMENT, "2500")
             assert closed.engine.submit(_order()).status == OrderStatus.FILLED
             assert opened.engine.submit(_order()).status == OrderStatus.FILLED
         finally:
@@ -495,6 +498,7 @@ class TestTheGateIsTheSameGateInBothPlaces:
         session = startup_mod.boot(_paper_cfg(live_orders_enabled=False))
         try:
             session.assert_order_gate_open()  # must not raise
+            publish_fresh_quote(session, _INSTRUMENT, "2500")
             assert session.engine.submit(_order()).status == OrderStatus.FILLED
         finally:
             session.stop()

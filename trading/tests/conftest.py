@@ -15,9 +15,8 @@ used to ship and the baseline the suites' 3s/5s/8s/15s values were tuned
 against) and raises ``TimeoutError`` in the calling thread, so a missing ack
 fails fast and names itself.
 
-It lives here rather than in the repo-root conftest because that file is only
-loaded for a root-directory run, and ``cd trading && python -m pytest`` is a
-documented workflow that needs the deadline just as much.
+The repo-root conftest is loaded for every run too, including one started inside
+``trading/``: only the root ``pyproject.toml`` holds pytest settings.
 """
 
 from __future__ import annotations

@@ -38,11 +38,3 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-addopts = "--import-mode=importlib"
-pythonpath = ["src"]
-filterwarnings = [
-    "ignore::DeprecationWarning",
-]

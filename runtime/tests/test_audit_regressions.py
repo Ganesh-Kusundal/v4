@@ -23,7 +23,7 @@ from tradex_domain.instruments import Equity
 from tradex_domain.value_objects import Price, Quantity
 from tradex_runtime.startup import boot
 
-from trading.tests.risk_support import app_config, permissive_risk
+from trading.tests.risk_support import app_config, permissive_risk, publish_fresh_quote
 
 
 def _equity() -> Equity:
@@ -124,6 +124,7 @@ class TestRiskGateRegression:
             risk=permissive_risk(max_order_value=Decimal("5000")),
         )
         session = boot(config)
+        publish_fresh_quote(session, _equity(), "100")
         # price=100 * quantity=2 = 200 < max_order_value=5000
         receipt = session.engine.submit(_request(quantity=2, price=Decimal("100")))
         assert receipt.status in (OrderStatus.FILLED, OrderStatus.SUBMITTED)
@@ -146,6 +147,7 @@ class TestPaperModeRegression:
 
     def test_paper_mode_submit_works(self) -> None:
         session = boot(_CFG)
+        publish_fresh_quote(session, _equity(), "100")
         receipt = session.engine.submit(_request())
         assert receipt.status in (OrderStatus.FILLED, OrderStatus.SUBMITTED)
         session.stop()

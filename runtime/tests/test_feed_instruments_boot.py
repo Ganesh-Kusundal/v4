@@ -53,7 +53,7 @@ from tradex_market_data.feed.recovery import HistoryServiceHistoryProvider
 from tradex_market_data.feed.service import MarketFeed
 from tradex_runtime.startup import boot
 
-from trading.tests.risk_support import permissive_risk
+from trading.tests.risk_support import permissive_risk, publish_fresh_quote
 
 _VAR = "TRADEX_FEED_INSTRUMENTS"
 _EPOCH = 1789946400  # 2026-09-24T10:00Z
@@ -299,6 +299,7 @@ def test_paper_with_no_variable_still_fills_through_a_ready_gate() -> None:
         assert session.market_feed is not None
         assert session.feed_supervisor.ready
         assert session.state == "READY"
+        publish_fresh_quote(session, Equity.of("NSE", "RELIANCE"), "100")
         receipt = session.engine.submit(
             _order(Equity.of("NSE", "RELIANCE"), "paper-unset")
         )
@@ -323,6 +324,7 @@ def test_paper_with_a_named_tape_subscribes_nothing_and_still_fills(
         assert started == []
         assert session.feed_supervisor.ready
         assert session.state == "READY"
+        publish_fresh_quote(session, Equity.of("NSE", "RELIANCE"), "100")
         receipt = session.engine.submit(
             _order(Equity.of("NSE", "RELIANCE"), "paper-named")
         )

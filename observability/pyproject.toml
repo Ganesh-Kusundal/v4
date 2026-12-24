@@ -11,9 +11,3 @@ dependencies = []
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/tradex_observability"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-addopts = "--import-mode=importlib"
-pythonpath = ["src"]
-filterwarnings = ["ignore::DeprecationWarning"]
