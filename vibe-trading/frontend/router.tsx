@@ -107,6 +107,10 @@ const ResearchJourney = lazyWithRetry(() =>
   import("@/pages/ResearchJourney").then((m) => ({ default: m.ResearchJourney })),
 );
 
+const Workspace = lazyWithRetry(() =>
+  import("@/pages/Workspace").then((m) => ({ default: m.Workspace })),
+);
+
 function PageLoader() {
   return (
     <div className="flex h-[60vh] items-center justify-center text-muted-foreground">
@@ -133,6 +137,7 @@ export const router = createBrowserRouter([
         children: [
           { path: "/", element: wrap(Dashboard) },
           { path: "/dashboard", element: wrap(Dashboard) },
+          { path: "/workspace", element: wrap(Workspace) },
           { path: "/about", element: wrap(Home) },
           { path: "/agent", element: wrap(Agent) },
           { path: "/runtime", element: wrap(Runtime) },

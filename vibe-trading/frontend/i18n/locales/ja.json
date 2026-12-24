@@ -37,7 +37,8 @@
       "settings": "モデル、データソース、ブローカー接続を設定します。",
       "researchArtifacts": "証拠に基づく分析をセッション間で保存して再利用します。",
       "researchLab": "取引コスト、固定パラメータによるサンプル外成績、ファクター定義と保存済み証拠を検証します。",
-      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results."
+      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results.",
+      "workspace": "ライブチャート、銘柄一覧、主要な指標を1画面で確認できます。閲覧専用です。"
     },
     "instructions": {
       "reports": "まずアシスタントに戦略のバックテストを依頼し、ここで結果を開きます。会話で作成した PDF などは元の会話からダウンロードします。",
@@ -79,7 +80,8 @@
     "sessionsLoadFailed": "会話を読み込めません。",
     "researchArtifacts": "リサーチ成果物",
     "researchLab": "リサーチラボ",
-    "brainLab": "Brain Lab"
+    "brainLab": "Brain Lab",
+    "workspace": "ワークスペース"
   },
   "researchArtifacts": {
     "compareTitle": "リビジョン比較",
@@ -2304,5 +2306,55 @@
     "credentialsRequired": "認証情報が必要",
     "downloaded": "取得済み · 網羅性未検証",
     "coverageHint": "取得行は間引かず保存します。取引カレンダーや時間グリッドで検証したデータのみ完全と表示し、履歴の欠落を直近データで置き換えません。"
+  },
+  "workspace": {
+    "unusualVolume": "本日の出来高急増",
+    "watchlist": "ウォッチリスト",
+    "addStock": "銘柄を追加",
+    "useNifty50": "Nifty 50 を使う",
+    "remove": "{{symbol}} を削除",
+    "watchlistFull": "ウォッチリストは50銘柄までです。追加するには1つ削除してください。",
+    "held": "保有",
+    "stocks": "銘柄",
+    "search": "銘柄を検索",
+    "up": "値上がり {{count}}",
+    "down": "値下がり {{count}}",
+    "vix": "VIX",
+    "pricesAsOf": "{{time}} 時点の価格",
+    "delayed": "遅延価格（{{time}} 時点）",
+    "marketClosed": "取引終了。最終価格 {{time}}。",
+    "paper": "ペーパー取引",
+    "live": "実取引",
+    "cash": "現金 {{amount}}",
+    "ordersAllowed": "注文可能",
+    "ordersBlocked": "注文停止中",
+    "ordersUnknown": "注文の状態は不明",
+    "ordersLink": "「取引の状態」で変更",
+    "pace": "出来高はこの時間帯の通常の{{ratio}}倍",
+    "atr": "ATR",
+    "range52w": "52週レンジ",
+    "noHistory": "{{symbol}} の価格履歴がありません",
+    "nseOnly": "{{symbol}} は表示できません。ワークスペースは NSE の株式のみ対象です。",
+    "chartFailed": "{{symbol}} の価格を読み込めませんでした",
+    "listFailed": "このリストを読み込めませんでした",
+    "unusualEmpty": "本日はまだ目立った動きはありません",
+    "indicators": "インジケーター",
+    "addIndicator": "インジケーターを追加",
+    "removeIndicator": "{{name}} を削除",
+    "indicatorFailed": "{{name}} を読み込めませんでした",
+    "retry": "再試行",
+    "conflict": "別のタブで変更されました",
+    "loadTheirs": "相手の内容を読み込む",
+    "keepMine": "自分の内容を残す",
+    "notSaved": "未保存です。再試行しています。",
+    "unreadable": "保存内容を読み取れなかったため、初期設定を表示しています。",
+    "replaceIt": "置き換える",
+    "tooNarrow": "ワークスペースにはより広い画面が必要です。",
+    "regions": {
+      "topBar": "上部バー",
+      "stockList": "銘柄一覧",
+      "header": "銘柄の詳細",
+      "chart": "価格チャート"
+    }
   }
 }

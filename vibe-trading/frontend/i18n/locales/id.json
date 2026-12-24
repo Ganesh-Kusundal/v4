@@ -43,7 +43,8 @@
       "settings": "Atur model, sumber data, dan koneksi broker.",
       "researchArtifacts": "Simpan dan gunakan kembali analisis berbasis bukti antarsesi.",
       "researchLab": "Periksa biaya, parameter terkunci di luar sampel, rumus faktor, dan bukti tersimpan.",
-      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results."
+      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results.",
+      "workspace": "Grafik langsung, daftar saham, dan data penting dalam satu layar. Hanya baca."
     },
     "instructions": {
       "reports": "Minta asisten melakukan backtest strategi terlebih dahulu, lalu buka hasilnya di sini. Unduh PDF dan dokumen yang dibuat di chat dari percakapan asal.",
@@ -85,7 +86,8 @@
     "sessionsLoadFailed": "Percakapan tidak dapat dimuat.",
     "researchArtifacts": "Artefak riset",
     "researchLab": "Laboratorium riset",
-    "brainLab": "Brain Lab"
+    "brainLab": "Brain Lab",
+    "workspace": "Ruang kerja"
   },
   "researchArtifacts": {
     "compareTitle": "Perbandingan revisi",
@@ -2304,5 +2306,55 @@
     "credentialsRequired": "Memerlukan kredensial",
     "downloaded": "Diunduh · cakupan belum diverifikasi",
     "coverageHint": "Baris yang tersedia disimpan tanpa sampling. Hanya data yang diverifikasi dengan kalender atau kisi waktu ditandai lengkap; riwayat yang hilang tidak diganti data terbaru."
+  },
+  "workspace": {
+    "unusualVolume": "Volume tidak biasa hari ini",
+    "watchlist": "Daftar pantau",
+    "addStock": "Tambah saham",
+    "useNifty50": "Pakai Nifty 50",
+    "remove": "Hapus {{symbol}}",
+    "watchlistFull": "Daftar pantau menampung 50 saham. Hapus satu untuk menambah yang lain.",
+    "held": "Dimiliki",
+    "stocks": "Saham",
+    "search": "Cari saham",
+    "up": "{{count}} naik",
+    "down": "{{count}} turun",
+    "vix": "VIX",
+    "pricesAsOf": "Harga per {{time}}",
+    "delayed": "Harga tertunda, per {{time}}",
+    "marketClosed": "Pasar tutup. Harga terakhir {{time}}.",
+    "paper": "Perdagangan simulasi",
+    "live": "Perdagangan nyata",
+    "cash": "Kas {{amount}}",
+    "ordersAllowed": "Order diizinkan",
+    "ordersBlocked": "Order diblokir",
+    "ordersUnknown": "Status order tidak diketahui",
+    "ordersLink": "Ubah di Status perdagangan",
+    "pace": "Volume {{ratio}}× normal untuk jam ini",
+    "atr": "ATR",
+    "range52w": "Rentang 52 minggu",
+    "noHistory": "Tidak ada riwayat harga untuk {{symbol}}",
+    "nseOnly": "{{symbol}} tidak dapat ditampilkan. Ruang kerja hanya mencakup saham NSE.",
+    "chartFailed": "Harga {{symbol}} tidak dapat dimuat",
+    "listFailed": "Daftar ini tidak dapat dimuat",
+    "unusualEmpty": "Belum ada yang tidak biasa hari ini",
+    "indicators": "Indikator",
+    "addIndicator": "Tambah indikator",
+    "removeIndicator": "Hapus {{name}}",
+    "indicatorFailed": "{{name}} tidak dapat dimuat",
+    "retry": "Coba lagi",
+    "conflict": "Diubah di tab lain",
+    "loadTheirs": "Muat versi lain",
+    "keepMine": "Simpan versi saya",
+    "notSaved": "Belum tersimpan. Mencoba lagi.",
+    "unreadable": "Versi tersimpan tidak dapat dibaca, jadi ini versi bawaan.",
+    "replaceIt": "Ganti",
+    "tooNarrow": "Ruang kerja memerlukan layar yang lebih lebar.",
+    "regions": {
+      "topBar": "Bilah atas",
+      "stockList": "Daftar saham",
+      "header": "Detail saham",
+      "chart": "Grafik harga"
+    }
   }
 }

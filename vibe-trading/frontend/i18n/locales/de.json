@@ -43,7 +43,8 @@
       "settings": "Modelle, Datenquellen und Brokerverbindungen konfigurieren.",
       "researchArtifacts": "Beleggestützte Analysen sitzungsübergreifend speichern und wiederverwenden.",
       "researchLab": "Prüfen Sie Kosten, fixierte Parameter außerhalb der Stichprobe, Faktordefinitionen und gespeicherte Belege.",
-      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results."
+      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results.",
+      "workspace": "Live-Chart, Aktienliste und wichtige Kennzahlen auf einem Bildschirm. Nur Ansicht."
     },
     "instructions": {
       "reports": "Bitte den Assistenten zuerst um einen Strategie-Backtest und öffne hier die Ergebnisse. Im Chat erstellte PDFs und andere Dokumente lädst du in der ursprünglichen Unterhaltung herunter.",
@@ -85,7 +86,8 @@
     "sessionsLoadFailed": "Gespräche können nicht geladen werden.",
     "researchArtifacts": "Recherche-Artefakte",
     "researchLab": "Forschungslabor",
-    "brainLab": "Brain Lab"
+    "brainLab": "Brain Lab",
+    "workspace": "Arbeitsbereich"
   },
   "researchArtifacts": {
     "compareTitle": "Revisionsvergleich",
@@ -2304,5 +2306,55 @@
     "credentialsRequired": "Zugangsdaten erforderlich",
     "downloaded": "Heruntergeladen · Abdeckung ungeprüft",
     "coverageHint": "Verfügbare Zeilen werden ohne Stichproben gespeichert. Nur anhand von Handelskalender oder Zeitraster geprüfte Daten gelten als vollständig; fehlende Historie wird nicht durch aktuelle Daten ersetzt."
+  },
+  "workspace": {
+    "unusualVolume": "Ungewöhnliches Volumen heute",
+    "watchlist": "Watchlist",
+    "addStock": "Aktie hinzufügen",
+    "useNifty50": "Nifty 50 verwenden",
+    "remove": "{{symbol}} entfernen",
+    "watchlistFull": "Die Watchlist fasst 50 Aktien. Entfernen Sie eine, um eine weitere hinzuzufügen.",
+    "held": "Im Bestand",
+    "stocks": "Aktien",
+    "search": "Aktien suchen",
+    "up": "{{count}} im Plus",
+    "down": "{{count}} im Minus",
+    "vix": "VIX",
+    "pricesAsOf": "Kurse Stand {{time}}",
+    "delayed": "Verzögerte Kurse, Stand {{time}}",
+    "marketClosed": "Markt geschlossen. Letzter Kurs {{time}}.",
+    "paper": "Papierhandel",
+    "live": "Echtgeldhandel",
+    "cash": "Barbestand {{amount}}",
+    "ordersAllowed": "Orders erlaubt",
+    "ordersBlocked": "Orders gesperrt",
+    "ordersUnknown": "Orderstatus unbekannt",
+    "ordersLink": "Unter Handelsstatus ändern",
+    "pace": "Volumen {{ratio}}× normal für diese Uhrzeit",
+    "atr": "ATR",
+    "range52w": "52-Wochen-Spanne",
+    "noHistory": "Keine Kurshistorie für {{symbol}}",
+    "nseOnly": "{{symbol}} kann nicht angezeigt werden. Der Arbeitsbereich umfasst nur NSE-Aktien.",
+    "chartFailed": "Kurse für {{symbol}} konnten nicht geladen werden",
+    "listFailed": "Diese Liste konnte nicht geladen werden",
+    "unusualEmpty": "Heute noch nichts Ungewöhnliches",
+    "indicators": "Indikatoren",
+    "addIndicator": "Indikator hinzufügen",
+    "removeIndicator": "{{name}} entfernen",
+    "indicatorFailed": "{{name}} konnte nicht geladen werden",
+    "retry": "Erneut versuchen",
+    "conflict": "In einem anderen Tab geändert",
+    "loadTheirs": "Andere Version laden",
+    "keepMine": "Meine behalten",
+    "notSaved": "Nicht gespeichert. Neuer Versuch läuft.",
+    "unreadable": "Die gespeicherte Version war nicht lesbar, daher sehen Sie den Standard.",
+    "replaceIt": "Ersetzen",
+    "tooNarrow": "Der Arbeitsbereich braucht einen breiteren Bildschirm.",
+    "regions": {
+      "topBar": "Obere Leiste",
+      "stockList": "Aktienliste",
+      "header": "Aktiendetails",
+      "chart": "Kurschart"
+    }
   }
 }

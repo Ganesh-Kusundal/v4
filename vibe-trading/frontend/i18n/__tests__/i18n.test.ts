@@ -215,7 +215,7 @@ describe("new locale content", () => {
       "SMTP STARTTLS", "SMTP SSL", "Forex", "BaoStock", "OAuth", "HHI", "SHA-256",
       "R²", "Beta", "Delta", "Pearson", "Spearman", "Spot", "Gamma", "Theta", "Vega", "Rho",
       "Alpha Zoo", "IR", "IC>0", "n", "ID", "Qlib 158", "GTJA 191", "Momentum",
-      "Pine Script v6", "Pine Script", "Test", "Normal", "name@example.com",
+      "Pine Script v6", "Pine Script", "Test", "Normal", "name@example.com", "VIX", "ATR",
     ]);
     const copied = Object.entries(collectStrings(locales.tr)).filter(([key, value]) => {
       const prose = value.replace(/\{\{.*?\}\}/g, "");

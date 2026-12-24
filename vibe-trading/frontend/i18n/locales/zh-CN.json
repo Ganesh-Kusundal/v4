@@ -37,7 +37,8 @@
       "settings": "配置模型、数据源和券商连接。",
       "researchArtifacts": "跨会话保存并复用有证据支持的分析。",
       "researchLab": "检验交易成本、锁定参数的样本外表现、因子定义和已保存的研究证据。",
-      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results."
+      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results.",
+      "workspace": "在一个屏幕上查看实时图表、股票列表和关键数据。仅供查看。"
     },
     "instructions": {
       "reports": "先在研究助手中描述策略并完成回测，再到这里打开结果。聊天生成的 PDF 等文档在原对话中下载。",
@@ -79,7 +80,8 @@
     "sessionsLoadFailed": "无法加载会话。",
     "researchArtifacts": "研究资料",
     "researchLab": "研究实验室",
-    "brainLab": "Brain Lab"
+    "brainLab": "Brain Lab",
+    "workspace": "工作台"
   },
   "researchArtifacts": {
     "compareTitle": "修订比较",
@@ -2304,5 +2306,55 @@
     "credentialsRequired": "需要凭据",
     "downloaded": "已下载 · 覆盖未验证",
     "coverageHint": "可用数据按原始行保存，不抽样。只有通过交易日历或时间网格验证的数据才标为完整；历史缺口会明确报告，不用近期数据替代。"
+  },
+  "workspace": {
+    "unusualVolume": "今日成交量异动",
+    "watchlist": "自选股",
+    "addStock": "添加股票",
+    "useNifty50": "使用 Nifty 50",
+    "remove": "移除 {{symbol}}",
+    "watchlistFull": "自选股最多 50 只。请先移除一只再添加。",
+    "held": "持仓",
+    "stocks": "股票",
+    "search": "搜索股票",
+    "up": "{{count}} 家上涨",
+    "down": "{{count}} 家下跌",
+    "vix": "VIX",
+    "pricesAsOf": "价格截至 {{time}}",
+    "delayed": "延迟行情，截至 {{time}}",
+    "marketClosed": "已休市。最后价格时间 {{time}}。",
+    "paper": "模拟交易",
+    "live": "实盘交易",
+    "cash": "现金 {{amount}}",
+    "ordersAllowed": "允许下单",
+    "ordersBlocked": "禁止下单",
+    "ordersUnknown": "下单状态未知",
+    "ordersLink": "在“交易状态”中更改",
+    "pace": "成交量为同时段正常水平的 {{ratio}} 倍",
+    "atr": "ATR",
+    "range52w": "52 周区间",
+    "noHistory": "{{symbol}} 没有历史价格",
+    "nseOnly": "无法显示 {{symbol}}。工作台仅支持 NSE 股票。",
+    "chartFailed": "无法加载 {{symbol}} 的价格",
+    "listFailed": "无法加载此列表",
+    "unusualEmpty": "今日暂无异动",
+    "indicators": "指标",
+    "addIndicator": "添加指标",
+    "removeIndicator": "移除 {{name}}",
+    "indicatorFailed": "无法加载 {{name}}",
+    "retry": "重试",
+    "conflict": "已在另一个标签页中更改",
+    "loadTheirs": "加载对方版本",
+    "keepMine": "保留我的版本",
+    "notSaved": "未保存。正在重试。",
+    "unreadable": "无法读取已保存的版本，当前显示默认设置。",
+    "replaceIt": "替换它",
+    "tooNarrow": "工作台需要更宽的屏幕。",
+    "regions": {
+      "topBar": "顶部栏",
+      "stockList": "股票列表",
+      "header": "股票详情",
+      "chart": "价格图表"
+    }
   }
 }

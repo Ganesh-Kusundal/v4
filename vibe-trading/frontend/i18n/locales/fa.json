@@ -43,7 +43,8 @@
       "settings": "مدل‌ها، منابع داده و اتصال کارگزاران را تنظیم کنید.",
       "researchArtifacts": "تحلیل‌های مبتنی بر شواهد را میان نشست‌ها ذخیره و دوباره استفاده کنید.",
       "researchLab": "هزینه‌ها، پارامترهای ثابت خارج از نمونه، تعریف عوامل و شواهد ذخیره‌شده را بررسی کنید.",
-      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results."
+      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results.",
+      "workspace": "نمودار زنده، فهرست سهام و اطلاعات کلیدی سهم در یک صفحه. فقط برای مشاهده."
     },
     "instructions": {
       "reports": "ابتدا از دستیار پژوهش بخواهید راهبردی را پس‌آزمایی کند، سپس نتیجه را اینجا باز کنید. PDFها و سایر اسناد ساخته‌شده در گفتگو را از همان گفتگو دریافت کنید.",
@@ -85,7 +86,8 @@
     "sessionsLoadFailed": "گفتگوها بارگذاری نمی‌شوند.",
     "researchArtifacts": "خروجی‌های پژوهش",
     "researchLab": "آزمایشگاه پژوهش",
-    "brainLab": "Brain Lab"
+    "brainLab": "Brain Lab",
+    "workspace": "فضای کار"
   },
   "researchArtifacts": {
     "compareTitle": "مقایسه بازبینی‌ها",
@@ -2304,5 +2306,55 @@
     "credentialsRequired": "نیازمند اطلاعات ورود",
     "downloaded": "دریافت شد · پوشش تأیید نشده",
     "coverageHint": "ردیف‌های موجود بدون نمونه‌برداری ذخیره می‌شوند. فقط داده‌های تأییدشده با تقویم یا شبکه زمانی کامل علامت می‌خورند؛ تاریخچه مفقود با داده‌های جدید جایگزین نمی‌شود."
+  },
+  "workspace": {
+    "unusualVolume": "حجم غیرعادی امروز",
+    "watchlist": "دیده‌بان",
+    "addStock": "افزودن سهم",
+    "useNifty50": "استفاده از Nifty 50",
+    "remove": "حذف {{symbol}}",
+    "watchlistFull": "دیده‌بان گنجایش ۵۰ سهم دارد. برای افزودن، یکی را حذف کنید.",
+    "held": "دارایی‌ها",
+    "stocks": "سهام",
+    "search": "جستجوی سهم",
+    "up": "{{count}} مثبت",
+    "down": "{{count}} منفی",
+    "vix": "VIX",
+    "pricesAsOf": "قیمت‌ها تا {{time}}",
+    "delayed": "قیمت‌های با تأخیر، تا {{time}}",
+    "marketClosed": "بازار بسته است. آخرین قیمت {{time}}.",
+    "paper": "معامله آزمایشی",
+    "live": "معامله واقعی",
+    "cash": "وجه نقد {{amount}}",
+    "ordersAllowed": "ثبت سفارش مجاز است",
+    "ordersBlocked": "ثبت سفارش مسدود است",
+    "ordersUnknown": "وضعیت سفارش نامشخص است",
+    "ordersLink": "از وضعیت معاملات تغییر دهید",
+    "pace": "حجم {{ratio}}× عادی برای این ساعت",
+    "atr": "ATR",
+    "range52w": "بازه ۵۲ هفته‌ای",
+    "noHistory": "سابقه قیمتی برای {{symbol}} وجود ندارد",
+    "nseOnly": "{{symbol}} قابل نمایش نیست. فضای کار فقط سهام NSE را پوشش می‌دهد.",
+    "chartFailed": "بارگذاری قیمت‌های {{symbol}} ممکن نشد",
+    "listFailed": "بارگذاری این فهرست ممکن نشد",
+    "unusualEmpty": "امروز هنوز مورد غیرعادی نبوده است",
+    "indicators": "اندیکاتورها",
+    "addIndicator": "افزودن اندیکاتور",
+    "removeIndicator": "حذف {{name}}",
+    "indicatorFailed": "بارگذاری {{name}} ممکن نشد",
+    "retry": "تلاش دوباره",
+    "conflict": "در برگه دیگری تغییر کرده است",
+    "loadTheirs": "بارگذاری نسخه دیگر",
+    "keepMine": "نگه‌داشتن نسخه من",
+    "notSaved": "ذخیره نشد. در حال تلاش دوباره.",
+    "unreadable": "نسخه ذخیره‌شده خوانده نشد، بنابراین پیش‌فرض نمایش داده می‌شود.",
+    "replaceIt": "جایگزینی آن",
+    "tooNarrow": "فضای کار به صفحه‌ای پهن‌تر نیاز دارد.",
+    "regions": {
+      "topBar": "نوار بالا",
+      "stockList": "فهرست سهام",
+      "header": "جزئیات سهم",
+      "chart": "نمودار قیمت"
+    }
   }
 }

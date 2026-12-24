@@ -51,7 +51,8 @@
     "sessionsLoadFailed": "Konuşmalar yüklenemiyor.",
     "researchArtifacts": "Araştırma çıktıları",
     "researchLab": "Araştırma laboratuvarı",
-    "brainLab": "Strateji Beyni Laboratuvarı"
+    "brainLab": "Strateji Beyni Laboratuvarı",
+    "workspace": "Çalışma Alanı"
   },
   "researchArtifacts": {
     "compareTitle": "Revizyon karşılaştırması",
@@ -1786,7 +1787,8 @@
       "settings": "Modelleri, veri kaynaklarını ve aracı kurum bağlantılarını yapılandırın.",
       "researchArtifacts": "Kanıta dayalı analizleri oturumlar arasında kaydedin ve yeniden kullanın.",
       "researchLab": "Maliyetleri, sabitlenmiş örneklem dışı parametreleri, faktör tanımlarını ve kaydedilmiş kanıtları sınayın.",
-      "brainLab": "Strateji beyninin denediklerini okuyun: dilimler, kural sürümleri, öneriler ve test sonuçları."
+      "brainLab": "Strateji beyninin denediklerini okuyun: dilimler, kural sürümleri, öneriler ve test sonuçları.",
+      "workspace": "Canlı grafik, hisse listesi ve temel veriler tek ekranda. Yalnızca görüntüleme."
     },
     "instructions": {
       "reports": "Önce araştırma asistanından bir stratejiyi geriye dönük test etmesini isteyin, ardından sonuçları burada açın. PDF ve diğer sohbet belgelerini özgün konuşmadan indirin.",
@@ -2304,5 +2306,55 @@
     "credentialsRequired": "Kimlik bilgileri gerekli",
     "downloaded": "İndirildi · kapsam doğrulanmadı",
     "coverageHint": "Mevcut satırlar örnekleme yapılmadan kaydedilir. Yalnızca takvim veya zaman ızgarasıyla doğrulanan veriler tam olarak işaretlenir; eksik geçmiş yakın tarihli verilerle değiştirilmez."
+  },
+  "workspace": {
+    "unusualVolume": "Bugün olağandışı hacim",
+    "watchlist": "İzleme listesi",
+    "addStock": "Hisse ekle",
+    "useNifty50": "Nifty 50'yi kullan",
+    "remove": "{{symbol}} hissesini kaldır",
+    "watchlistFull": "İzleme listesi 50 hisse alır. Yenisini eklemek için birini kaldırın.",
+    "held": "Eldekiler",
+    "stocks": "Hisseler",
+    "search": "Hisse ara",
+    "up": "{{count}} yükselen",
+    "down": "{{count}} düşen",
+    "vix": "VIX",
+    "pricesAsOf": "{{time}} itibarıyla fiyatlar",
+    "delayed": "Gecikmeli fiyatlar, {{time}} itibarıyla",
+    "marketClosed": "Piyasa kapalı. Son fiyat {{time}}.",
+    "paper": "Sanal işlem",
+    "live": "Gerçek işlem",
+    "cash": "Nakit {{amount}}",
+    "ordersAllowed": "Emirlere izin veriliyor",
+    "ordersBlocked": "Emirler engelli",
+    "ordersUnknown": "Emir durumu bilinmiyor",
+    "ordersLink": "Bunu Çalışma Zamanı sayfasından değiştirin",
+    "pace": "Hacim bu saat için normalin {{ratio}} katı",
+    "atr": "ATR",
+    "range52w": "52 haftalık aralık",
+    "noHistory": "{{symbol}} için fiyat geçmişi yok",
+    "nseOnly": "{{symbol}} gösterilemiyor. Çalışma alanı yalnızca NSE hisselerini kapsar.",
+    "chartFailed": "{{symbol}} fiyatları yüklenemedi",
+    "listFailed": "Bu liste yüklenemedi",
+    "unusualEmpty": "Bugün henüz olağandışı bir şey yok",
+    "indicators": "Göstergeler",
+    "addIndicator": "Gösterge ekle",
+    "removeIndicator": "{{name}} göstergesini kaldır",
+    "indicatorFailed": "{{name}} yüklenemedi",
+    "retry": "Tekrar Dene",
+    "conflict": "Başka bir sekmede değiştirildi",
+    "loadTheirs": "Diğerini yükle",
+    "keepMine": "Benimkini koru",
+    "notSaved": "Kaydedilmedi. Yeniden deneniyor.",
+    "unreadable": "Kayıtlı sürüm okunamadığı için varsayılan gösteriliyor.",
+    "replaceIt": "Değiştir",
+    "tooNarrow": "Çalışma alanı daha geniş bir ekran gerektirir.",
+    "regions": {
+      "topBar": "Üst çubuk",
+      "stockList": "Hisse listesi",
+      "header": "Hisse ayrıntıları",
+      "chart": "Fiyat grafiği"
+    }
   }
 }

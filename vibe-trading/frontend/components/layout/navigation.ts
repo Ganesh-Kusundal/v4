@@ -1,6 +1,7 @@
-import { Activity, BarChart3, BookOpen, Bot, BrainCircuit, CandlestickChart, FileText, LayoutDashboard, Settings, SlidersHorizontal, Target, WalletCards, type LucideIcon } from "lucide-react";
+import { Activity, BarChart3, BookOpen, Bot, BrainCircuit, CandlestickChart, FileText, LayoutDashboard, PanelsTopLeft, Settings, SlidersHorizontal, Target, WalletCards, type LucideIcon } from "lucide-react";
 
 export type NavigationItemId =
+  | "workspace"
   | "dashboard"
   | "agent"
   | "reports"
@@ -30,6 +31,7 @@ export const NAVIGATION_GROUPS: readonly NavigationGroupDef[] = [
   {
     id: "research",
     items: [
+      { id: "workspace", to: "/workspace", icon: PanelsTopLeft },
       { id: "dashboard", to: "/", icon: LayoutDashboard },
       { id: "agent", to: "/agent", icon: Bot },
       { id: "reports", to: "/reports", icon: FileText },

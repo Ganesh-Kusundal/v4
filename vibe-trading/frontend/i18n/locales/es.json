@@ -43,7 +43,8 @@
       "settings": "Configura modelos, fuentes de datos y conexiones de brókeres.",
       "researchArtifacts": "Guarda y reutiliza análisis respaldados por evidencia entre sesiones.",
       "researchLab": "Compruebe costes, parámetros fijados fuera de muestra, fórmulas de factores y evidencias guardadas.",
-      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results."
+      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results.",
+      "workspace": "Gráfico en vivo, lista de acciones y datos clave en una pantalla. Solo lectura."
     },
     "instructions": {
       "reports": "Primero pide al asistente un backtest de una estrategia y abre aquí sus resultados. Descarga los PDF y documentos generados en el chat desde la conversación original.",
@@ -85,7 +86,8 @@
     "sessionsLoadFailed": "No se pueden cargar las conversaciones.",
     "researchArtifacts": "Artefactos de investigación",
     "researchLab": "Laboratorio de investigación",
-    "brainLab": "Brain Lab"
+    "brainLab": "Brain Lab",
+    "workspace": "Espacio de trabajo"
   },
   "researchArtifacts": {
     "compareTitle": "Comparación de revisiones",
@@ -2304,5 +2306,55 @@
     "credentialsRequired": "Requiere credenciales",
     "downloaded": "Descargado · cobertura sin verificar",
     "coverageHint": "Las filas disponibles se guardan sin muestreo. Solo se marcan completos los datos verificados por calendario o rejilla temporal; los huecos no se sustituyen por datos recientes."
+  },
+  "workspace": {
+    "unusualVolume": "Volumen inusual hoy",
+    "watchlist": "Lista de seguimiento",
+    "addStock": "Añadir una acción",
+    "useNifty50": "Usar Nifty 50",
+    "remove": "Quitar {{symbol}}",
+    "watchlistFull": "La lista de seguimiento admite 50 acciones. Quita una para añadir otra.",
+    "held": "En cartera",
+    "stocks": "Acciones",
+    "search": "Buscar acciones",
+    "up": "{{count}} al alza",
+    "down": "{{count}} a la baja",
+    "vix": "VIX",
+    "pricesAsOf": "Precios a las {{time}}",
+    "delayed": "Precios con retraso, a las {{time}}",
+    "marketClosed": "Mercado cerrado. Último precio {{time}}.",
+    "paper": "Operativa simulada",
+    "live": "Operativa real",
+    "cash": "Efectivo {{amount}}",
+    "ordersAllowed": "Órdenes permitidas",
+    "ordersBlocked": "Órdenes bloqueadas",
+    "ordersUnknown": "Estado de órdenes desconocido",
+    "ordersLink": "Cámbialo en Estado de operaciones",
+    "pace": "Volumen {{ratio}}× lo normal a esta hora",
+    "atr": "ATR",
+    "range52w": "Rango de 52 semanas",
+    "noHistory": "No hay historial de precios de {{symbol}}",
+    "nseOnly": "No se puede mostrar {{symbol}}. El espacio de trabajo solo cubre acciones de NSE.",
+    "chartFailed": "No se pudieron cargar los precios de {{symbol}}",
+    "listFailed": "No se pudo cargar esta lista",
+    "unusualEmpty": "Nada inusual por ahora hoy",
+    "indicators": "Indicadores",
+    "addIndicator": "Añadir un indicador",
+    "removeIndicator": "Quitar {{name}}",
+    "indicatorFailed": "No se pudo cargar {{name}}",
+    "retry": "Reintentar",
+    "conflict": "Cambiado en otra pestaña",
+    "loadTheirs": "Cargar la otra versión",
+    "keepMine": "Conservar la mía",
+    "notSaved": "Sin guardar. Reintentando.",
+    "unreadable": "No se pudo leer la versión guardada, así que se muestra la predeterminada.",
+    "replaceIt": "Reemplazarla",
+    "tooNarrow": "El espacio de trabajo necesita una pantalla más ancha.",
+    "regions": {
+      "topBar": "Barra superior",
+      "stockList": "Lista de acciones",
+      "header": "Datos de la acción",
+      "chart": "Gráfico de precios"
+    }
   }
 }

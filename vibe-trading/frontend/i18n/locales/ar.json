@@ -37,7 +37,8 @@
       "settings": "اضبط النماذج ومصادر البيانات واتصالات الوسطاء.",
       "researchArtifacts": "احفظ التحليلات المدعومة بالأدلة وأعد استخدامها عبر الجلسات.",
       "researchLab": "اختبر التكاليف ومعلمات خارج العينة المثبتة وتعريفات العوامل والأدلة المحفوظة.",
-      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results."
+      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results.",
+      "workspace": "رسم بياني مباشر وقائمة أسهم وأهم بيانات السهم في شاشة واحدة. للعرض فقط."
     },
     "instructions": {
       "reports": "اطلب أولاً من المساعد اختبار استراتيجية تاريخياً، ثم افتح نتائجها هنا. نزّل ملفات PDF والمستندات المنشأة في الدردشة من المحادثة الأصلية.",
@@ -79,7 +80,8 @@
     "sessionsLoadFailed": "تعذر تحميل المحادثات.",
     "researchArtifacts": "مخرجات البحث",
     "researchLab": "مختبر الأبحاث",
-    "brainLab": "Brain Lab"
+    "brainLab": "Brain Lab",
+    "workspace": "مساحة العمل"
   },
   "researchArtifacts": {
     "compareTitle": "مقارنة المراجعات",
@@ -2304,5 +2306,55 @@
     "credentialsRequired": "يتطلب بيانات اعتماد",
     "downloaded": "تم التنزيل · التغطية غير متحققة",
     "coverageHint": "تُحفظ الصفوف المتاحة دون أخذ عينات. تُعد البيانات مكتملة فقط بعد التحقق بالتقويم أو الشبكة الزمنية؛ لا تُستبدل الفجوات التاريخية ببيانات حديثة."
+  },
+  "workspace": {
+    "unusualVolume": "أحجام تداول غير معتادة اليوم",
+    "watchlist": "قائمة المراقبة",
+    "addStock": "إضافة سهم",
+    "useNifty50": "استخدم Nifty 50",
+    "remove": "إزالة {{symbol}}",
+    "watchlistFull": "تتسع قائمة المراقبة لـ 50 سهمًا. أزل سهمًا لإضافة آخر.",
+    "held": "المملوكة",
+    "stocks": "الأسهم",
+    "search": "ابحث عن سهم",
+    "up": "{{count}} صاعدة",
+    "down": "{{count}} هابطة",
+    "vix": "VIX",
+    "pricesAsOf": "الأسعار حتى {{time}}",
+    "delayed": "أسعار متأخرة، حتى {{time}}",
+    "marketClosed": "السوق مغلق. آخر سعر {{time}}.",
+    "paper": "تداول تجريبي",
+    "live": "تداول حقيقي",
+    "cash": "النقد {{amount}}",
+    "ordersAllowed": "الأوامر مسموحة",
+    "ordersBlocked": "الأوامر محظورة",
+    "ordersUnknown": "حالة الأوامر غير معروفة",
+    "ordersLink": "غيّر هذا من حالة التداول",
+    "pace": "الحجم {{ratio}}× المعتاد لهذا الوقت",
+    "atr": "ATR",
+    "range52w": "نطاق 52 أسبوعًا",
+    "noHistory": "لا يوجد سجل أسعار لـ {{symbol}}",
+    "nseOnly": "لا يمكن عرض {{symbol}}. مساحة العمل تغطي أسهم NSE فقط.",
+    "chartFailed": "تعذر تحميل أسعار {{symbol}}",
+    "listFailed": "تعذر تحميل هذه القائمة",
+    "unusualEmpty": "لا شيء غير معتاد حتى الآن اليوم",
+    "indicators": "المؤشرات",
+    "addIndicator": "إضافة مؤشر",
+    "removeIndicator": "إزالة {{name}}",
+    "indicatorFailed": "تعذر تحميل {{name}}",
+    "retry": "إعادة المحاولة",
+    "conflict": "تم التغيير في علامة تبويب أخرى",
+    "loadTheirs": "تحميل نسختهم",
+    "keepMine": "الاحتفاظ بنسختي",
+    "notSaved": "لم يتم الحفظ. تجري إعادة المحاولة.",
+    "unreadable": "تعذرت قراءة النسخة المحفوظة، لذا يظهر الإعداد الافتراضي.",
+    "replaceIt": "استبدالها",
+    "tooNarrow": "تحتاج مساحة العمل إلى شاشة أعرض.",
+    "regions": {
+      "topBar": "الشريط العلوي",
+      "stockList": "قائمة الأسهم",
+      "header": "تفاصيل السهم",
+      "chart": "الرسم البياني للسعر"
+    }
   }
 }

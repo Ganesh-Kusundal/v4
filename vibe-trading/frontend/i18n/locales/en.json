@@ -43,7 +43,8 @@
       "runtime": "Check broker connections and trading runtime status.",
       "settings": "Configure models, data sources, and broker connections.",
       "researchLab": "Test trading costs, frozen out-of-sample parameters, factor definitions and saved research evidence.",
-      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results."
+      "brainLab": "Read what the strategy brain tried: slices, rule versions, proposals and their test results.",
+      "workspace": "Live chart, stock list and key stock facts on one screen. Read only."
     },
     "instructions": {
       "reports": "Ask the research assistant to backtest a strategy first, then open its results here. Download PDFs and other chat-generated documents from the original conversation.",
@@ -85,7 +86,8 @@
     "about": "About",
     "sessionsLoadFailed": "Cannot load conversations.",
     "researchLab": "Research Lab",
-    "brainLab": "Brain Lab"
+    "brainLab": "Brain Lab",
+    "workspace": "Workspace"
   },
   "researchArtifacts": {
     "compareTitle": "Revision comparison",
@@ -2304,5 +2306,55 @@
     "credentialsRequired": "Credentials required",
     "downloaded": "Downloaded · coverage unverified",
     "coverageHint": "Available rows are saved without sampling. Only calendar/grid-verified datasets are marked complete; missing history is reported, never replaced with recent data."
+  },
+  "workspace": {
+    "unusualVolume": "Unusual volume today",
+    "watchlist": "Watchlist",
+    "addStock": "Add a stock",
+    "useNifty50": "Use Nifty 50",
+    "remove": "Remove {{symbol}}",
+    "watchlistFull": "The watchlist holds 50 stocks. Remove one to add another.",
+    "held": "Held",
+    "stocks": "Stocks",
+    "search": "Search stocks",
+    "up": "{{count}} up",
+    "down": "{{count}} down",
+    "vix": "VIX",
+    "pricesAsOf": "Prices as of {{time}}",
+    "delayed": "Delayed prices, as of {{time}}",
+    "marketClosed": "Market closed. Last price {{time}}.",
+    "paper": "Paper trading",
+    "live": "Live trading",
+    "cash": "Cash {{amount}}",
+    "ordersAllowed": "Orders allowed",
+    "ordersBlocked": "Orders blocked",
+    "ordersUnknown": "Order status unknown",
+    "ordersLink": "Change this on Trading status",
+    "pace": "Volume {{ratio}}× normal for this time",
+    "atr": "ATR",
+    "range52w": "52-week range",
+    "noHistory": "No price history for {{symbol}}",
+    "nseOnly": "{{symbol}} can't be shown. The workspace covers NSE shares only.",
+    "chartFailed": "Couldn't load prices for {{symbol}}",
+    "listFailed": "Couldn't load this list",
+    "unusualEmpty": "Nothing unusual yet today",
+    "indicators": "Indicators",
+    "addIndicator": "Add an indicator",
+    "removeIndicator": "Remove {{name}}",
+    "indicatorFailed": "{{name}} couldn't be loaded",
+    "retry": "Try again",
+    "conflict": "Changed in another tab",
+    "loadTheirs": "Load theirs",
+    "keepMine": "Keep mine",
+    "notSaved": "Not saved. Trying again.",
+    "unreadable": "The saved version couldn't be read, so this is the default.",
+    "replaceIt": "Replace it",
+    "tooNarrow": "The workspace needs a wider screen.",
+    "regions": {
+      "topBar": "Top bar",
+      "stockList": "Stock list",
+      "header": "Stock details",
+      "chart": "Price chart"
+    }
   }
 }
