@@ -633,6 +633,139 @@ def test_sql_and_engine_screeners_agree(tmp_path, monkeypatch):
     assert symbols == expected
 
 
+def _seed_minute_lake(tmp_path: Path, series: dict[str, list[list[tuple]]]) -> Path:
+    """Seed minute bars: per symbol, one list of (hhmm, volume) per weekday,
+    oldest first, the last list being today's session."""
+    import duckdb
+
+    root = tmp_path / "data"
+    for symbol, sessions in series.items():
+        days: list[object] = []
+        day = datetime.now(UTC).date()
+        while len(days) < len(sessions):
+            if day.weekday() < 5:
+                days.append(day)
+            day -= timedelta(days=1)
+        by_month: dict[tuple[int, int], list] = {}
+        for d, bars in zip(reversed(days), sessions):
+            for hhmm, volume in bars:
+                by_month.setdefault((d.year, d.month), []).append(
+                    (symbol, datetime.combine(d, time(*hhmm)), volume)
+                )
+        for (year, month), rows in by_month.items():
+            month_dir = (
+                root / "ohlcv" / f"symbol={symbol}" / f"year={year}" / f"month={month:02d}"
+            )
+            month_dir.mkdir(parents=True, exist_ok=True)
+            con = duckdb.connect()
+            try:
+                con.execute("CREATE TABLE b (symbol VARCHAR, timestamp TIMESTAMP, volume BIGINT)")
+                con.executemany("INSERT INTO b VALUES (?, ?, ?)", rows)
+                con.execute(
+                    "COPY (SELECT symbol, timestamp, 100.0 AS open, 100.0 AS high, "
+                    "100.0 AS low, 100.0 AS close, volume FROM b) "
+                    f"TO '{month_dir / 'data.parquet'}' (FORMAT PARQUET)"
+                )
+            finally:
+                con.close()
+    return root
+
+
+_MORNING, _LATE = (9, 45), (10, 0)
+
+
+def _screen(tmp_path, monkeypatch, series, **kwargs) -> dict:
+    from tradex_interfaces.routes.lake_query import _run_intraday_screener
+
+    monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(_seed_minute_lake(tmp_path, series)))
+    body = _run_intraday_screener(10, 5, 50_000, **kwargs)
+    assert body["ok"] is True, body
+    return body
+
+
+def _rows(body: dict) -> dict:
+    return {r["symbol"]: r for r in body["rows"]}
+
+
+def test_pace_compares_the_same_minutes(tmp_path, monkeypatch):
+    # Day -21 is loud and must fall outside the 20 sessions compared.
+    old = [[((10, 0), 900_000)]]
+    earlier = [[((10, 0), 100_000), ((10, 1), 10_000_000)]] * 20
+    series = {"AAA": old + earlier + [[((10, 0), 200_000)]]}
+    row = _rows(_screen(tmp_path, monkeypatch, series))["AAA"]
+    assert row["pace_ratio"] == pytest.approx(2.0)
+    assert row["pace_method"] == "same-minutes-avg"
+
+
+def test_pace_uses_each_stocks_own_last_minute(tmp_path, monkeypatch):
+    day = [(_MORNING, 100_000), (_LATE, 100_000)]
+    series = {
+        "AAA": [day] * 17 + [day],
+        "BBB": [day] * 17 + [[(_MORNING, 100_000)]],
+    }
+    rows = _rows(_screen(tmp_path, monkeypatch, series))
+    assert rows["AAA"]["pace_ratio"] == pytest.approx(1.0)
+    assert rows["BBB"]["pace_ratio"] == pytest.approx(1.0)
+
+
+def test_pace_is_none_without_earlier_volume(tmp_path, monkeypatch):
+    series = {"AAA": [[(_LATE, 0)]] * 17 + [[(_LATE, 500_000)]]}
+    row = _rows(_screen(tmp_path, monkeypatch, series, symbols=["AAA"]))["AAA"]
+    assert row["pace_ratio"] is None and row["pace_method"] is None
+
+
+def test_named_stocks_skip_the_list_filters(tmp_path, monkeypatch):
+    full = [[(_LATE, 100_000)]] * 18
+    series = {
+        "M&M": full,
+        "BAJAJ-AUTO": full,
+        "THIN": [[(_LATE, 10)]] * 18,
+        "NEW": [[(_LATE, 100_000)]] * 5,
+        "OTHER": full,
+    }
+    body = _screen(
+        tmp_path, monkeypatch, series,
+        symbols=["M&M", "BAJAJ-AUTO", "THIN", "NEW", "NOSUCH"],
+    )
+    rows = _rows(body)
+    assert set(rows) == {"M&M", "BAJAJ-AUTO", "THIN", "NEW"}
+    assert rows["NEW"]["atr14"] is None and rows["NEW"]["atr_pct"] is None
+    assert rows["THIN"]["atr14"] is not None
+
+
+def test_named_stocks_not_in_the_store_read_nothing(tmp_path, monkeypatch):
+    from tradex_interfaces.routes.lake_query import _run_intraday_screener
+
+    root = _seed_minute_lake(tmp_path, {"AAA": [[(_LATE, 100_000)]] * 18})
+    monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(root))
+    body = _run_intraday_screener(10, 5, 50_000, symbols=["NOSUCH"])
+    assert body["error"] == "no_matching_existing_symbols" and body["rows"] == []
+
+
+def test_order_by_pace_puts_the_highest_first_and_unknown_last(tmp_path, monkeypatch):
+    def stock(before: int, today: int) -> list:
+        return [[(_LATE, before)]] * 17 + [[(_LATE, today)]]
+
+    series = {
+        "SLOW": stock(100_000, 100_000),
+        "FAST": stock(100_000, 300_000),
+        "UNKNOWN": stock(0, 900_000),
+    }
+    body = _screen(
+        tmp_path, monkeypatch, series, symbols=list(series), order_by="pace"
+    )
+    assert [r["symbol"] for r in body["rows"]] == ["FAST", "SLOW", "UNKNOWN"]
+
+
+@pytest.mark.parametrize("symbols", [[], ["A*"], ["../AAA"], ["A"] * 51])
+def test_intraday_screener_rejects_bad_symbol_lists(symbols):
+    from pydantic import ValidationError
+    from tradex_interfaces.routes.lake_query import LakeIntradayScreenerRequest
+
+    with pytest.raises(ValidationError):
+        LakeIntradayScreenerRequest(symbols=symbols)
+
+
 # T5 -----------------------------------------------------------------------
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 
@@ -77,6 +78,28 @@ def test_live_sync_write_does_not_make_the_next_reader_wait() -> None:
             break
         time.sleep(0.001)
     assert lake_query._cached_lake_call(("live",), slow)["n"] == 2
+
+
+def test_screener_cache_keeps_different_requests_apart(monkeypatch) -> None:
+    calls: list[dict] = []
+
+    def fake(limit, min_price, min_avg_volume, **kwargs) -> dict:
+        calls.append(kwargs)
+        return {"ok": True}
+
+    monkeypatch.setattr(lake_query, "_run_intraday_screener", fake)
+    lake_query._invalidate_lake_cache()
+    for body in (
+        {"symbols": ["AAA"]},
+        {"symbols": ["BBB"]},
+        {"symbols": ["BBB"], "order_by": "pace"},
+        {"symbols": ["BBB", "BBB"], "order_by": "pace"},
+    ):
+        asyncio.run(
+            lake_query.lake_intraday_screener(lake_query.LakeIntradayScreenerRequest(**body))
+        )
+    assert len(calls) == 3
+    lake_query._invalidate_lake_cache()
 
 
 def test_market_overview_cache_hits_per_range_and_market() -> None:

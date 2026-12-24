@@ -18,11 +18,11 @@ import time
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, StringConstraints
 from tradex_market_data.cache import SingleFlight, TTLCache, cached_call
 
 from tradex_interfaces.contracts import (
@@ -72,6 +72,11 @@ class LakeIntradayScreenerRequest(BaseModel):
     limit: int = 60
     min_price: float = 20
     min_avg_volume: int = 50_000
+    # Names become path globs, so no wildcard or separator characters.
+    symbols: (
+        list[Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._&-]+$")]] | None
+    ) = Field(default=None, min_length=1, max_length=50)
+    order_by: Literal["rank", "pace"] = "rank"
 
 
 class LakeRunIntradayScreenerRequest(BaseModel):
@@ -742,14 +747,20 @@ def _build_intraday_screener_ctes(
 
 
 def _run_intraday_screener(
-    limit: int, min_price: float, min_avg_volume: int
+    limit: int,
+    min_price: float,
+    min_avg_volume: int,
+    *,
+    symbols: list[str] | None = None,
+    order_by: str = "rank",
 ) -> dict[str, Any]:
-    recent_files, universe_count = _recent_parquet_files(months_back=3)
+    """With ``symbols``, facts for just those stocks: no limit and no list filters."""
+    recent_files, universe_count = _recent_parquet_files(months_back=3, symbols=symbols)
     expected_date_str, _ = _gap_metadata(None)
     if not recent_files:
         return {
             "ok": False,
-            "error": "empty_datalake",
+            "error": "no_matching_existing_symbols" if symbols else "empty_datalake",
             "universe_count": universe_count,
             "data_max_date": None,
             "expected_last_closed_date": expected_date_str,
@@ -757,19 +768,36 @@ def _run_intraday_screener(
             "rows": [],
         }
 
+    list_filters = "" if symbols else f"""
+              AND bar_count >= 16
+              AND close >= {min_price}
+              AND avg_daily_volume >= {min_avg_volume}"""
+    order = "l.pace_ratio DESC NULLS LAST" if order_by == "pace" else "l.rank_score DESC"
+    cap = "" if symbols else f"LIMIT {limit}"
+
     cat, svc = _service_for_files(recent_files)
     try:
         sql = f"""
-        WITH daily AS (
+        WITH cutoff AS (
+            -- each stock's own last stored minute, on its latest day
+            SELECT symbol, max(timestamp)::TIME AS at_time
+            FROM ohlcv_raw
+            GROUP BY symbol
+        ),
+        daily AS (
             SELECT
                 symbol,
                 timestamp::DATE AS dt,
+                COALESCE(
+                    sum(volume) FILTER (WHERE timestamp::TIME <= at_time), 0
+                ) AS pace_volume,
                 arg_min(open, timestamp) AS open,
                 max(high) AS high,
                 min(low) AS low,
                 arg_max(close, timestamp) AS close,
                 sum(volume) AS volume
             FROM ohlcv_raw
+            JOIN cutoff USING (symbol)
             GROUP BY symbol, dt
         ),
         with_prev AS (
@@ -781,6 +809,11 @@ def _run_intraday_screener(
                 low,
                 close,
                 volume,
+                pace_volume,
+                avg(pace_volume) OVER (
+                    PARTITION BY symbol ORDER BY dt
+                    ROWS BETWEEN 20 PRECEDING AND 1 PRECEDING
+                ) AS avg_pace_volume,
                 lag(close) OVER (
                     PARTITION BY symbol ORDER BY dt
                 ) AS prev_close,
@@ -835,8 +868,12 @@ def _run_intraday_screener(
                 round(avg_daily_volume)::BIGINT AS avg_daily_volume,
                 round(volume)::BIGINT AS latest_volume,
                 round(volume / NULLIF(avg_daily_volume, 0), 2) AS volume_ratio,
-                round(atr14, 2) AS atr14,
-                round((atr14 / NULLIF(close, 0)) * 100.0, 2) AS atr_pct,
+                CASE WHEN bar_count >= 16 THEN round(atr14, 2) END AS atr14,
+                CASE WHEN bar_count >= 16
+                    THEN round((atr14 / NULLIF(close, 0)) * 100.0, 2)
+                END AS atr_pct,
+                round(pace_volume / NULLIF(avg_pace_volume, 0), 2) AS pace_ratio,
+                CASE WHEN avg_pace_volume > 0 THEN 'same-minutes-avg' END AS pace_method,
                 (close > sma20) AS above_sma20,
                 greatest(
                     abs(
@@ -849,10 +886,7 @@ def _run_intraday_screener(
                 ) AS rank_score
             FROM with_atr
             WHERE rn_desc = 1
-              AND bar_count >= 16
-              AND prev_close > 0
-              AND close >= {min_price}
-              AND avg_daily_volume >= {min_avg_volume}
+              AND prev_close > 0{list_filters}
         ),
         max_day AS (
             SELECT max(last_date) AS data_max_date FROM latest
@@ -886,8 +920,8 @@ def _run_intraday_screener(
         FROM latest l
         CROSS JOIN max_day m
         CROSS JOIN stats s
-        ORDER BY l.rank_score DESC, l.symbol ASC
-        LIMIT {limit}
+        ORDER BY {order}, l.symbol ASC
+        {cap}
         """
 
         cur = svc.execute(sql, limit=_LAKE_ROW_CAP, require_complete=True)
@@ -914,8 +948,11 @@ def _run_intraday_screener(
             rows.append(rec)
 
         shortlisted_syms = [str(r["symbol"]) for r in rows if r.get("symbol")]
-        yr_files, _ = _recent_parquet_files(
-            months_back=13, symbols=shortlisted_syms
+        # An empty list would read the whole lake.
+        yr_files = (
+            _recent_parquet_files(months_back=13, symbols=shortlisted_syms)[0]
+            if shortlisted_syms
+            else []
         )
         hl_map: dict[str, tuple[float, float]] = {}
         if yr_files:
@@ -2074,11 +2111,26 @@ async def lake_intraday_screener(body: LakeIntradayScreenerRequest) -> Any:
     limit = max(5, min(500, int(body.limit or 60)))
     min_price = max(5.0, float(body.min_price or 20))
     min_avg_volume = max(1_000, int(body.min_avg_volume or 50_000))
+    symbols = sorted(set(body.symbols)) if body.symbols else None
     return _lake_response(
         await asyncio.to_thread(
             _cached_lake_call,
-            ("intraday_screener", str(_ohlcv_base_path()), limit, min_price, min_avg_volume),
-            lambda: _run_intraday_screener(limit, min_price, min_avg_volume),
+            (
+                "intraday_screener",
+                str(_ohlcv_base_path()),
+                limit,
+                min_price,
+                min_avg_volume,
+                tuple(symbols or ()),
+                body.order_by,
+            ),
+            lambda: _run_intraday_screener(
+                limit,
+                min_price,
+                min_avg_volume,
+                symbols=symbols,
+                order_by=body.order_by,
+            ),
         )
     )
 
