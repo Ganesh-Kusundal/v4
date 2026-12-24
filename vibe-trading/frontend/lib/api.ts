@@ -43,6 +43,8 @@ export { ApiError, AUTH_REQUIRED_MESSAGE, isAuthRequiredError };
 
 type S = Schemas;
 
+export type InstrumentMatch = S["SearchResultItem"];
+
 /* ------------------------------------------------------------------ views */
 
 export interface SessionItem {
@@ -1022,6 +1024,23 @@ function toRunData(wire: S["ResearchRunResponse"]): RunData {
 /* ------------------------------------------------------------------- api */
 
 export const api = {
+  /* workspace documents: null when nothing was saved under the id */
+  getSavedWorkspace: (layoutId: string, signal?: AbortSignal) =>
+    getJson<{ data: unknown; revision: number } | null>(`/api/charts/workspace/${encodeURIComponent(layoutId)}`, {
+      signal,
+    }).catch((error: unknown) => {
+      if (error instanceof ApiError && error.status === 404) return null;
+      throw error;
+    }),
+  putSavedWorkspace: (layoutId: string, body: { data: unknown; revision: number | null; force: boolean }) =>
+    putJson<S["WorkspacePutResponse"]>(`/api/charts/workspace/${encodeURIComponent(layoutId)}`, {
+      data: body.data,
+      revision: body.revision,
+      force: body.force,
+    }),
+  searchInstruments: (q: string, signal?: AbortSignal) =>
+    getJson<InstrumentMatch[]>(`/api/market/instruments${qs({ q })}`, { signal }),
+
   getMarketOverview: (
     range: MarketOverviewRange = "3M",
     market: MarketScope = "IN",

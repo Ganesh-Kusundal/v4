@@ -102,3 +102,38 @@ describe("generated-client contract at the api boundary", () => {
     await expect(api.getPortfolio()).rejects.toMatchObject({ status: 503 });
   });
 });
+
+describe("saved workspace and instrument search", () => {
+  it("reads a saved document, URL-encoding its id, and answers null when there is none", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ layout_id: "workspace:drawings:NSE:M%26M", data: { a: 1 }, revision: 3 }))
+      .mockResolvedValueOnce(new Response("{}", { status: 404 }))
+      .mockResolvedValueOnce(new Response("{}", { status: 500 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { api } = await loadApiModule();
+    await expect(api.getSavedWorkspace("workspace:drawings:NSE:M%26M")).resolves.toMatchObject({ data: { a: 1 }, revision: 3 });
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/charts/workspace/workspace%3Adrawings%3ANSE%3AM%2526M");
+    await expect(api.getSavedWorkspace("workspace:layout")).resolves.toBeNull();
+    await expect(api.getSavedWorkspace("workspace:layout")).rejects.toMatchObject({ status: 500 });
+  });
+
+  it("puts the document with its revision and force", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ layout_id: "workspace:layout", revision: 4 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { api } = await loadApiModule();
+    const body = { data: { v: 1 }, revision: 3, force: false };
+    await expect(api.putSavedWorkspace("workspace:layout", body)).resolves.toMatchObject({ revision: 4 });
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/charts/workspace/workspace%3Alayout");
+    expect(fetchMock.mock.calls[0][1].method).toBe("PUT");
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(body);
+  });
+
+  it("searches instruments", async () => {
+    const rows = [{ instrument_id: "NSE:M&M", symbol: "M&M", exchange: "NSE", asset_class: "equity" }];
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(rows));
+    vi.stubGlobal("fetch", fetchMock);
+    const { api } = await loadApiModule();
+    await expect(api.searchInstruments("M&M")).resolves.toEqual(rows);
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/market/instruments?q=M%26M");
+  });
+});
