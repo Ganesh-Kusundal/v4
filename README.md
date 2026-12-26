@@ -204,13 +204,3 @@ uv run --no-sync python -m pytest -c pyproject.toml -q -p no:cacheprovider
 bash scripts/predeploy_gate.sh
 ```
 
-### Benchmarks
-
-Stdlib-only micro-benchmarks (order path latency, bus throughput, tick decode)
-live in `benchmarks/`:
-
-```bash
-uv run --no-sync python benchmarks/bench_order_path.py
-```
-
-

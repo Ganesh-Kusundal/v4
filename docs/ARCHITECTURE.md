@@ -267,11 +267,6 @@ v4/  (audit snapshot: 1,212 tracked files then, 1,220 today — duplicates inclu
 ├── apps/
 │   └── top_gainers/
 │       └── app.py
-├── benchmarks/
-│   ├── bench_bus_throughput.py
-│   ├── bench_order_path.py
-│   ├── bench_parallel_fetcher.py
-│   └── bench_tick_parse.py
 ├── brokers/
 │   ├── src/
 │   │   └── tradex_brokers/
@@ -3586,7 +3581,4 @@ uv run --no-sync python scripts/ruff_ratchet.py
 
 # type-check a package
 uv run --no-sync mypy execution/src/tradex_execution
-
-# benchmark the order path
-python benchmarks/bench_order_path.py
 ```

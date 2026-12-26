@@ -70,11 +70,10 @@ target-version = "py312"
 line-length = 100
 extend-exclude = [
     # Not shipped, not imported by any package, not part of any gate. Excluded
-    # rather than fixed: scratch and benchmark trees, plus two generated trees
+    # rather than fixed: scratch trees, plus two generated trees
     # that are not source at all. Linting them yields noise nobody acts on.
     "poc",          # throwaway spikes
     "apps",         # scratch apps
-    "benchmarks",   # benchmark harness
     "graphify-out", # generated knowledge graph
     ".kilo",        # agent worktrees — a full second copy of the tree
     ".run-logs",    # untracked local scratch — swept in by a bare `ruff check` otherwise
