@@ -472,8 +472,7 @@ class ReconciliationMonitorSeams:
     ``tradex_runtime`` owns the timer but may not import this module
     (``tests/test_import_boundaries.py`` pins ``runtime`` below ``interfaces``),
     so the adoption and the reconciliation are handed to the monitor as plain
-    callables and the binding lives here. This is the same layering as
-    :mod:`tradex_interfaces.safety_report_store`: ``interfaces`` is the layer that
+    callables and the binding lives here: ``interfaces`` is the layer that
     sees the execution book and the analytics promotion bar, so the join belongs
     here rather than in a package that can only see one side.
 

@@ -646,7 +646,6 @@ v4/  (audit snapshot: 1,212 tracked files then, 1,220 today — duplicates inclu
 │   │       ├── queueing.py
 │   │       ├── replay_guard.py
 │   │       ├── safety.py
-│   │       ├── safety_report_store.py
 │   │       └── workspace_store.py
 │   ├── tests/
 │   │   ├── test_chart_backtest_off_loop.py
@@ -1779,7 +1778,6 @@ L5  interfaces/
     ├── queueing.py
     ├── replay_guard.py
     ├── safety.py
-    ├── safety_report_store.py
     └── workspace_store.py
 ```
 
@@ -2190,7 +2188,6 @@ CLI / FastAPI / safety surface/
 ├── interfaces/src/tradex_interfaces/routes/stream.py
 ├── interfaces/src/tradex_interfaces/routes/stream_indicators.py
 ├── interfaces/src/tradex_interfaces/safety.py
-├── interfaces/src/tradex_interfaces/safety_report_store.py
 └── interfaces/src/tradex_interfaces/workspace_store.py
 
 Observability metrics & tracing/

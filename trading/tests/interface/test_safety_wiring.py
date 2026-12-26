@@ -49,7 +49,6 @@ from tradex_domain.value_objects import CorrelationId, OrderId, Price, Quantity
 from tradex_execution.sqlite_event_store import SQLiteEventStore
 from tradex_execution.validation_report_store import ValidationReportStore
 from tradex_interfaces.safety import build_safety_report
-from tradex_interfaces.safety_report_store import build_validation_report_store
 from tradex_runtime.startup import boot
 
 INSTRUMENT = Equity.of("NSE", "RELIANCE")
@@ -84,7 +83,7 @@ def _rehydrate(kwargs):
     ``TradeValidationReport`` in production, and
     ``test_validation_entry_point.py`` fails the build on a second construction
     site under a production path. A test is not such a site, so the wiring is
-    proven here; the production builder takes the callable as a parameter for
+    proven here; the store takes the callable as a parameter for
     exactly this reason.
     """
     return TradeValidationReport(**kwargs)
@@ -107,8 +106,7 @@ def live_session(tmp_path):
         execution=replace(cfg.execution, auto_register_examples=True),
         persistence=replace(cfg.persistence, path=db),
     )
-    store = build_validation_report_store(db, _rehydrate)
-    assert store is not None, "a configured persistence path must yield a store"
+    store = ValidationReportStore(db, rehydrate=_rehydrate)
     session = boot(
         cfg,
         broker=PaperBroker(),
@@ -193,19 +191,7 @@ class TestAccessorsAreWired:
             "pass vacuously"
         )
 
-    def test_a_session_with_no_persistence_reports_absent_not_a_fake_store(
-        self, tmp_path,
-    ):
-        """No configured DB must yield ``None``, never an in-memory store.
-
-        An in-memory store answers ``not_evaluated`` for every strategy
-        forever, and the route would report that as a real promotion standing
-        rather than as the absence of any record.
-        """
-        assert build_validation_report_store(None, _rehydrate) is None
-        assert build_validation_report_store("", _rehydrate) is None
-
-    def test_the_builder_refuses_a_non_callable_rehydrator(self, tmp_path):
+    def test_the_store_refuses_a_non_callable_rehydrator(self, tmp_path):
         """The rehydrator is required, and the store enforces it.
 
         A store built with a missing rehydrator could only answer a promotion

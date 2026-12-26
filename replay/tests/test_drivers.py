@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from tradex_application.pipeline import (
@@ -24,7 +24,6 @@ from tradex_domain.value_objects import Money, Price, Quantity
 from tradex_execution.fees import FeeCalculator
 from tradex_execution.fill_sources import SimulatedFillSource
 from tradex_execution.recovery import InMemoryEventStore
-from tradex_execution.research_run_store import ResearchRunStore
 from tradex_replay.backtest import BacktestEngine
 from tradex_replay.drivers import ReplayRun
 from tradex_strategy.artifacts import ExperimentManifest
@@ -416,9 +415,38 @@ def _manifest() -> ExperimentManifest:
     )
 
 
-def test_run_backtest_writes_and_reuses_store_result(tmp_path: Path) -> None:
-    """T8: the driver writes ResearchRunStore and reuses via reusable_result."""
-    store = ResearchRunStore(tmp_path / "store")
+class _MemoryRunStore:
+    """The store calls run_backtest makes, kept in memory."""
+
+    def __init__(self) -> None:
+        self._hashes: list[str] = []
+        self._results: dict[str, bytes] = {}
+
+    def runs(self) -> list[str]:
+        return self._hashes
+
+    def create_run(self, manifest: Any) -> Any:
+        self._hashes.append(manifest.manifest_hash)
+        return SimpleNamespace(run_id=manifest.manifest_hash)
+
+    def start_run(self, run_id: str) -> None:
+        assert run_id in self._hashes
+
+    def complete_run(self, run_id: str, result: bytes) -> None:
+        self._results[run_id] = result
+
+    def reusable_result(self, manifest_hash: str) -> Any:
+        if manifest_hash in self._results:
+            return SimpleNamespace(run_id=manifest_hash)
+        return None
+
+    def result_bytes(self, run_id: str) -> bytes:
+        return self._results[run_id]
+
+
+def test_run_backtest_writes_and_reuses_store_result() -> None:
+    """T8: the driver writes the result store and reuses via reusable_result."""
+    store = _MemoryRunStore()
     manifest = _manifest()
     candles = _candles()
 
