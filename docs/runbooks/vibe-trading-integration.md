@@ -2,47 +2,18 @@
 
 ## Purpose
 
-Reproducibly bootstrap the local Vibe-Trading reference clone and smoke-test TradeX's read-only MCP/agent surface. This is a reference integration path: Vibe-Trading is not a workspace dependency and no order-capable tools are exposed.
+Smoke-test TradeX's read-only MCP/agent surface. No order-capable tools are exposed.
 
 ## Safety boundaries
 
 - **Read-only only.** TradeX MCP tools exposed in Phase 1/2 are `backtest`, `list_strategies`, and `market_history`. There are **no** order placement, modification, cancellation, kill-switch, or live-toggle tools.
-- **No workspace coupling.** `vibe-trading/` is a local reference clone; it is not a uv workspace member and must not be imported by workspace packages.
-- **No destructive reset by default.** The bootstrap script refuses to discard local changes unless `--reset` is explicitly passed.
+- **No workspace coupling.** `vibe-trading/` is not a uv workspace member and must not be imported by workspace packages.
 - **No secrets in repo.** Keep broker/API credentials in `.env.local` or environment variables; never commit Vibe-Trading config secrets.
 
-## 1. Bootstrap the Vibe-Trading reference clone
+## 1. The UI tree
 
-Pinned reference:
-
-- URL: `https://github.com/HKUDS/Vibe-Trading.git`
-- Pinned Phase 1 commit: `25c89a0aa21d72d9eb2303c14f6c1524dd8aed1e`
-
-```bash
-# From repo root
-./scripts/bootstrap_vibe_trading.sh
-```
-
-Behavior:
-
-- Clones to `<repo>/vibe-trading` if missing (idempotent).
-- If the directory exists, verifies origin and checks out the pinned ref without deleting the directory.
-- Refuses to discard local changes by default; pass `--reset` only when you intentionally want a clean detached checkout.
-
-Useful overrides:
-
-```bash
-./scripts/bootstrap_vibe_trading.sh --dir /path/to/vibe-trading
-./scripts/bootstrap_vibe_trading.sh --ref <commit-or-ref>
-./scripts/bootstrap_vibe_trading.sh --reset   # explicit destructive local reset/clean
-```
-
-Verify:
-
-```bash
-git -C vibe-trading rev-parse HEAD
-# expected: 25c89a0aa21d72d9eb2303c14f6c1524dd8aed1e (or the ref you requested)
-```
+`vibe-trading/` is tracked in this repository and is the product UI. There is
+nothing to clone or bootstrap; the script that did so was removed.
 
 ## 2. MCP tool name mapping
 
@@ -140,4 +111,3 @@ Expected:
 - **`uv run --no-sync ...` fails with missing deps:** run the repo's standard environment setup; this runbook uses `--no-sync` to avoid mutating the environment during smoke checks.
 - **`market_history`/`backtest` tool errors about missing data:** provide a symbol/window present in the local datalake, or use the protocol-only smoke above. Do not fabricate data.
 - **Unexpected tool in tools/list:** treat as a safety regression; run `interfaces/tests/test_agent_safety.py` and do not expose externally.
-- **Bootstrap refuses existing checkout changes:** inspect `git -C vibe-trading status`; re-run with `--reset` only if discarding local changes is intentional.

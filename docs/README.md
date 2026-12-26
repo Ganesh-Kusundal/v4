@@ -12,9 +12,10 @@ Authoritative sources (always current):
   screener/live-parity engine audited against the 38-section target spec:
   traced data flows, per-subsystem reuse verdicts, indicator placement audit,
   and the ten real gaps (G1–G10). Read this before proposing new engine work.
-- `design/2026-09-13-frontend-integration-map.md` — the three-layer map
-  (library v2.3.2 / host `frontend/` / backend routes) with the wired flows and
-  the exact unwired backend capabilities. Read this before building UI.
+- `design/2026-09-13-frontend-integration-map.md` — history: the map of the old
+  chart host. That host (`frontend/`) was removed on 2026-09-29; the UI is
+  `vibe-trading/`. The other chart notes below (viewport restore, single store,
+  backtest surface, trades table) also describe the removed host.
 - `design/2026-09-13-workspace-view-restore.md` — the saved-viewport restore
   defect: why a view is only valid against the series it was captured on, the
   series fingerprint that decides it, and the Playwright suite (with a negative
@@ -63,7 +64,6 @@ sub-project, named `YYYY-MM-DD-<topic>`. Current set:
 - `2026-09-09-ws-indicator-push` — Tier-2 subscribe seam (bar-close + tick)
 - `2026-09-09-workspace-persistence` — opaque-blob chart-state CRUD
 - `2026-09-09-study-strategies` — five chart-study signal strategies
-- `plans/2026-09-09-frontend-host-plan` — chart host wiring
 - `plans/2026-09-04-execution-hardening-and-safety-fixes` — landed hardening
 
 ## Reviews (archived)

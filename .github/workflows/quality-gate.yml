@@ -212,7 +212,6 @@ jobs:
       - name: Validate the compose file
         run: |
           TRADEX_API_KEY=ci-dummy docker compose -f deploy/compose.yml config --quiet
-          TRADEX_API_KEY=ci-dummy docker compose -f deploy/compose.yml --profile vibe config --quiet
 
       # Only when the binaries exist on the runner -- never faked.
       - name: Prometheus and Alertmanager config checks (when available)

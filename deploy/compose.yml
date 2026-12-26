@@ -122,47 +122,6 @@ services:
       - tradex
 
   # ---------------------------------------------------------------------------
-  # The Vibe UI/BFF (profile-gated; opt-in via --profile vibe).
-  # ---------------------------------------------------------------------------
-  # Tracked in-repo since Increment 1 (was git-excluded local state). The BFF
-  # talks to api over the bridge network by service name; the host
-  # publish stays loopback-only. Production auth on the BFF itself is
-  # Increment 5's scope — until then this profile is for local/paper use.
-  vibe:
-    profiles: ["vibe"]
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.vibe
-    image: tradex-vibe:local
-    environment:
-      HOST: "0.0.0.0"
-      PORT: "3090"
-      # Required: the BFF refuses a non-loopback bind without a token
-      # (fail-fast in server.ts). Set BFF_TOKEN in deploy/.env; the same
-      # value is the browser Bearer key. ${...:?} fails interpolation loudly
-      # instead of booting a vibe container that immediately exits.
-      BFF_TOKEN: "${BFF_TOKEN:?BFF_TOKEN must be set in deploy/.env for the vibe profile}"
-      CORE_API_URL: "http://api:8080"
-      # The core app is anonymous (no --api-key exists); the BFF may still
-      # want a token for its own Increment-5 auth, so pass one through if set.
-      CORE_SERVICE_TOKEN: "${TRADEX_API_KEY:-}"
-      ORDER_PROPOSAL_PATH: "/app/.data/order-proposals.json"
-    volumes:
-      - "../vibe-trading/.data:/app/.data"
-    ports:
-      - "127.0.0.1:3090:3090"
-    depends_on:
-      - api
-    restart: unless-stopped
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-    networks:
-      - tradex
-
-  # ---------------------------------------------------------------------------
   # The sink behind lane 5b's receiver URLs.
   # ---------------------------------------------------------------------------
   # deploy/alertmanager.yml points both receivers at
