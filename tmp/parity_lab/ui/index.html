@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Replay Desk</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/lightweight-charts@5.0.8/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+:root{
+  color-scheme: dark;
+  --bg:#0B0A08; --panel:#131109; --panel2:#181510; --inset:#0E0C09;
+  --line:#282216; --line2:#3A3226;
+  --txt:#EFE8DA; --mut:#948A76; --dim:#6B6252;
+  --up:#46C99A; --dn:#FF6B6B; --amber:#FFB224; --blue:#7FA6FF; --violet:#B79CFF;
+  --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --disp:"Fraunces",Georgia,serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;background:var(--bg);color:var(--txt);
+  font:12.5px/1.5 var(--mono);
+  background-image:
+    radial-gradient(900px 420px at 85% -10%, #1c1810aa, transparent 60%),
+    linear-gradient(var(--line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--line) 1px, transparent 1px);
+  background-size:auto,46px 46px,46px 46px;
+}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.05;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='.6'/%3E%3C/svg%3E")}
+::selection{background:#FFB22433}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-thumb{background:#2E281C;border-radius:5px}
+::-webkit-scrollbar-track{background:transparent}
+.up{color:var(--up)} .dn{color:var(--dn)} .dim{color:var(--dim)} .mut{color:var(--mut)}
+b{font-weight:600}
+
+/* ---------- top bar ---------- */
+#top{
+  display:flex;align-items:stretch;border-bottom:1px solid var(--line);
+  background:linear-gradient(180deg,#14110B,#100E0A);position:sticky;top:0;z-index:20;
+}
+.brand{display:flex;align-items:center;gap:12px;padding:10px 18px;border-right:1px solid var(--line)}
+.brand .mark{width:26px;height:26px;border-radius:7px;flex:none;
+  background:linear-gradient(135deg,var(--up),#1d8a68);
+  box-shadow:0 0 16px #46C99A44;display:grid;place-items:center;
+  color:#08120D;font:700 13px/1 var(--mono)}
+.brand .t{font:600 15px/1.1 var(--disp);letter-spacing:.01em}
+.brand .s{font:500 8.5px/1 var(--mono);letter-spacing:.24em;color:var(--mut);text-transform:uppercase}
+.vrule{width:1px;background:var(--line);margin:10px 0}
+#verdict-strip{display:flex;align-items:center;gap:14px;padding:0 18px;flex:1;min-width:0}
+.#verdict-big{font:600 22px/1 var(--disp);letter-spacing:.01em;white-space:nowrap}
+#verdict-big.ok{color:var(--up)} #verdict-big.bad{color:var(--dn)}
+#verdict-sub{font:500 10.5px/1.5 var(--mono);color:var(--mut);letter-spacing:.04em}
+#verdict-sub b{color:var(--txt)}
+#clock{margin-left:auto;font:600 12px/1 var(--mono);color:var(--mut);padding:0 18px;align-self:center}
+#clock b{color:var(--txt)}
+
+/* ---------- layout ---------- */
+#layout{display:flex;align-items:stretch;min-height:calc(100vh - 57px)}
+#rail{width:322px;flex:none;border-right:1px solid var(--line);background:#0E0C08;
+  display:flex;flex-direction:column;max-height:calc(100vh - 57px)}
+.rail-h{padding:11px 14px 9px;font:700 9px/1 var(--mono);letter-spacing:.2em;
+  color:var(--dim);text-transform:uppercase;border-bottom:1px solid var(--line);
+  display:flex;justify-content:space-between;align-items:center}
+.rail-h .n{color:var(--mut);font-weight:500}
+#cases{overflow-y:auto;flex:1}
+.case{padding:11px 16px;border-bottom:1px solid #1B1710;cursor:pointer;
+  transition:background .15s,border-color .15s;position:relative}
+.case:hover{background:#1A1611;border-color:#2A2418}
+.case:hover{background:#161310}
+.case.sel{background:#46C99A0d;box-shadow:inset 2px 0 0 var(--up)}
+.case .r1{display:flex;align-items:center;gap:8px}
+.case .sym{font:700 14px/1 var(--mono);letter-spacing:.06em}
+.case .pnl{font:700 13px/1 var(--mono);font-variant-numeric:tabular-nums;margin-left:auto}
+.case .r2{margin-top:5px;font:500 9.5px/1.4 var(--mono);color:var(--dim);font-variant-numeric:tabular-nums;letter-spacing:.04em}
+.case .es{margin-left:auto;font:600 8.5px/1 var(--mono);padding:3px 6px;border-radius:8px;
+  letter-spacing:.1em;color:var(--amber);border:1px solid #FFB22444;background:#FFB22410}
+.case .r2{margin-top:4px;font:500 10px/1.4 var(--mono);color:var(--mut);font-variant-numeric:tabular-nums}
+.case .r2 .up{color:var(--up)} .case .r2 .dn{color:var(--dn)}
+.case .tick{position:absolute;left:0;top:0;bottom:0;width:2px;background:transparent}
+.case.sel .tick{background:var(--up)}
+
+/* run form */
+#runform{border-top:1px solid var(--line);padding:12px 14px;background:#0E0C08}
+#runform .fh{font:700 9px/1 var(--mono);letter-spacing:.2em;color:var(--dim);
+  text-transform:uppercase;margin-bottom:9px}
+.frow{display:flex;gap:7px;margin-bottom:8px}
+.frow input,.frow select{flex:1;min-width:0}
+input,select{
+  background:var(--inset);color:var(--txt);border:1px solid var(--line2);border-radius:6px;
+  padding:6px 9px;font:500 11.5px/1 var(--mono);letter-spacing:.02em;width:100%;
+  transition:border-color .15s, box-shadow .15s;
+}
+input:focus,select:focus{outline:none;border-color:var(--up);box-shadow:0 0 0 3px #46C99A22}
+#runbtn{
+  width:100%;margin-top:2px;padding:9px;border:none;border-radius:8px;cursor:pointer;
+  background:linear-gradient(135deg,var(--up),#2aa87e);color:#07130E;
+  font:700 11px/1 var(--mono);letter-spacing:.16em;text-transform:uppercase;
+  transition:transform .12s, box-shadow .12s;
+}
+#runbtn:hover{transform:translateY(-1px);box-shadow:0 6px 18px #46C99A33}
+#runbtn:disabled{opacity:.5;cursor:wait;transform:none}
+
+/* ---------- main ---------- */
+#main{flex:1;min-width:0;display:flex;flex-direction:column}
+#stage{flex:1;min-width:0;padding:14px 16px 0}
+.panel{
+  background:linear-gradient(180deg,var(--panel),var(--panel2));
+  border:1px solid var(--line);border-radius:14px;overflow:hidden;
+  box-shadow:0 12px 40px #00000055, inset 0 1px 0 #FFFFFF08;
+}
+#chartwrap{position:relative}
+#chartbox{height:470px}
+.legend{padding:8px 14px;font:500 11px/1.5 var(--mono);color:var(--mut);
+  border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;
+  font-variant-numeric:tabular-nums;background:#0D0B08;letter-spacing:.02em}
+.legend b{color:var(--txt);font-weight:600}
+.legend .up{color:var(--up)} .legend .dn{color:var(--dn)}
+#eqbox{height:120px;border-top:1px solid var(--line)}
+.tfbtn{padding:4px 11px;border:1px solid var(--line2);border-radius:6px;cursor:pointer;
+  background:transparent;color:var(--mut);font:600 10px/1 var(--mono);letter-spacing:.1em;
+  transition:all .12s}
+.tfbtn:hover{color:var(--txt);border-color:var(--dim)}
+.tfbtn.on{background:#46C99A14;color:var(--up);border-color:#46C99A55}
+#transport .tfbtn{padding:4px 9px}
+#scrub{-webkit-appearance:none;appearance:none;background:var(--line2);border-radius:2px;outline:none;cursor:pointer}
+#scrub::-webkit-slider-thumb{-webkit-appearance:none;width:11px;height:11px;border-radius:50%;
+  background:var(--up);border:2px solid #0D0B08;box-shadow:0 0 0 1px var(--up)}
+
+/* ---------- right rail ---------- */
+#right{width:360px;flex:none;border-left:1px solid var(--line);
+  background:#0E0C08;display:flex;flex-direction:column;max-height:calc(100vh - 57px)}
+.rsec{border-bottom:1px solid var(--line);padding:12px 14px}
+.rsec .rh{font:700 9px/1 var(--mono);letter-spacing:.2em;color:var(--dim);
+  text-transform:uppercase;margin-bottom:9px;display:flex;justify-content:space-between}
+.kv{display:flex;justify-content:space-between;font:500 11px/1.9 var(--mono);
+  font-variant-numeric:tabular-nums}
+.kv .k{color:var(--mut)} .kv .v{color:var(--txt)}
+.kv .v.up{color:var(--up)} .kv .v.dn{color:var(--dn)}
+.verdict-card{display:flex;align-items:center;gap:12px;padding:14px}
+.seal{width:44px;height:44px;border-radius:50%;flex:none;display:grid;place-items:center;
+  font:700 10px/1 var(--mono);letter-spacing:.08em;border:2px solid}
+.seal.ok{color:var(--up);border-color:#46C99A66;background:#46C99A0f}
+.seal.bad{color:var(--dn);border-color:#FF6B6B66;background:#FF6B6B0f}
+.seal.idle{color:var(--dim);border-color:var(--line2);background:transparent}
+.seal .big{font-size:15px}
+.vtext .h{font:600 15px/1.2 var(--disp)}
+.vtext .d{font:500 10px/1.5 var(--mono);color:var(--mut);margin-top:3px;letter-spacing:.03em}
+#diffs{max-height:180px;overflow-y:auto}
+.diff{display:flex;gap:8px;font:500 10px/1.6 var(--mono);padding:4px 0;
+  border-bottom:1px solid #1B1710;font-variant-numeric:tabular-nums}
+.diff .tag{flex:none;font:700 8.5px/1.7 var(--mono);padding:0 6px;border-radius:4px;letter-spacing:.08em}
+.diff .w{color:var(--amber);border:1px solid #FFB22444;background:#FFB22410}
+.diff .e{color:var(--blue);border:1px solid #7FA6FF44;background:#7FA6FF10}
+#ledger{max-height:300px;overflow-y:auto}
+#ledger table{border-collapse:collapse;width:100%;font:500 10.5px/1.55 var(--mono);
+  font-variant-numeric:tabular-nums}
+#ledger th{text-align:left;color:var(--dim);font-weight:600;font-size:8.5px;
+  text-transform:uppercase;letter-spacing:.14em;padding:5px 10px 5px 0;
+  border-bottom:1px solid var(--line2);position:sticky;top:0;background:var(--panel2)}
+#ledger td{padding:4px 10px 4px 0;border-bottom:1px solid #161310;color:var(--txt);white-space:nowrap}
+#ledger .buy{color:var(--up);font-weight:700} #ledger .sell{color:var(--dn);font-weight:700}
+#ledger .up{color:var(--up)} #ledger .dn{color:var(--dn)}
+#ledger .tot td{border-bottom:none;border-top:1px solid var(--line2);font-weight:700;
+  padding-top:7px;color:var(--txt)}
+
+/* states */
+#empty{flex:1;display:grid;place-items:center;color:var(--dim);
+  font:500 12px/2 var(--mono);letter-spacing:.1em;text-align:center;padding:40px}
+#empty .big{font:600 30px/1 var(--disp);color:var(--line2);display:block;margin-bottom:14px;letter-spacing:.02em}
+.busy{position:absolute;inset:0;display:grid;place-items:center;background:#0B0A08cc;
+  z-index:5;font:600 11px/1 var(--mono);letter-spacing:.2em;color:var(--mut);
+  text-transform:uppercase;backdrop-filter:blur(2px)}
+.busy .spin{width:22px;height:22px;border:2px solid var(--line2);border-top-color:var(--up);
+  border-radius:50%;animation:sp 0.8s linear infinite;margin:0 auto 12px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.fadein{animation:fi .35s ease both}
+@keyframes fi{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.stat-num{display:inline-block;transition:color .3s}
+</style>
+</head>
+<body>
+<div id="top">
+  <div class="brand"><div class="mark">≡</div>
+    <div><div class="t">Replay Desk</div><div class="s">engine replay desk</div></div>
+  </div>
+  <div class="vrule"></div>
+  <div id="verdict-strip">
+    <button class="tfbtn" id="prevcase" title="previous case (←)">‹</button>
+    <button class="tfbtn" id="nextcase" title="next case (→)">›</button>
+    <div style="width:1px;height:26px;background:var(--line);margin:0 8px"></div>
+    <div id="verdict-big" class="idle">Replay Desk</div>
+    <div id="verdict-sub">engine replay — fills &amp; ledger</div>
+  </div>
+  <div id="clock"></div>
+</div>
+<div id="layout">
+  <aside id="rail">
+    <div class="rail-h"><span>Run</span><span class="n" id="casecount"></span></div>
+    <div id="runform">
+      <div class="fh">Ad-hoc case</div>
+      <div class="frow"><input id="f-sym" placeholder="SYMBOL" spellcheck="false"><input id="f-day" type="date"></div>
+      <div class="frow">
+        <select id="f-es"><option value="">09:45 lock</option><option value="11:05">11:05 midday</option></select>
+        <input id="f-mult" type="number" step="0.1" value="0.3" title="TSL atr_mult">
+        <input id="f-nsym" type="number" step="1" value="3" title="nsym">
+      </div>
+      <button id="runbtn">Run</button>
+    </div>
+    <div class="rail-h"><span>Picks</span><span class="n" id="casen"></span></div>
+    <div style="padding:8px 14px;border-bottom:1px solid var(--line);background:#0E0C08">
+      <input id="f-find" placeholder="filter symbol…" spellcheck="false"
+        style="width:100%;padding:6px 10px;font-size:11px">
+    </div>
+    <div id="cases"></div>
+  </aside>
+  <div id="main">
+    <div id="stage">
+      <div id="empty"><span><span class="big">replay</span>pick a case — candles, fills &amp; ledger</span></div>
+      <div id="chartwrap" style="display:none">
+        <div class="panel">
+          <div style="display:flex;align-items:center;gap:2px;padding:7px 14px;border-bottom:1px solid var(--line);background:#0D0B08">
+            <span style="font:700 9px/1 var(--mono);letter-spacing:.2em;color:var(--dim);text-transform:uppercase;margin-right:8px">TF</span>
+            <div id="tfbtns"></div>
+            <span id="tfinfo" class="dim" style="margin-left:auto;font:500 9.5px/1 var(--mono);letter-spacing:.08em"></span>
+          </div>
+          <div id="transport" style="display:none;align-items:center;gap:10px;padding:8px 14px;border-bottom:1px solid var(--line);background:#0D0B08">
+            <button class="tfbtn" id="btn-replay" title="restart playback">⏮</button>
+            <button class="tfbtn" id="btn-play" style="min-width:52px">▶</button>
+            <div style="display:flex;gap:2px" id="speedbtns">
+              <button class="tfbtn spd" data-s="1">1×</button>
+              <button class="tfbtn spd on" data-s="2">2×</button>
+              <button class="tfbtn spd" data-s="4">4×</button>
+            </div>
+            <input type="range" id="scrub" min="0" max="100" value="100" style="flex:1;accent-color:var(--up);height:3px">
+            <span id="playtime" style="font:600 10.5px/1 var(--mono);color:var(--mut);min-width:86px;text-align:right;font-variant-numeric:tabular-nums"></span>
+          </div>
+          <div class="legend" id="legend"></div>
+          <div id="chartbox"></div>
+          <div id="eqbox"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <aside id="right">
+    <div class="rsec" style="flex:1;min-height:0;display:flex;flex-direction:column">
+      <div class="rh"><span>Position</span><span class="n" id="posn"></span></div>
+      <div id="posbox" style="font:500 11px/1.9 var(--mono);font-variant-numeric:tabular-nums"></div>
+    </div>
+    <div class="rsec" style="max-height:46%;display:flex;flex-direction:column">
+      <div class="rh"><span>Fill ledger</span><span class="n" id="ledgern"></span></div>
+      <div id="ledger"><div class="dim" style="font-size:10px">—</div></div>
+    </div>
+  </aside>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const fmt = (v,d=2)=>v==null||!isFinite(v)?"—":Number(v).toFixed(d);
+const fmtInr = v => { const a=Math.abs(v);
+  if(a>=1e7)return `₹${(v/1e7).toFixed(2)}Cr`;
+  if(a>=1e5)return `₹${(v/1e5).toFixed(1)}L`;
+  if(a>=1e3)return `₹${(v/1e3).toFixed(1)}K`;
+  return `₹${Math.round(v)}`; };
+const inr = v => `${v>=0?"+":"-"}${fmtInr(Math.abs(v))}`;
+async function j(url){ const r=await fetch(url);
+  if(!r.ok) throw new Error((await r.json().catch(()=>({}))).error||r.statusText);
+  return r.json(); }
+
+let cases=[], selKey=null, chart=null, series=null, volSeries=null, eqChart=null, eqSeries=null, markPlugin=null, curTf="5m";
+
+/* ---------- chart ---------- */
+function makeCharts(){
+  if(chart) return;
+  chart = LightweightCharts.createChart($("chartbox"),{
+    autoSize:true,
+    layout:{background:{color:"#0D0B08"},textColor:"#948A76",fontSize:11,
+      fontFamily:"IBM Plex Mono"},
+    grid:{vertLines:{color:"#1B1710"},horzLines:{color:"#1B1710"}},
+    localization:{timeFormatter:t=>new Date(t*1000).toLocaleString("en-GB",
+      {timeZone:"UTC",day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit",hour12:false})},
+    timeScale:{borderColor:"#3A3226",timeVisible:true,secondsVisible:false,
+      tickMarkFormatter:t=>new Date(t*1000).toLocaleTimeString("en-GB",
+        {timeZone:"UTC",hour:"2-digit",minute:"2-digit",hour12:false}),rightOffset:6},
+    leftPriceScale:{visible:false},rightPriceScale:{visible:true,borderColor:"#3A3226"},
+    crosshair:{mode:LightweightCharts.CrosshairMode.Normal}});
+  series = chart.addSeries(LightweightCharts.CandlestickSeries,{
+    upColor:"#46C99A",downColor:"#FF6B6B",borderVisible:false,
+    wickUpColor:"#46C99A",wickDownColor:"#FF6B6B"});
+  markPlugin=LightweightCharts.createSeriesMarkers(series,[]);
+  window._htLive={line:[],hi:[],lo:[]};
+  series.attachPrimitive(htLinePrimitive(chart, series, window._htLive));
+  volSeries = chart.addSeries(LightweightCharts.HistogramSeries,{
+    priceFormat:{type:"volume"},priceLineVisible:false,lastValueVisible:false},1);
+  volSeries.priceScale().applyOptions({scaleMargins:{top:.12,bottom:0}});
+  try{chart.panes()[1].setStretchFactor(.16)}catch(_){}
+  chart.subscribeCrosshairMove(p=>{
+    if(PB.playing)return;
+    const bars=window._bars||[]; if(!bars.length)return;
+    const bar=(p&&p.seriesData&&p.seriesData.get(series))||bars[bars.length-1];
+    const own=bars.find(b=>b.time===bar.time)||bar;
+    const chg=bar.open?((bar.close-bar.open)/bar.open)*100:0;
+    const cls=chg>=0?"up":"dn";
+    const t=new Date(bar.time*1000).toLocaleTimeString("en-GB",
+      {timeZone:"UTC",hour:"2-digit",minute:"2-digit",hour12:false});
+    $("legend").innerHTML=`<b>${t} IST</b>  O <b>${fmt(bar.open)}</b>  H <b>${fmt(bar.high)}</b>`+
+      `  L <b>${fmt(bar.low)}</b>  C <b>${fmt(bar.close)}</b>`+
+      `  <span class="${cls}">${chg>=0?"+":""}${chg.toFixed(2)}%</span>`+
+      `  Vol ${Math.round(own.volume||0).toLocaleString()}`;
+  });
+  eqChart = LightweightCharts.createChart($("eqbox"),{
+    autoSize:true,height:120,
+    layout:{background:{color:"#0D0B08"},textColor:"#6B6252",fontSize:10,
+      fontFamily:"IBM Plex Mono"},
+    grid:{vertLines:{visible:false},horzLines:{color:"#1B1710"}},
+    timeScale:{visible:false},
+    leftPriceScale:{visible:false},rightPriceScale:{visible:false},
+    crosshair:{vertLine:{visible:false},horzLine:{visible:false}}});
+  eqSeries = eqChart.addSeries(LightweightCharts.AreaSeries,{
+    lineColor:"#46C99A",topColor:"#46C99A33",bottomColor:"#46C99A00",
+    lineWidth:1.5,priceLineVisible:false,lastValueVisible:false});
+}
+
+// HalfTrend (everget): ratcheting stepped line. trend 0 = up (blue),
+// 1 = down (red). Line never retraces within a trend; on flip it continues
+// from the previous value (no gap). ATR(100)/2 * chDev only draws the
+// channel ribbon + arrow offsets, never the signals.
+function halftrend(bars, amp = 2, chDev = 2) {
+  const n = bars.length;
+  const ATR_P = 100;
+  const tr = new Float64Array(n);
+  const atr = new Float64Array(n).fill(NaN);
+  const highPrice = new Float64Array(n);
+  const lowPrice = new Float64Array(n);
+  const highma = new Float64Array(n).fill(NaN);
+  const lowma = new Float64Array(n).fill(NaN);
+  let trSum = 0;
+  let hSum = 0, lSum = 0;
+  for (let i = 0; i < n; i++) {
+    const b = bars[i];
+    const pc = i ? bars[i - 1].close : b.close;
+    tr[i] = Math.max(b.high - b.low, Math.abs(b.high - pc), Math.abs(b.low - pc));
+    if (i < ATR_P - 1) trSum += tr[i];
+    else if (i === ATR_P - 1) { trSum += tr[i]; atr[i] = trSum / ATR_P; }
+    else atr[i] = (atr[i - 1] * (ATR_P - 1) + tr[i]) / ATR_P;
+    hSum += b.high; lSum += b.low;
+    if (i >= amp) { hSum -= bars[i - amp].high; lSum -= bars[i - amp].low; }
+    if (i >= amp - 1) { highma[i] = hSum / amp; lowma[i] = lSum / amp; }
+    let hh = -Infinity, ll = Infinity;
+    for (let j = Math.max(0, i - amp + 1); j <= i; j++) {
+      if (bars[j].high > hh) hh = bars[j].high;
+      if (bars[j].low < ll) ll = bars[j].low;
+    }
+    highPrice[i] = hh; lowPrice[i] = ll;
+  }
+
+  let trend = 0, nextTrend = 0;
+  let maxLowPrice = bars[0].low, minHighPrice = bars[0].high;
+  let upV = NaN, downV = NaN;
+  const trendArr = new Int8Array(n);
+  const line = [], hi = [], lo = [], signals = [];
+  for (let i = 0; i < n; i++) {
+    const b = bars[i];
+    const prevLow = i ? bars[i - 1].low : b.low;
+    const prevHigh = i ? bars[i - 1].high : b.high;
+    const trend1 = i ? trendArr[i - 1] : NaN;
+    const up1 = upV, down1 = downV;
+
+    if (nextTrend === 1) {
+      maxLowPrice = Math.max(lowPrice[i], maxLowPrice);
+      if (Number.isFinite(highma[i]) && highma[i] < maxLowPrice && b.close < prevLow) {
+        trend = 1; nextTrend = 0; minHighPrice = highPrice[i];
+      }
+    } else {
+      minHighPrice = Math.min(highPrice[i], minHighPrice);
+      if (Number.isFinite(lowma[i]) && lowma[i] > minHighPrice && b.close > prevHigh) {
+        trend = 0; nextTrend = 1; maxLowPrice = lowPrice[i];
+      }
+    }
+
+    const atr2 = Number.isFinite(atr[i]) ? atr[i] / 2 : NaN;
+    const dev = chDev * atr2;
+    let ht, atrHi = NaN, atrLo = NaN, arrowUp = NaN, arrowDown = NaN;
+    if (trend === 0) {
+      let up;
+      if (Number.isFinite(trend1) && trend1 !== 0) {
+        up = down1;  // na(down[1]) ? down : down[1] -> down[1] either way
+        arrowUp = up - atr2;
+      } else {
+        up = Number.isNaN(up1) ? maxLowPrice : Math.max(maxLowPrice, up1);
+      }
+      atrHi = up + dev; atrLo = up - dev;
+      ht = up; upV = up;
+    } else {
+      let down;
+      if (Number.isFinite(trend1) && trend1 !== 1) {
+        down = up1;
+        arrowDown = down + atr2;
+      } else {
+        down = Number.isNaN(down1) ? minHighPrice : Math.min(minHighPrice, down1);
+      }
+      atrHi = down + dev; atrLo = down - dev;
+      ht = down; downV = down;
+    }
+    trendArr[i] = trend;
+    if (Number.isFinite(ht)) line.push({ time: b.time, value: ht, up: trend === 0 });
+    if (Number.isFinite(atrHi)) hi.push({ time: b.time, value: atrHi });
+    if (Number.isFinite(atrLo)) lo.push({ time: b.time, value: atrLo });
+    if (Number.isFinite(arrowUp) && trend === 0 && trend1 === 1) {
+      signals.push({ time: b.time, position: "belowBar", color: "#5B8CFF", shape: "arrowUp" });
+    }
+    if (Number.isFinite(arrowDown) && trend === 1 && trend1 === 0) {
+      signals.push({ time: b.time, position: "aboveBar", color: "#FF5C6C", shape: "arrowDown" });
+    }
+  }
+  return { line, hi, lo, signals };
+}
+
+
+// HalfTrend: one continuous stepped line (blue up / red down) plus the
+// faint ATR channel ribbon, drawn as canvas primitives.
+function htLinePrimitive(chart, series, ht) {
+  const UP = "#5B8CFF", DN = "#FF5C6C";
+  const ribbon = (pts, color) => {
+    const ts = chart.timeScale();
+    return pts.map((p) => {
+      const x = ts.timeToCoordinate(p.time);
+      const y = series.priceToCoordinate(p.value);
+      return x === null || y === null ? null : { x, y };
+    }).filter(Boolean);
+  };
+  return {
+    updateAllViews() {},
+    paneViews() {
+      return [{
+        zOrder: () => "top",
+        renderer: () => ({
+          draw(target) {
+            target.useMediaCoordinateSpace(({ context: ctx }) => {
+              ctx.save();
+              ctx.lineWidth = 1;
+              // ribbon first (under the line)
+              for (const [pts, color] of [[ribbon(ht.hi, DN), DN], [ribbon(ht.lo, UP), UP]]) {
+                if (!pts.length) continue;
+                ctx.strokeStyle = color + "55";
+                ctx.beginPath();
+                ctx.moveTo(pts[0].x, pts[0].y);
+                for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+                ctx.stroke();
+              }
+              // stepped line: segment color = trend at its right end
+              const ts = chart.timeScale();
+              const pts = ht.line.map((p) => {
+                const x = ts.timeToCoordinate(p.time);
+                const y = series.priceToCoordinate(p.value);
+                return x === null || y === null ? null : { x, y, up: p.up };
+              });
+              ctx.lineWidth = 1.5;
+              ctx.lineJoin = "round";
+              let open = false, cur = null;
+              for (let i = 1; i < pts.length; i++) {
+                const a = pts[i - 1], b = pts[i];
+                if (!a || !b) { if (open) { ctx.stroke(); open = false; } continue; }
+                const col = b.up ? UP : DN;
+                if (!open || col !== cur) {
+                  if (open) ctx.stroke();
+                  ctx.beginPath();
+                  ctx.strokeStyle = col;
+                  ctx.moveTo(a.x, a.y);
+                  open = true; cur = col;
+                }
+                ctx.lineTo(b.x, b.y);
+              }
+              if (open) ctx.stroke();
+              ctx.restore();
+            });
+          },
+        }),
+      }];
+    },
+  };
+}
+
+
+/* ---------- playback ---------- */
+const PB={idx:-1,playing:false,timer:null,speed:2};
+let _case=null;
+
+function _snappedMarks(fills,bars){
+  const times=new Set(bars.map(b=>b.time));
+  const step=bars.length>1?bars[1].time-bars[0].time:300;
+  const off=bars.length?(bars[0].time%step):0;
+  const byT=new Map();
+  for(const f of fills||[]){
+    const mt=Math.round((f.t-off)/step)*step+off;
+    if(!times.has(mt))continue;
+    const m=FILL_META[f.reason]||[f.reason.toUpperCase(),"#7E889E","circle","aboveBar"];
+    const buy=f.side==="buy";
+    const cur=byT.get(mt)||{time:mt,position:buy?"belowBar":"aboveBar",
+      color:m[1],shape:m[2],text:"",_n:0};
+    cur.text=(cur.text?cur.text+"+":"")+m[0]; cur._n++;
+    if(cur._n>1)cur.text=cur.text.replace(/\+[^+]*$/,"")+"×"+cur._n;
+    byT.set(mt,cur);
+  }
+  return [...byT.values()].map(({_n,...m})=>m);
+}
+
+function paint(idx){
+  if(!_case||!_case.bars.length)return;
+  const {bars,fills,equity}= _case;
+  const n=bars.length;
+  idx=Math.max(0,Math.min(idx,n-1));
+  PB.idx=idx;
+  const upto=idx+1, cutT=bars[idx].time;
+  series.setData(bars.slice(0,upto).map(b=>({time:b.time,open:b.open,high:b.high,low:b.low,close:b.close})));
+  volSeries.setData(bars.slice(0,upto).map(b=>({time:b.time,value:b.volume,color:(b.close>=b.open?"#46C99A":"#FF6B6B")+"99"})));
+  // HT: primitive re-reads _htLive every draw — gate by playback cursor
+  const L=window._htLive;
+  L.line=_case.htLine.filter(p=>p.time<=cutT);
+  L.hi=_case.htHi.filter(p=>p.time<=cutT);
+  L.lo=_case.htLo.filter(p=>p.time<=cutT);
+  // markers for fills whose snapped bar is visible
+  const visBars=bars.slice(0,upto);
+  const times=new Set(visBars.map(b=>b.time));
+  const step=bars.length>1?bars[1].time-bars[0].time:300;
+  const off=bars.length?(bars[0].time%step):0;
+  const visFills=(fills||[]).filter(f=>{
+    const mt=Math.round((f.t-off)/step)*step+off; return times.has(mt);});
+  const marks=_snappedMarks(visFills,visBars);
+  for(const sg of _case.htSignals||[]) if(sg.time<=cutT) marks.push(sg);
+  marks.sort((a,b)=>a.time-b.time);
+  if(markPlugin)markPlugin.setMarkers(marks);
+  // equity up to cursor
+  const cum=equity.filter(p=>p.t<=cutT).map(p=>({time:p.t,value:p.v}));
+  eqSeries.setData(cum.length?cum:[{time:bars[0].time,value:0}]);
+  // scrubber + clock
+  $("scrub").value=idx; $("scrub").max=n-1;
+  const tt=new Date(bars[idx].time*1000).toLocaleTimeString("en-GB",
+    {timeZone:"UTC",hour:"2-digit",minute:"2-digit",hour12:false});
+  $("playtime").textContent=`${tt} · ${idx+1}/${n}`;
+  // legend from cursor bar
+  const b=bars[idx], chg=b.open?((b.close-b.open)/b.open)*100:0;
+  $("legend").innerHTML=`<b>${tt} IST</b>  O <b>${fmt(b.open)}</b>  H <b>${fmt(b.high)}</b>`+
+    `  L <b>${fmt(b.low)}</b>  C <b>${fmt(b.close)}</b>`+
+    `  <span class="${chg>=0?"up":"dn"}">${chg>=0?"+":""}${chg.toFixed(2)}%</span>`+
+    `  Vol ${Math.round(b.volume||0).toLocaleString()}`;
+  // ledger for visible fills
+  renderLedger(visFills);
+}
+
+function pbTick(){
+  if(!PB.playing||!_case)return;
+  if(PB.idx>=_case.bars.length-1){pbStop();return;}
+  paint(PB.idx+PB.speed);
+}
+function pbPlay(){ PB.playing=true; $("btn-play").textContent="❚❚";
+  PB.timer=setInterval(pbTick,120); }
+function pbStop(){ PB.playing=false; $("btn-play").textContent="▶";
+  clearInterval(PB.timer); }
+function renderLedger(fills){
+  const OPEN=new Set(["entry","flip","pyramid"]);
+  let cum=0,pos=0,h=`<table><tr><th>Time</th><th>Side</th><th>Type</th><th>Qty</th><th>Px</th><th>P&L</th><th>Pos</th></tr>`;
+  (fills||[]).forEach(f=>{
+    cum+=f.dpnl||0;
+    const opening=OPEN.has(f.reason);
+    pos+=(opening?1:-1)*(f.side==="buy"?1:-1)*f.qty;
+    const t=new Date(f.t*1000).toLocaleTimeString("en-GB",
+      {timeZone:"UTC",hour:"2-digit",minute:"2-digit",hour12:false});
+    h+=`<tr><td>${t}</td><td class="${f.side}">${f.side.toUpperCase()}</td>`+
+      `<td>${(FILL_META[f.reason]||[f.reason])[0]}</td><td>${f.qty}</td>`+
+      `<td>${fmt(f.px)}</td><td class="${cum>=0?"up":"dn"}">${inr(cum)}</td><td class="dim">${pos}</td></tr>`;
+  });
+  const pnl=(fills||[]).filter(f=>["signal","trail","eod"].includes(f.reason))
+    .reduce((s2,f)=>s2+(f.dpnl||0),0);
+  h+=`<tr class="tot"><td colspan="5">REALIZED</td><td class="${pnl>=0?"up":"dn"}">${inr(pnl)}</td><td></td></tr></table>`;
+  $("ledger").innerHTML=h; $("ledgern").textContent=(fills||[]).length+" fills";
+}
+
+/* ---------- renderers ---------- */
+const FILL_META={entry:["ENTRY","#FFB224","arrowUp","belowBar"],
+  flip:["FLIP","#B79CFF","arrowUp","belowBar"],
+  signal:["SIG-EXIT","#7E889E","circle","aboveBar"],
+  trail:["TSL","#FF7A45","circle","aboveBar"],
+  eod:["EOD","#7E889E","circle","aboveBar"]};
+
+async function loadCase(c,over={}){
+  const tf=over.tf||curTf;
+  selKey=`${c.symbol}|${c.day}|${c.entry_start||""}`;
+  selSym=c.symbol; selDay=c.day;
+  document.querySelectorAll(".case").forEach(el=>el.classList.toggle("sel",el.dataset.k===selKey));
+  makeCharts();
+  $("empty").style.display="none"; $("chartwrap").style.display="block";
+  $("legend").innerHTML='<span class="mut">loading…</span>';
+  $("verdict-big").textContent="…"; $("verdict-sub").textContent="loading engine replay";
+  const q=`symbol=${c.symbol}&day=${c.day}&entry_start=${c.entry_start||""}&mult=${over.mult??0.3}&nsym=${over.nsym??3}`;
+  const [allBars, replay] = await Promise.all([
+    j(`/api/bars?${q}&tf=${tf}&warm=8`).catch(()=>null),
+    j(`/api/replay?${q}`).catch(e=>({error:e.message}))]);
+  if(replay.error){ $("verdict-sub").textContent=replay.error; return; }
+  const mapped=(allBars||[]).map(b=>({time:b.t,open:b.o,high:b.h,low:b.l,close:b.c,volume:b.v}));
+  const bars=mapped.filter(b=>new Date(b.time*1000).toISOString().slice(0,10)===c.day);
+  window._bars=bars; window._bars5=bars;
+  $("tfinfo").textContent=`${bars.length} bars · ${tf}`;
+  pbStop();
+  const ht=halftrend(mapped);
+  const inDay=p=>new Date(p.time*1000).toISOString().slice(0,10)===c.day;
+  _case={bars:bars,fills:replay.fills||[],equity:replay.equity||[],
+    htLine:ht.line.filter(inDay),htHi:ht.hi.filter(inDay),htLo:ht.lo.filter(inDay),
+    htSignals:ht.signals.filter(inDay)};
+  $("transport").style.display="flex";
+  paint((_case.bars.length||1)-1);
+  chart.timeScale().fitContent();
+  eqChart.timeScale().fitContent();
+  const vb=$("verdict-big"), vs=$("verdict-sub");
+  vb.textContent=selSym; vb.className=(replay.pnl||0)>=0?"ok":"bad";
+  vs.innerHTML=`${selDay}${c.entry_start?" · midday":""} — pnl <b class="${(replay.pnl||0)>=0?"up":"dn"}">${inr(replay.pnl||0)}</b> · ${replay.fills.length} fills`;
+  // open position summary
+  const OPEN=new Set(["entry","flip","pyramid"]);
+  let pos=null, lastSide=null;
+  for(const f of replay.fills||[]){
+    if(OPEN.has(f.reason)) pos={side:f.side==="buy"?"LONG":"SHORT",qty:f.qty,px:f.px};
+    else pos=null;
+  }
+  $("posn").textContent=pos?"OPEN":"FLAT";
+  $("posbox").innerHTML=pos
+    ?`<div class="kv"><span class="k">side</span><span class="v ${pos.side==="LONG"?"up":"dn"}">${pos.side}</span></div>
+      <div class="kv"><span class="k">qty</span><span class="v">${pos.qty.toLocaleString()}</span></div>
+      <div class="kv"><span class="k">entry px</span><span class="v">${fmt(pos.px)}</span></div>`
+    :'<div class="dim" style="font-size:10px;padding-top:6px">no open position at EOD</div>';
+}
+
+let selSym="", selDay="";
+function renderCases(){
+  $("casecount").textContent=cases.length+" cases";
+  $("casen").textContent=cases.length;
+  const el=$("cases"); el.innerHTML="";
+  // group by day desc, symbol asc
+  const sorted=[...cases].sort((a,b)=>b.day.localeCompare(a.day)||a.symbol.localeCompare(b.symbol));
+  let lastDay="";
+  for(const c of sorted){
+    if(c.day!==lastDay){ lastDay=c.day;
+      const dayCases=sorted.filter(x=>x.day===c.day);
+      const dayPnl=dayCases.reduce((a,x)=>a+(x.pnl_artifact||0),0);
+      const h=document.createElement("div");
+      h.style.cssText="padding:9px 14px 6px;font:700 9px/1.4 var(--mono);letter-spacing:.16em;color:var(--dim);text-transform:uppercase;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:baseline";
+      h.innerHTML=`<span>${c.day}</span><span style="font-weight:500;letter-spacing:.05em;color:${dayPnl>=0?"var(--up)":"var(--dn)"}">${dayCases.length} picks · ${inr(dayPnl)}</span>`;
+      el.appendChild(h); }
+    const d=document.createElement("div");
+    d.className="case"; d.dataset.k=`${c.symbol}|${c.day}|${c.entry_start||""}`;
+    d.dataset.sym=c.symbol;
+    const pnl=c.pnl_artifact||0;
+    d.innerHTML=`<div class="r1"><span class="sym">${c.symbol}</span>`+
+      (c.entry_start?`<span class="es">MID</span>`:"")+
+      `<span class="pnl ${pnl>=0?"up":"dn"}">${inr(pnl)}</span></div>`+
+      `<div class="r2">${c.n_trades||""} trades · engine replay</div>`;
+    d.onclick=()=>loadCase(c);
+    el.appendChild(d);
+  }
+}
+
+$("runbtn").onclick=async()=>{
+  const sym=$("f-sym").value.trim().toUpperCase(), day=$("f-day").value;
+  if(!sym||!day){ $("verdict-sub").textContent="symbol + date required"; return; }
+  const c={symbol:sym,day,entry_start:$("f-es").value||null};
+  // ensure listed
+  if(!cases.find(x=>x.symbol===sym&&x.day===day&&x.entry_start===c.entry_start)){
+    cases.push({...c,pnl_artifact:0}); renderCases();
+  }
+  await loadCase(c,{mult:+$("f-mult").value||0.3,nsym:+$("f-nsym").value||3});
+};
+["f-sym","f-day"].forEach(id=>$(id).addEventListener("keydown",e=>{if(e.key==="Enter")$("runbtn").click()}));
+
+function navCase(dir){
+  if(!selKey)return;
+  const sorted=[...cases].sort((a,b)=>b.day.localeCompare(a.day)||a.symbol.localeCompare(b.symbol));
+  const i=sorted.findIndex(c=>`${c.symbol}|${c.day}|${c.entry_start||""}`===selKey);
+  const n=sorted[(i+dir+sorted.length)%sorted.length];
+  if(n)loadCase(n);
+}
+$("prevcase").onclick=()=>navCase(-1);
+$("nextcase").onclick=()=>navCase(1);
+document.addEventListener("keydown",e=>{
+  if(e.target.tagName==="INPUT"||e.target.tagName==="SELECT")return;
+  if(e.key==="ArrowLeft")navCase(-1);
+  if(e.key==="ArrowRight")navCase(1);
+});
+$("f-find").addEventListener("input",e=>{
+  const q=e.target.value.trim().toUpperCase();
+  document.querySelectorAll(".case").forEach(el=>{
+    el.style.display=!q||el.dataset.sym.includes(q)?"":"none"; });
+});
+$("btn-play").onclick=()=>{ PB.playing?pbStop():pbPlay(); };
+$("btn-replay").onclick=()=>{ if(!_case)return; paint(0); pbPlay(); };
+$("scrub").addEventListener("input",e=>{ if(_case){pbStop();paint(+e.target.value);} });
+document.querySelectorAll(".spd").forEach(b=>b.onclick=()=>{
+  PB.speed=+b.dataset.s;
+  document.querySelectorAll(".spd").forEach(x=>x.classList.toggle("on",x===b)); });
+const tick=()=>{ $("clock").innerHTML=`IST <b>${new Date().toLocaleTimeString("en-GB",{timeZone:"UTC",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false})}</b>`; };
+tick(); setInterval(tick,1000);
+
+(function(){
+  const el=$("tfbtns");
+  for(const tf of ["1m","5m","15m","60m"]){
+    const b=document.createElement("button");
+    b.className="tfbtn"+(tf===curTf?" on":""); b.textContent=tf;
+    b.onclick=()=>{ curTf=tf;
+      el.querySelectorAll(".tfbtn").forEach(x=>x.classList.toggle("on",x.textContent===tf));
+      if(selKey){ const c=cases.find(x=>`${x.symbol}|${x.day}|${x.entry_start||""}`===selKey); if(c)loadCase(c); } };
+    el.appendChild(b);
+  }
+})();
+(async()=>{
+  try{
+    const r=await j("/api/cases"); cases=r.cases||[];
+    renderCases();
+    if(cases.length){
+      const latest=cases.map(c=>c.day).sort().pop();   // days are "YYYY-MM-DD" strings: Math.max gives NaN
+      const first=cases.filter(c=>c.day===latest)
+        .sort((a,b)=>a.symbol.localeCompare(b.symbol))[0];
+      await loadCase(first);
+    }
+  }catch(e){ $("verdict-sub").textContent=e.message; }
+})();
+</script>
+</body>
+</html>
