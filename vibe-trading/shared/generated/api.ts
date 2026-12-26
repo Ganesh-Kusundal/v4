@@ -556,159 +556,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/brain/jobs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Post Job */
-        post: operations["post_job_api_brain_jobs_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/brain/jobs/{job_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Job */
-        get: operations["get_job_api_brain_jobs__job_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/brain/menu": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Menu */
-        get: operations["get_menu_api_brain_menu_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/brain/proposals/{proposal_id}/discard": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Discard Proposal */
-        post: operations["discard_proposal_api_brain_proposals__proposal_id__discard_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/brain/runs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Runs */
-        get: operations["list_runs_api_brain_runs_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/brain/runs/{run_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Run */
-        get: operations["get_run_api_brain_runs__run_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/brain/runs/{run_id}/cycles": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Cycles */
-        get: operations["get_cycles_api_brain_runs__run_id__cycles_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/brain/runs/{run_id}/jobs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Run Jobs */
-        get: operations["get_run_jobs_api_brain_runs__run_id__jobs_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/brain/runs/{run_id}/tried": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Tried */
-        get: operations["get_tried_api_brain_runs__run_id__tried_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/charts/workspace": {
         parameters: {
             query?: never;
@@ -2508,45 +2355,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** CriterionDto */
-        CriterionDto: {
-            /** Name */
-            name: string;
-            /** Passed */
-            passed: boolean;
-            /** Threshold */
-            threshold: number;
-            /** Value */
-            value: number;
-        };
-        /** CycleDto */
-        CycleDto: {
-            /** Cycle Id */
-            cycle_id: string;
-            /** Drawdown */
-            drawdown: number;
-            /** Equity End */
-            equity_end: number;
-            /** Index */
-            index: number;
-            /** Proposals */
-            proposals: components["schemas"]["ProposalDto"][];
-            /** Rows */
-            rows: components["schemas"]["DiagnosticRowDto"][];
-            scorecard: components["schemas"]["Scorecard"];
-            /** Skipped By Reason */
-            skipped_by_reason: {
-                [key: string]: number;
-            };
-            /** Version */
-            version: number;
-            window: components["schemas"]["WindowDto"];
-        };
-        /** CyclesResponse */
-        CyclesResponse: {
-            /** Cycles */
-            cycles: components["schemas"]["CycleDto"][];
-        };
         /**
          * DayStateResponse
          * @description ``GET /day-state`` — trading-day machine state (or 503 when unbound).
@@ -2701,34 +2509,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** DiagnosticRowDto */
-        DiagnosticRowDto: {
-            /** Avg Loss */
-            avg_loss: number | null;
-            /** Avg Win */
-            avg_win: number | null;
-            /** Bucket */
-            bucket: string;
-            /** Dimension */
-            dimension: string;
-            /** Fees */
-            fees: number;
-            /** N */
-            n: number;
-            /** Net Pnl */
-            net_pnl: number;
-            /** Wins */
-            wins: number;
-            /** Worst Mae */
-            worst_mae: number | null;
-        };
-        /** DiscardResponse */
-        DiscardResponse: {
-            /** Proposal Id */
-            proposal_id: string;
-            /** Status */
-            status: string;
-        };
         /** EntityOut */
         EntityOut: {
             /** Created At */
@@ -2767,13 +2547,6 @@ export interface components {
             /** Updated At */
             updated_at?: string | null;
         };
-        /** EquityPoint */
-        EquityPoint: {
-            /** Time */
-            time: number;
-            /** Value */
-            value: number;
-        };
         /** ExpiredCandlesResponse */
         ExpiredCandlesResponse: {
             /** Broker */
@@ -2809,13 +2582,6 @@ export interface components {
             underlying: string;
         } & {
             [key: string]: unknown;
-        };
-        /** FinalReportDto */
-        FinalReportDto: {
-            /** Criteria */
-            criteria: components["schemas"]["CriterionDto"][];
-            /** Passed */
-            passed: boolean;
         };
         /** FundamentalsBatchItem */
         FundamentalsBatchItem: {
@@ -2929,17 +2695,6 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
-        };
-        /** HardRailsDto */
-        HardRailsDto: {
-            /** Capital */
-            capital: number;
-            /** Costs */
-            costs: string;
-            /** Max Drawdown */
-            max_drawdown: number;
-            /** Square Off */
-            square_off: string;
         };
         /** HealthResponse */
         HealthResponse: {
@@ -3066,47 +2821,6 @@ export interface components {
              * @default 1.0.0
              */
             schema_version: string;
-        };
-        /** JobAccepted */
-        JobAccepted: {
-            /** Job Id */
-            job_id: string;
-        };
-        /** JobDto */
-        JobDto: {
-            /** Created At */
-            created_at: string;
-            /** Error */
-            error: string | null;
-            /** Finished At */
-            finished_at: string | null;
-            /** Job Id */
-            job_id: string;
-            /** Kind */
-            kind: string;
-            /** Run Id */
-            run_id: string | null;
-            /** State */
-            state: string;
-        };
-        /** JobRequest */
-        JobRequest: {
-            /** Kind */
-            kind: string;
-            /**
-             * Payload
-             * @default {}
-             */
-            payload: {
-                [key: string]: unknown;
-            };
-            /** Run Id */
-            run_id?: string | null;
-        };
-        /** JobsResponse */
-        JobsResponse: {
-            /** Jobs */
-            jobs: components["schemas"]["JobDto"][];
         };
         /** KeyState */
         KeyState: {
@@ -4218,32 +3932,6 @@ export interface components {
             /** Price */
             price: number;
         };
-        /** MenuFieldDto */
-        MenuFieldDto: {
-            /** Choices */
-            choices: string[];
-            /** High */
-            high: number | null;
-            /** Kind */
-            kind: string;
-            /** Low */
-            low: number | null;
-            /** Off Allowed */
-            off_allowed: boolean;
-        };
-        /** MenuResponse */
-        MenuResponse: {
-            /** Grids */
-            grids: {
-                [key: string]: {
-                    [key: string]: unknown[];
-                };
-            };
-            /** Menu */
-            menu: {
-                [key: string]: components["schemas"]["MenuFieldDto"];
-            };
-        };
         /** MessageIn */
         MessageIn: {
             /** Model */
@@ -4637,26 +4325,6 @@ export interface components {
              * @default 1.0.0
              */
             schema_version: string;
-        };
-        /** ProposalDto */
-        ProposalDto: {
-            /** Diagnosis */
-            diagnosis: string;
-            /** Diff */
-            diff: {
-                [key: string]: unknown;
-            } | null;
-            /** Hypothesis */
-            hypothesis: string;
-            /** Proposal Id */
-            proposal_id: string;
-            /** Reason */
-            reason: string;
-            /** Source */
-            source: string;
-            /** Status */
-            status: string;
-            trial: components["schemas"]["TrialDto"] | null;
         };
         /** ProposalResponse */
         ProposalResponse: {
@@ -5100,58 +4768,6 @@ export interface components {
             /** Ticksize */
             tickSize?: number | null;
         };
-        RuleSetDto: {
-            [key: string]: unknown;
-        };
-        /** RunConfigDto */
-        RunConfigDto: {
-            /** End */
-            end: string;
-            /** Holdout Days */
-            holdout_days: number;
-            /** Max Proposals */
-            max_proposals: number;
-            /** Min Round Trips */
-            min_round_trips: number;
-            /** Slice Days */
-            slice_days: number;
-            /** Start */
-            start: string;
-            /** Symbols */
-            symbols: string[];
-            /** Timeframe */
-            timeframe: string;
-            /** Train Days */
-            train_days: number;
-        };
-        /** RunDetail */
-        RunDetail: {
-            config: components["schemas"]["RunConfigDto"];
-            /** Equity */
-            equity: components["schemas"]["EquityPoint"][];
-            /** Error */
-            error: string | null;
-            final_report: components["schemas"]["FinalReportDto"] | null;
-            /** Finished At */
-            finished_at: number | null;
-            hard_rails: components["schemas"]["HardRailsDto"];
-            /** Holdout Used */
-            holdout_used: boolean;
-            /** Run Id */
-            run_id: string;
-            /** Started At */
-            started_at: number;
-            /** State */
-            state: string;
-            /** Strategy Id */
-            strategy_id: string;
-            /** Survivorship Note */
-            survivorship_note: string;
-            /** Versions */
-            versions: components["schemas"]["VersionDto"][];
-            /** Wall Seconds */
-            wall_seconds: number | null;
-        };
         /** RunOut */
         RunOut: {
             /** Args */
@@ -5177,25 +4793,6 @@ export interface components {
             /** Status */
             status: string;
         };
-        /** RunSummary */
-        RunSummary: {
-            /** Current Version */
-            current_version: number;
-            /** Cycles */
-            cycles: number;
-            /** Error */
-            error: string | null;
-            /** Promotable */
-            promotable: boolean;
-            /** Run Id */
-            run_id: string;
-            /** Started At */
-            started_at: number;
-            /** State */
-            state: string;
-            /** Strategy Id */
-            strategy_id: string;
-        };
         /** RunSummaryOut */
         RunSummaryOut: {
             /** Args */
@@ -5206,11 +4803,6 @@ export interface components {
             created_at: string;
             /** Run Id */
             run_id: string;
-        };
-        /** RunsResponse */
-        RunsResponse: {
-            /** Runs */
-            runs: components["schemas"]["RunSummary"][];
         };
         /**
          * SafetyKillSwitchResponse
@@ -5336,23 +4928,6 @@ export interface components {
             schema_version: string;
             /** Window Days */
             window_days: number;
-        };
-        /** Scorecard */
-        Scorecard: {
-            /** Expectancy */
-            expectancy: number | null;
-            /** Fees */
-            fees: number | null;
-            /** Max Drawdown Pct */
-            max_drawdown_pct: number | null;
-            /** Net Pnl */
-            net_pnl: number | null;
-            /** Profit Factor */
-            profit_factor: number | null;
-            /** Round Trips */
-            round_trips: number;
-            /** Win Rate */
-            win_rate: number | null;
         };
         /**
          * SearchResultItem
@@ -5529,35 +5104,6 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
-        /** TrialDto */
-        TrialDto: {
-            scorecard: components["schemas"]["Scorecard"];
-            /** Sharpe */
-            sharpe: number;
-            stress_scorecard: components["schemas"]["Scorecard"];
-        };
-        /** TriedDto */
-        TriedDto: {
-            /** Cycle */
-            cycle: number | null;
-            /** Diff */
-            diff: {
-                [key: string]: unknown;
-            } | null;
-            /** Net Pnl */
-            net_pnl: number | null;
-            /** Reason */
-            reason: string;
-            /** Rule Hash */
-            rule_hash: string;
-            /** Status */
-            status: string;
-        };
-        /** TriedResponse */
-        TriedResponse: {
-            /** Tried */
-            tried: components["schemas"]["TriedDto"][];
-        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -5570,14 +5116,6 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
-        };
-        /** VersionDto */
-        VersionDto: {
-            /** Rule Hash */
-            rule_hash: string;
-            rule_set: components["schemas"]["RuleSetDto"];
-            /** Version */
-            version: number;
         };
         /** VolSurfaceDiagnosticsRequest */
         VolSurfaceDiagnosticsRequest: {
@@ -5660,13 +5198,6 @@ export interface components {
             strikes?: number[] | null;
         } & {
             [key: string]: unknown;
-        };
-        /** WindowDto */
-        WindowDto: {
-            /** End */
-            end: string;
-            /** Start */
-            start: string;
         };
         /** WorkspaceDetail */
         WorkspaceDetail: {
@@ -6656,265 +6187,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SeriesTransformResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    post_job_api_brain_jobs_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["JobRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JobAccepted"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_job_api_brain_jobs__job_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                job_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JobDto"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_menu_api_brain_menu_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MenuResponse"];
-                };
-            };
-        };
-    };
-    discard_proposal_api_brain_proposals__proposal_id__discard_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                proposal_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DiscardResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_runs_api_brain_runs_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RunsResponse"];
-                };
-            };
-        };
-    };
-    get_run_api_brain_runs__run_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RunDetail"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_cycles_api_brain_runs__run_id__cycles_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CyclesResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_run_jobs_api_brain_runs__run_id__jobs_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["JobsResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_tried_api_brain_runs__run_id__tried_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TriedResponse"];
                 };
             };
             /** @description Validation Error */
