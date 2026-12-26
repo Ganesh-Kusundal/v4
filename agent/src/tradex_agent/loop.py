@@ -36,7 +36,7 @@ from tradex_agent.events import (
 )
 from tradex_agent.llm import ChatMessage, ChatModel, ToolCall
 from tradex_agent.prompt import SYSTEM_PROMPT
-from tradex_agent.schemas import CHAT_TOOL_SPECS
+from tradex_agent.schemas import TOOL_SPECS
 from tradex_agent.services import runtime_note
 from tradex_agent.store import AgentStore
 from tradex_agent.ui import frame_for, metrics_frame
@@ -245,7 +245,7 @@ def run_turn(
         if cancelled():
             return
         try:
-            response = model.complete(history, CHAT_TOOL_SPECS)
+            response = model.complete(history, TOOL_SPECS)
         except Exception as exc:
             _stop(
                 store=store,
@@ -304,7 +304,7 @@ def run_turn(
                     )
                 history.append(ChatMessage(role="user", content=_WRAP_UP))
                 try:
-                    final = model.complete(history, CHAT_TOOL_SPECS)
+                    final = model.complete(history, TOOL_SPECS)
                 except Exception:
                     final = None
                 if final is not None and final.content and not final.tool_calls:

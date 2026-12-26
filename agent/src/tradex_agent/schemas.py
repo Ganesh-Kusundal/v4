@@ -36,15 +36,10 @@ class BacktestConfig(BaseModel):
     latency_bars: int = 0
 
 
-# Read-only tool allowlist (plus ``rule_set_save``, which writes one new file under the
-# rule-set folder, and ``rule_set_validate``, which writes one report row in the brain
-# store); those two are MCP-only (``MCP_ONLY_TOOL_NAMES``), not offered to the in-app
-# chat loop. ``tools/list`` and dispatch both source from here.
+# Read-only tool allowlist. ``tools/list`` and dispatch both source from here.
 ALLOWED_TOOL_NAMES: tuple[str, ...] = (
     "backtest",
     "backtest_intraday_screener",
-    "brain_get_run",
-    "brain_list_runs",
     "compute_indicator",
     "data_coverage",
     "get_broker_status",
@@ -69,19 +64,10 @@ ALLOWED_TOOL_NAMES: tuple[str, ...] = (
     "propose_order",
     "query_datalake_sql",
     "run_intraday_screener",
-    "rule_set_get",
-    "rule_set_list",
-    "rule_set_save",
-    "rule_set_validate",
     "run_scanner",
     "screen_universe_momentum",
     "search_instruments",
 )
-
-#: Tools only the local stdio MCP server may use. The in-app chat loop and
-#: ``POST /api/mcp`` neither advertise them (``CHAT_TOOL_SPECS``) nor dispatch them
-#: (``server._dispatch`` refuses them unless the stdio server passes ``allow_mcp_only``).
-MCP_ONLY_TOOL_NAMES: frozenset[str] = frozenset({"rule_set_save", "rule_set_validate"})
 
 # Any tool name containing one of these tokens is treated as order-capable and
 # denied at the MCP boundary. Read-only Phase 1/2 must never expose them.
@@ -552,36 +538,7 @@ class ProposeOrderArgs(_ToolArgs):
     candidate_id: str
 
 
-class BrainGetRunArgs(_ToolArgs):
-    run_id: str
-
-
-class RuleSetNameArgs(_ToolArgs):
-    name: str
-
-
-class RuleSetSaveArgs(_ToolArgs):
-    name: str
-    rule_set: dict[str, Any]
-    symbols: list[str]
-    timeframe: str
-    note: str = ""
-    source: dict[str, Any] | None = None
-
-
-class RuleSetValidateArgs(_ToolArgs):
-    name: str
-    start: str
-    end: str
-
-
 TOOL_ARG_MODELS: dict[str, type[_ToolArgs]] = {
-    "brain_get_run": BrainGetRunArgs,
-    "brain_list_runs": NoArgs,
-    "rule_set_get": RuleSetNameArgs,
-    "rule_set_list": NoArgs,
-    "rule_set_save": RuleSetSaveArgs,
-    "rule_set_validate": RuleSetValidateArgs,
     "backtest": BacktestArgs,
     "backtest_intraday_screener": BacktestIntradayScreenerArgs,
     "data_coverage": DataCoverageArgs,
@@ -1218,81 +1175,6 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "required": ["candidate_id"],
         },
     },
-    {
-        "name": "brain_list_runs",
-        "description": "List the strategy brain's runs (empty when the brain has not run).",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "brain_get_run",
-        "description": (
-            "One brain run with its versions, cycles, proposals and every rule set tried."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {"run_id": {"type": "string"}},
-            "required": ["run_id"],
-        },
-    },
-    {
-        "name": "rule_set_save",
-        "description": (
-            "Save a new rule-set file (name, rule_set, symbols, timeframe). Refuses an "
-            "existing name. Returns its identity ruleset:<name>@<hash> and path."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string", "description": "^[a-z0-9][a-z0-9-]{2,39}$"},
-                "rule_set": {"type": "object", "description": "RuleSet.to_dict() shape."},
-                "symbols": {"type": "array", "items": {"type": "string"}, "maxItems": 10},
-                "timeframe": {"type": "string", "enum": ["1m", "5m", "15m"]},
-                "note": {"type": "string"},
-                "source": {"type": "object"},
-            },
-            "required": ["name", "rule_set", "symbols", "timeframe"],
-        },
-    },
-    {
-        "name": "rule_set_list",
-        "description": (
-            "List saved rule-set files with identity and validation status "
-            "(passed, not_promoted or not_evaluated)."
-        ),
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "rule_set_get",
-        "description": "Read one rule-set file with its identity and validation status.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"name": {"type": "string"}},
-            "required": ["name"],
-        },
-    },
-    {
-        "name": "rule_set_validate",
-        "description": (
-            "Run the six-criterion walk-forward gate on a saved rule set's own parameters "
-            "over lake bars in start..end and store the report under its identity. "
-            "Returns passed, criteria and failures, or no_verdict with the reason."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string"},
-                "start": {"type": "string", "description": "ISO date."},
-                "end": {"type": "string", "description": "ISO date."},
-            },
-            "required": ["name", "start", "end"],
-        },
-    },
-]
-
-
-#: What the chat loop sends the model: the specs minus the MCP-only tools.
-CHAT_TOOL_SPECS: list[dict[str, Any]] = [
-    spec for spec in TOOL_SPECS if spec["name"] not in MCP_ONLY_TOOL_NAMES
 ]
 
 

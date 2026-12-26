@@ -59,7 +59,7 @@ async def mcp_rpc(request: Request) -> Response:
         svc = install_from_state(request.app.state)
         svc.app, svc.loop = request.app, loop
         try:
-            return handle_request(payload)  # never allow_mcp_only: write tools are stdio-only
+            return handle_request(payload)
         finally:
             install(None)
 

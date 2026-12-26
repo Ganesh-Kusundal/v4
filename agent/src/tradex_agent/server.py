@@ -13,11 +13,8 @@ import sys
 from collections.abc import Callable
 from typing import Any, TextIO
 
-from tradex_agent import brain_tools
 from tradex_agent.schemas import (
     ALLOWED_TOOL_NAMES,
-    CHAT_TOOL_SPECS,
-    MCP_ONLY_TOOL_NAMES,
     TOOL_ARG_MODELS,
     is_order_capable_name,
     parse_tool_args,
@@ -170,20 +167,10 @@ def _call_propose_order(arguments: dict[str, Any]) -> Any:
     return propose_order(**parse_tool_args("propose_order", arguments))
 
 
-def _call_brain(fn: Any) -> Any:
-    return lambda arguments: fn(**parse_tool_args(fn.__name__, arguments))
-
-
 # Explicit allowlist map: dispatch is only possible for these read-only tools.
 TOOL_DISPATCH: dict[str, Callable[[dict[str, Any]], Any]] = {
     "backtest": _call_backtest,
     "backtest_intraday_screener": _call_backtest_intraday_screener,
-    "brain_get_run": _call_brain(brain_tools.brain_get_run),
-    "brain_list_runs": _call_brain(brain_tools.brain_list_runs),
-    "rule_set_get": _call_brain(brain_tools.rule_set_get),
-    "rule_set_list": _call_brain(brain_tools.rule_set_list),
-    "rule_set_save": _call_brain(brain_tools.rule_set_save),
-    "rule_set_validate": _call_brain(brain_tools.rule_set_validate),
     "data_coverage": _call_data_coverage,
     "get_broker_status": _call_tool("get_broker_status", get_broker_status),
     "get_fundamentals": _call_get_fundamentals,
@@ -235,13 +222,10 @@ def _enforce_read_only_registry() -> None:
 _enforce_read_only_registry()
 
 
-def _dispatch(name: str, arguments: dict[str, Any], *, allow_mcp_only: bool = False) -> Any:
-    """Run one allowlisted tool. The write tools need ``allow_mcp_only``: only the
-    local stdio MCP server passes it, so HTTP and the chat loop are refused."""
+def _dispatch(name: str, arguments: dict[str, Any]) -> Any:
+    """Run one allowlisted tool."""
     tool_name = str(name or "").strip()
-    if is_order_capable_name(tool_name) or (
-        tool_name in MCP_ONLY_TOOL_NAMES and not allow_mcp_only
-    ):
+    if is_order_capable_name(tool_name):
         raise PermissionError(f"tool not allowed: {tool_name!r}")
     handler = TOOL_DISPATCH.get(tool_name)
     if handler is None:
@@ -249,11 +233,8 @@ def _dispatch(name: str, arguments: dict[str, Any], *, allow_mcp_only: bool = Fa
     return handler(arguments)
 
 
-def handle_request(request: dict[str, Any], *, allow_mcp_only: bool = False) -> dict[str, Any]:
+def handle_request(request: dict[str, Any]) -> dict[str, Any]:
     """Handle one JSON-RPC request object; return the response *body*.
-
-    ``allow_mcp_only`` lists and dispatches ``MCP_ONLY_TOOL_NAMES``; only the
-    stdio entry points pass it (``POST /api/mcp`` does not).
 
     The caller stamps ``jsonrpc``/``id`` and decides whether to write it (only
     for requests, not notifications).
@@ -270,8 +251,7 @@ def handle_request(request: dict[str, Any], *, allow_mcp_only: bool = False) -> 
     if method == "ping":
         return {"result": {}}
     if method == "tools/list":
-        specs = tool_specs() if allow_mcp_only else [dict(t) for t in CHAT_TOOL_SPECS]
-        return {"result": {"tools": specs}}
+        return {"result": {"tools": tool_specs()}}
     if method == "tools/call":
         # A client that sends a non-object `params` is making a bad request,
         # not killing the server. Both shapes become a tool error below.
@@ -286,7 +266,7 @@ def handle_request(request: dict[str, Any], *, allow_mcp_only: bool = False) -> 
         name = params.get("name")
         arguments = params.get("arguments") or {}
         try:
-            result = _dispatch(str(name), dict(arguments), allow_mcp_only=allow_mcp_only)
+            result = _dispatch(str(name), dict(arguments))
         except Exception as exc:  # tool errors are reported, not raised to the client
             return {
                 "result": {
@@ -327,8 +307,7 @@ def serve(stdin: TextIO, stdout: TextIO) -> None:
         is_request = request.get("id") is not None
         if not is_request:
             continue  # notification: no response
-        # Local stdio: the write tools' only door.
-        body = handle_request(request, allow_mcp_only=True)
+        body = handle_request(request)
         response = {"jsonrpc": "2.0", "id": request.get("id"), **body}
         stdout.write(json.dumps(response) + "\n")
         stdout.flush()

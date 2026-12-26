@@ -53,8 +53,6 @@ LOCAL_TOOLS: frozenset[str] = frozenset(
     {
         "backtest",
         "backtest_intraday_screener",
-        "brain_get_run",
-        "brain_list_runs",
         "data_coverage",
         "get_market_breadth",
         "get_market_overview",
@@ -62,10 +60,6 @@ LOCAL_TOOLS: frozenset[str] = frozenset(
         "list_strategies",
         "market_history",
         "query_datalake_sql",
-        "rule_set_get",
-        "rule_set_list",
-        "rule_set_save",
-        "rule_set_validate",
         "run_intraday_screener",
         "screen_universe_momentum",
     }
@@ -202,8 +196,7 @@ def dispatch_bridged_request(
                 return _proxy_backend_request(request, api_url=api_url, client=client)
     from tradex_agent.server import handle_request
 
-    # Local stdio: the only door to the MCP-only write tools (never proxied).
-    return handle_request(request, allow_mcp_only=True)
+    return handle_request(request)
 
 
 def serve_bridged(
