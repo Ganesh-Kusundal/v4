@@ -14,6 +14,10 @@ minute of the next one.
     caps     four trades a day, three once one has lost; none after the day's
              loss reaches ``max_daily_loss_pct`` of the capital
 
+The HalfTrend is computed here: ``context.analytics`` holds the pipeline's
+1-minute bars, and this strategy reads 5-minute ones. A test pins it to the native
+``halftrend`` indicator.
+
 There is no stop and no target, so signals carry no bracket. It is long and
 short: the run must allow shorts (``allow_short``) or every short is refused.
 """
@@ -25,7 +29,6 @@ from datetime import date, time
 from decimal import Decimal
 from typing import Any
 
-from tradex_analytics.studies.studies_trend import halftrend
 from tradex_domain import OrderSide, Signal, Timeframe
 from tradex_domain.enums import ExchangeId
 from tradex_domain.instruments import Equity
@@ -334,6 +337,33 @@ class HalfTrendMomentumStrategy:
             signal = replace(signal, quantity=Quantity(value=quantity))
         self._signals.append(signal)
         return signal
+
+
+def halftrend(bars: list[dict[str, float]]) -> dict[str, list[float | None]]:
+    """The ``up`` and ``down`` lines of the native indicator at its default amplitude, 2."""
+    up: list[float | None] = []
+    down: list[float | None] = []
+    falling = armed = False
+    max_low, min_high = bars[0]["low"], bars[0]["high"]
+    level = max_low
+    for i, bar in enumerate(bars):
+        if i:
+            before = bars[i - 1]
+            high, low = max(before["high"], bar["high"]), min(before["low"], bar["low"])
+            was_falling = falling
+            if armed:
+                max_low = max(low, max_low)
+                if (before["high"] + bar["high"]) / 2 < max_low and bar["close"] < before["low"]:
+                    falling, armed, min_high = True, False, high
+            else:
+                min_high = min(high, min_high)
+                if (before["low"] + bar["low"]) / 2 > min_high and bar["close"] > before["high"]:
+                    falling, armed, max_low = False, True, low
+            if falling is was_falling:  # a flip bar keeps the level it came from
+                level = min(min_high, level) if falling else max(max_low, level)
+        up.append(None if falling else level)
+        down.append(level if falling else None)
+    return {"up": up, "down": down}
 
 
 def _pullback(

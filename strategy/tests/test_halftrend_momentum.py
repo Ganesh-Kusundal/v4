@@ -8,9 +8,11 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from decimal import Decimal
+from random import Random
 from typing import Any
 
 import pytest
+from tradex_analytics.studies.studies_trend import halftrend as native_halftrend
 from tradex_application.backtest_runs import BacktestTape
 from tradex_domain import OHLC, Candle, Equity, Timeframe
 from tradex_domain.value_objects import Price, Quantity
@@ -261,3 +263,20 @@ def test_rejects_bars_it_cannot_read() -> None:
 def test_rejects_bad_parameters(params) -> None:
     with pytest.raises(ValueError):
         module.HalfTrendMomentumStrategy("ht", _INSTRUMENT, **params)
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_halftrend_matches_the_native_indicator(seed) -> None:
+    rng, close, bars = Random(seed), 20_000, []
+    for _ in range(1500):
+        opened, close = close, close + rng.randint(-60, 60)
+        bars.append({
+            "open": float(opened),
+            "high": float(max(opened, close) + rng.randint(0, 30)),
+            "low": float(min(opened, close) - rng.randint(0, 30)),
+            "close": float(close),
+            "volume": 0.0,
+        })
+    native = native_halftrend(bars)
+    assert module.halftrend(bars) == {"up": native["up"], "down": native["down"]}
+    assert None in native["up"] and None in native["down"]
