@@ -175,15 +175,6 @@ class BracketBreakoutStrategy:
     def on_fill(self, context: StrategyContext, fill: Any) -> None:
         """No-op fill hook — the position is tracked from the entry decision."""
 
-    def on_signal_dropped(self, signal: Signal) -> None:
-        """A wrapper dropped *signal* before it became an order.
-
-        If it is the entry the position was marked for (the same object, so the
-        match is exact), forget the position so it cannot block the next entry.
-        """
-        if self._position is not None and self._position.get("signal") is signal:
-            self._position = None
-
     def on_event(self, event: object) -> None:
         """No-op event hook."""
 
@@ -257,11 +248,10 @@ class BracketBreakoutStrategy:
             if side is OrderSide.BUY
             else reference - self._reward * risk
         )
-        signal = self._signal(side, reason, timestamp, stop=stop, target=target)
         self._position = {
-            "side": side, "entry": reference, "stop": stop, "target": target, "signal": signal,
+            "side": side, "entry": reference, "stop": stop, "target": target,
         }
-        return signal
+        return self._signal(side, reason, timestamp, stop=stop, target=target)
 
     def _simple_atr(self) -> float | None:
         """Average true range over the trailing *atr_period* bars.

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 from datetime import datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -58,8 +57,8 @@ REARM = [(100, 101, 99, 100)] * 4 + [
 ]
 
 
-def _entries(notify) -> list[tuple[int, OrderSide]]:
-    """Signals over REARM, flat throughout; ``notify(strategy, signal)`` runs on each one."""
+def _entries() -> list[tuple[int, OrderSide]]:
+    """Signals over REARM, flat throughout."""
     strategy = BracketBreakoutStrategy("bb", INSTRUMENT, lookback=3, atr_period=2)
     out = []
     for i, (o, h, lo, c) in enumerate(REARM):
@@ -71,24 +70,9 @@ def _entries(notify) -> list[tuple[int, OrderSide]]:
         signal = strategy.on_bar(SimpleNamespace(timestamp=ts, position=position), candle)
         if signal is not None:
             out.append((i, signal.direction))
-            notify(strategy, signal)
     return out
 
 
-def test_an_entry_a_wrapper_dropped_does_not_block_the_next_breakout() -> None:
-    def drop(strategy, signal):
-        strategy.on_signal_dropped(signal)
-
-    assert _entries(drop) == [(4, OrderSide.BUY), (8, OrderSide.BUY)]
-
-
-def test_without_the_notice_a_flat_context_still_holds_off_new_entries() -> None:
+def test_a_flat_context_still_holds_off_new_entries() -> None:
     # The engine's flat position is not evidence: a latency-queued entry looks the same.
-    assert _entries(lambda strategy, signal: None) == [(4, OrderSide.BUY)]
-
-
-def test_a_notice_about_another_signal_changes_nothing() -> None:
-    def drop_a_copy(strategy, signal):
-        strategy.on_signal_dropped(copy.copy(signal))
-
-    assert _entries(drop_a_copy) == [(4, OrderSide.BUY)]
+    assert _entries() == [(4, OrderSide.BUY)]
