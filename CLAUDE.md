@@ -360,10 +360,15 @@ the six MCP tools (`brain_list_runs`, `brain_get_run`, `rule_set_list`,
 `rule_gate`, `BarRollup`, the regime modules and rule-set loading in `boot()`.
 None of those names import. A leftover `TRADEX_RULE_SETS` makes `boot()` and
 `tradex serve` refuse to start with one line (`refuse_removed_settings` in
-`config/src/tradex_config/env.py`); unset it. A session trades the strategies named
-by `TRADEX_STRATEGY_IDS`. Old data under `<runtime dir>/brain/` is left on disk and
-nothing reads it. The strategy engine, `BacktestEngine`, `protective_request`, the
-square-off and the validation report gate stay.
+`config/src/tradex_config/env.py`); unset it. Old data under `<runtime dir>/brain/` is left on
+disk and nothing reads it. The strategy engine, `BacktestEngine`,
+`protective_request`, the square-off and the validation reports stay.
+
+Two consequences. `tradex serve` wires strategies only in live, from
+`TRADEX_STRATEGY_IDS`; a paper serve now runs no strategy (rule sets were the only
+way it could). And **nothing checks a validation report before a strategy trades
+live**: the rule-set loader was the only caller of `is_promotable`, so the
+promotion status on the trading-status surface is a display, not a gate.
 
 
 ---
