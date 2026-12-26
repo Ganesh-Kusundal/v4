@@ -21,12 +21,11 @@ import {
   LayoutDashboard,
   Loader2,
   PieChart,
-  ShieldCheck,
   XCircle,
   CircleSlash,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { api, type BacktestMetrics, type EquityPoint, type RebalanceNotesPayload, type RiskXRayPayload, type RunCard, type RunData, type ValidationData } from "@/lib/api";
+import { api, type BacktestMetrics, type EquityPoint, type RebalanceNotesPayload, type RiskXRayPayload, type RunCard, type RunData } from "@/lib/api";
 import {
   computeAnnualReturns,
   computeMonthlyReturns,
@@ -41,7 +40,6 @@ import { MonthlyReturnsHeatmap } from "@/components/charts/MonthlyReturnsHeatmap
 import { TopDrawdownsPanel } from "@/components/charts/TopDrawdownsPanel";
 import { RiskDrawdownPanel } from "@/components/charts/RiskDrawdownPanel";
 import { MetricsCard } from "@/components/chat/MetricsCard";
-import { ValidationPanel } from "@/components/charts/ValidationPanel";
 import { Skeleton, SkeletonMetrics, SkeletonChart } from "@/components/common/Skeleton";
 import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import { getStrategyReportIdentity, StrategyResearchDashboard } from "@/components/charts/StrategyResearchDashboard";
@@ -51,7 +49,7 @@ import { KeyValueTable, RunCardPanel, RunCardStat, formatRunCardValue } from "@/
 import { isDateColumn } from "@/lib/positions";
 import { runTrades } from "@/lib/runReports";
 
-type Tab = "dashboard" | "chart" | "tearsheet" | "trades" | "positions" | "runCard" | "llmUsage" | "validation" | "studio";
+type Tab = "dashboard" | "chart" | "tearsheet" | "trades" | "positions" | "runCard" | "llmUsage" | "studio";
 type ChartPayload = Pick<RunData, "price_series" | "indicator_series" | "trade_markers">;
 type ChartCache = Record<string, ChartPayload>;
 type ChartLoadProgress = { done: number; total: number };
@@ -135,7 +133,6 @@ export function RunDetail() {
   const cancelBulkChartLoadRef = useRef(false);
   const runGenerationRef = useRef(0);
 
-  const hasValidation = !!run?.validation;
   const hasRunCard = !!run?.run_card;
   const hasStudio = !!run?.risk_xray || !!run?.rebalance_notes;
   const hasTearsheet = (run?.artifacts_equity_csv?.length ?? 0) > 0 || (run?.equity_curve?.length ?? 0) > 0;
@@ -150,7 +147,6 @@ export function RunDetail() {
     { id: "trades", label: i18n.t("runDetail.trades"), icon: List },
     { id: "positions", label: i18n.t("runDetail.positions.tab"), icon: PieChart, hidden: !hasPositions },
     { id: "studio", label: i18n.t("runDetail.studio"), icon: Gauge, hidden: !hasStudio },
-    { id: "validation", label: i18n.t("runDetail.validation"), icon: ShieldCheck, hidden: !hasValidation },
     { id: "runCard", label: i18n.t("runDetail.runCard"), icon: FileCheck2, hidden: !hasRunCard },
     { id: "llmUsage", label: i18n.t("runDetail.llmUsage.tab"), icon: Coins, hidden: !hasLlmUsage },
   ];
@@ -438,7 +434,6 @@ export function RunDetail() {
           {tab === "tearsheet" && hasTearsheet && <TearsheetTab run={run} />}
           {tab === "trades" && <TradesTab run={run} />}
           {tab === "positions" && hasPositions && <PositionsTab run={run} />}
-          {tab === "validation" && run.validation && <ValidationPanel data={run.validation} />}
           {tab === "studio" && hasStudio && (
             <StudioTab xray={run.risk_xray} notes={run.rebalance_notes} />
           )}
@@ -494,24 +489,9 @@ function RunCardTab({ card }: { card: RunCard }) {
         </RunCardPanel>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-2">
-        <RunCardPanel title={i18n.t("runDetail.metrics")} icon={BarChart3}>
-          <KeyValueTable data={metrics} empty={i18n.t("runDetail.noScalarMetrics")} />
-        </RunCardPanel>
-        <RunCardPanel title={i18n.t("runDetail.validationPayload")} icon={ShieldCheck}>
-          {card.validation ? (
-            hasStructuredValidation(card.validation) ? (
-              <ValidationPanel data={card.validation as unknown as ValidationData} compact />
-            ) : (
-              <pre className="max-h-80 overflow-auto rounded-md bg-muted/40 p-3 text-xs leading-relaxed">
-                {JSON.stringify(card.validation, null, 2)}
-              </pre>
-            )
-          ) : (
-            <p className="text-sm text-muted-foreground">{i18n.t("runDetail.noValidationPayload")}</p>
-          )}
-        </RunCardPanel>
-      </div>
+      <RunCardPanel title={i18n.t("runDetail.metrics")} icon={BarChart3}>
+        <KeyValueTable data={metrics} empty={i18n.t("runDetail.noScalarMetrics")} />
+      </RunCardPanel>
 
       <RunCardPanel title={i18n.t("runDetail.structuredMetrics")} icon={Braces}>
         <KeyValueTable data={structuredMetrics} empty={i18n.t("runDetail.noStructuredMetrics")} monospaceValues />
@@ -723,12 +703,6 @@ function TearsheetTab({ run }: { run: RunData }) {
       </div>
     </div>
   );
-}
-
-function hasStructuredValidation(value: unknown): boolean {
-  if (!value || typeof value !== "object") return false;
-  const v = value as Record<string, unknown>;
-  return Boolean(v.monte_carlo || v.bootstrap || v.walk_forward);
 }
 
 function formatBytes(value: number): string {

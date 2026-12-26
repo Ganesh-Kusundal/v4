@@ -296,68 +296,6 @@ export interface RunPreview {
   report_worthy: boolean;
 }
 
-export interface MonteCarloEquityPaths {
-  steps: number[];
-  initial_capital: number;
-  actual: number[];
-  band_p5: number[];
-  band_p25: number[];
-  band_p50: number[];
-  band_p75: number[];
-  band_p95: number[];
-  samples: number[][];
-}
-
-export interface ValidationData {
-  monte_carlo?:
-    | {
-        actual_sharpe: number;
-        actual_max_dd: number;
-        p_value_sharpe: number;
-        p_value_max_dd: number;
-        simulated_sharpe_mean: number;
-        simulated_sharpe_std: number;
-        simulated_sharpe_p5: number;
-        simulated_sharpe_p95: number;
-        n_simulations: number;
-        n_trades: number;
-        sharpe_samples?: number[];
-        equity_paths?: MonteCarloEquityPaths;
-      }
-    | { error: string };
-  bootstrap?: {
-    observed_sharpe: number;
-    ci_lower: number;
-    ci_upper: number;
-    median_sharpe: number;
-    prob_positive: number;
-    confidence: number;
-    n_bootstrap: number;
-    sharpe_samples?: number[];
-    error?: string;
-  };
-  walk_forward?: {
-    n_windows: number;
-    windows: Array<{
-      window: number;
-      start: string;
-      end: string;
-      return: number;
-      sharpe: number;
-      max_dd: number;
-      trades: number;
-      win_rate: number;
-    }>;
-    profitable_windows: number;
-    consistency_rate: number;
-    return_mean: number;
-    return_std: number;
-    sharpe_mean: number;
-    sharpe_std: number;
-    error?: string;
-  };
-}
-
 export interface RiskDrawdownPeriod {
   // Strings from the portfolio X-ray; epoch seconds from a backtest's equity curve.
   peak: string | number | null;
@@ -449,7 +387,6 @@ export interface RunCard {
   data_sources?: string[];
   metrics?: Record<string, unknown>;
   structured_metrics?: Record<string, unknown>;
-  validation?: unknown;
   warnings?: string[];
   artifacts?: RunCardArtifact[];
   tool_traces?: RunCardToolTrace[];
@@ -512,7 +449,6 @@ export interface RunData {
   llm_usage?: LlmUsage | null;
   risk_xray?: RiskXRayPayload;
   rebalance_notes?: RebalanceNotesPayload;
-  validation?: ValidationData;
   has_factor_artifacts?: boolean;
   chart_symbols?: string[];
   price_series?: Record<string, PriceBar[]>;
@@ -982,7 +918,6 @@ function toRunData(wire: S["ResearchRunResponse"]): RunData {
       result && "llm_usage" in result
         ? (result.llm_usage as LlmUsage | null)
         : ((wire as unknown as Record<string, unknown>).llm_usage as LlmUsage | null | undefined),
-    validation: result?.validation as ValidationData | undefined,
     risk_xray: result?.risk_xray as RiskXRayPayload | undefined,
     rebalance_notes: result?.rebalance_notes as RebalanceNotesPayload | undefined,
     run_card: result?.run_card as RunCard | undefined,
