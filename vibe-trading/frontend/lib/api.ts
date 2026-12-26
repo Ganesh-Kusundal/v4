@@ -355,45 +355,6 @@ export interface RebalanceNotesPayload {
   };
 }
 
-export interface RunCardArtifact {
-  path: string;
-  size_bytes: number;
-  sha256: string;
-}
-
-export interface RunCardToolTrace {
-  tool: "backtest" | "load_data" | "generate_signals";
-  started_at: string;
-  ended_at: string;
-  status: "ok" | "error" | "cancelled";
-  args_hash: string;
-  result_hash: string;
-}
-
-export interface RunCardCitation {
-  metric: string;
-  artifact_id: string;
-  column: string;
-  row: number;
-  sha256: string;
-}
-
-export interface RunCard {
-  schema_version?: string;
-  generated_at?: string;
-  run_dir?: string;
-  backtest?: Record<string, unknown>;
-  reproducibility?: Record<string, unknown>;
-  data_sources?: string[];
-  metrics?: Record<string, unknown>;
-  structured_metrics?: Record<string, unknown>;
-  warnings?: string[];
-  artifacts?: RunCardArtifact[];
-  tool_traces?: RunCardToolTrace[];
-  citations?: RunCardCitation[];
-  [key: string]: unknown;
-}
-
 export interface ArtifactInfo {
   name: string;
   path: string;
@@ -445,7 +406,6 @@ export interface RunData {
   metrics?: BacktestMetrics;
   result?: Record<string, unknown> | null;
   artifacts?: ArtifactInfo[];
-  run_card?: RunCard;
   llm_usage?: LlmUsage | null;
   risk_xray?: RiskXRayPayload;
   rebalance_notes?: RebalanceNotesPayload;
@@ -920,7 +880,6 @@ function toRunData(wire: S["ResearchRunResponse"]): RunData {
         : ((wire as unknown as Record<string, unknown>).llm_usage as LlmUsage | null | undefined),
     risk_xray: result?.risk_xray as RiskXRayPayload | undefined,
     rebalance_notes: result?.rebalance_notes as RebalanceNotesPayload | undefined,
-    run_card: result?.run_card as RunCard | undefined,
     price_series: result?.price_series as Record<string, PriceBar[]> | undefined,
     indicator_series: result?.indicator_series as Record<string, Record<string, IndicatorPoint[]>> | undefined,
     artifacts_equity_csv: result?.artifacts_equity_csv as Array<Record<string, string>> | undefined,

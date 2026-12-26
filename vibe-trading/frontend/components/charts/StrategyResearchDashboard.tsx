@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { CalendarRange, Database, FlaskConical } from "lucide-react";
+import { CalendarRange, FlaskConical } from "lucide-react";
 import i18n from "@/i18n";
 import { echarts } from "@/lib/echarts";
 import { getChartTheme } from "@/lib/chart-theme";
@@ -41,8 +41,6 @@ type ReportIdentity = {
   symbols: string[];
   startDate: string;
   endDate: string;
-  source: string;
-  engine: string;
 };
 
 function compactPrompt(prompt: string): string {
@@ -68,8 +66,7 @@ function inferStrategyName(prompt: string): string {
 }
 
 export function getStrategyReportIdentity(run: RunData): ReportIdentity {
-  const backtest = (run.run_card?.backtest || {}) as Record<string, unknown>;
-  const symbols = (Array.isArray(backtest.codes) ? backtest.codes : run.chart_symbols || [])
+  const symbols = (run.chart_symbols || [])
     .map(String)
     .filter(Boolean);
   const prompt = run.prompt || "";
@@ -80,8 +77,8 @@ export function getStrategyReportIdentity(run: RunData): ReportIdentity {
       ? symbols.join(" + ")
       : `${symbols[0]} +${symbols.length - 1}`;
   const fallbackRows = run.artifacts_equity_csv || [];
-  const startDate = String(backtest.start_date || (fallbackRows[0] ? timestamp(fallbackRows[0]) : ""));
-  const endDate = String(backtest.end_date || (fallbackRows.length ? timestamp(fallbackRows[fallbackRows.length - 1]) : ""));
+  const startDate = fallbackRows[0] ? String(timestamp(fallbackRows[0])) : "";
+  const endDate = fallbackRows.length ? String(timestamp(fallbackRows[fallbackRows.length - 1])) : "";
   return {
     title: `${symbolLabel} · ${strategy}`,
     strategy,
@@ -89,8 +86,6 @@ export function getStrategyReportIdentity(run: RunData): ReportIdentity {
     symbols,
     startDate,
     endDate,
-    source: String((run.run_card?.data_sources || [])[0] || backtest.source || ""),
-    engine: String(backtest.engine || ""),
   };
 }
 
@@ -256,8 +251,6 @@ export function StrategyResearchDashboard({ run }: { run: RunData }) {
           )}
           <div className="mt-5 flex flex-wrap gap-2 text-xs text-muted-foreground">
             {(identity.startDate || identity.endDate) && <span className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-background/65 px-2.5 py-1.5"><CalendarRange className="h-3.5 w-3.5 text-[#3676df]" />{identity.startDate || "—"} — {identity.endDate || "—"}</span>}
-            {identity.engine && <span className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-background/65 px-2.5 py-1.5"><FlaskConical className="h-3.5 w-3.5 text-[#3676df]" />{identity.engine.toUpperCase()} {t("runDashboard.engine")}</span>}
-            {identity.source && <span className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-background/65 px-2.5 py-1.5"><Database className="h-3.5 w-3.5 text-[#3676df]" />{identity.source}</span>}
           </div>
         </div>
       </header>

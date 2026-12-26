@@ -114,11 +114,6 @@ function BacktestSummaryWidgetView({
   const showDrawdown = sections.includes("drawdown") && Boolean(drawdownEpisodes);
   const hasContent = showMetrics || showEquity || showDrawdown;
 
-  const dataSource =
-    Array.isArray(run?.run_card?.data_sources) && typeof run.run_card.data_sources[0] === "string"
-      ? run.run_card.data_sources[0]
-      : null;
-
   const unavailableReason = !runId
     ? "Backtest runId is required."
     : !state.loading && !state.error && (!run || !hasContent)
@@ -126,7 +121,7 @@ function BacktestSummaryWidgetView({
       : null;
 
   const sourceTag =
-    state.error || unavailableReason ? UNAVAILABLE_SOURCE : dataSource;
+    state.error || unavailableReason ? UNAVAILABLE_SOURCE : null;
 
   return (
     <WidgetShell

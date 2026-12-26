@@ -8,14 +8,10 @@ import {
   ArrowLeft,
   ArrowUp,
   BarChart3,
-  Braces,
   CalendarRange,
   CheckCircle2,
   Coins,
-  Database,
   Download,
-  FileCheck2,
-  Fingerprint,
   Gauge,
   List,
   LayoutDashboard,
@@ -25,7 +21,7 @@ import {
   CircleSlash,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { api, type BacktestMetrics, type EquityPoint, type RebalanceNotesPayload, type RiskXRayPayload, type RunCard, type RunData } from "@/lib/api";
+import { api, type BacktestMetrics, type EquityPoint, type RebalanceNotesPayload, type RiskXRayPayload, type RunData } from "@/lib/api";
 import {
   computeAnnualReturns,
   computeMonthlyReturns,
@@ -45,11 +41,11 @@ import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import { getStrategyReportIdentity, StrategyResearchDashboard } from "@/components/charts/StrategyResearchDashboard";
 import { LlmUsagePanel } from "@/components/run/LlmUsagePanel";
 import { PositionsTab } from "@/components/run/PositionsTab";
-import { KeyValueTable, RunCardPanel, RunCardStat, formatRunCardValue } from "@/components/run/RunCard";
+import { RunCardPanel, RunCardStat } from "@/components/run/RunCard";
 import { isDateColumn } from "@/lib/positions";
 import { runTrades } from "@/lib/runReports";
 
-type Tab = "dashboard" | "chart" | "tearsheet" | "trades" | "positions" | "runCard" | "llmUsage" | "studio";
+type Tab = "dashboard" | "chart" | "tearsheet" | "trades" | "positions" | "llmUsage" | "studio";
 type ChartPayload = Pick<RunData, "price_series" | "indicator_series" | "trade_markers">;
 type ChartCache = Record<string, ChartPayload>;
 type ChartLoadProgress = { done: number; total: number };
@@ -133,7 +129,6 @@ export function RunDetail() {
   const cancelBulkChartLoadRef = useRef(false);
   const runGenerationRef = useRef(0);
 
-  const hasRunCard = !!run?.run_card;
   const hasStudio = !!run?.risk_xray || !!run?.rebalance_notes;
   const hasTearsheet = (run?.artifacts_equity_csv?.length ?? 0) > 0 || (run?.equity_curve?.length ?? 0) > 0;
   const hasPositions = !!run?.artifacts_positions_csv?.some(
@@ -147,7 +142,6 @@ export function RunDetail() {
     { id: "trades", label: i18n.t("runDetail.trades"), icon: List },
     { id: "positions", label: i18n.t("runDetail.positions.tab"), icon: PieChart, hidden: !hasPositions },
     { id: "studio", label: i18n.t("runDetail.studio"), icon: Gauge, hidden: !hasStudio },
-    { id: "runCard", label: i18n.t("runDetail.runCard"), icon: FileCheck2, hidden: !hasRunCard },
     { id: "llmUsage", label: i18n.t("runDetail.llmUsage.tab"), icon: Coins, hidden: !hasLlmUsage },
   ];
 
@@ -437,135 +431,9 @@ export function RunDetail() {
           {tab === "studio" && hasStudio && (
             <StudioTab xray={run.risk_xray} notes={run.rebalance_notes} />
           )}
-          {tab === "runCard" && run.run_card && <RunCardTab card={run.run_card} />}
           {tab === "llmUsage" && run.llm_usage && <LlmUsagePanel usage={run.llm_usage} />}
         </ErrorBoundary>
       </div>
-    </div>
-  );
-}
-
-function RunCardTab({ card }: { card: RunCard }) {
-  const { t } = useTranslation();
-  const backtest = card.backtest || {};
-  const reproducibility = card.reproducibility || {};
-  const metrics = card.metrics || {};
-  // Rendered as JSON: a dict or list value would otherwise collapse - an empty
-  // list formats as a blank cell, which reads as "missing" rather than "none".
-  const structuredMetrics = Object.fromEntries(
-    Object.entries(card.structured_metrics || {}).map(([key, value]) => [key, JSON.stringify(value)]),
-  );
-  const artifacts = card.artifacts || [];
-  const warnings = card.warnings || [];
-  const dataSources = card.data_sources || [];
-
-  return (
-    <div className="p-4 space-y-4">
-      <div className="grid gap-3 md:grid-cols-4">
-        <RunCardStat label={i18n.t("runDetail.schema")} value={card.schema_version || i18n.t("runDetail.unknown" as any)} />
-        <RunCardStat label={i18n.t("runDetail.generated")} value={formatRunCardValue(card.generated_at)} />
-        <RunCardStat label={i18n.t("runDetail.dataSources")} value={dataSources.length ? dataSources.join(", ") : i18n.t("runDetail.noneRecorded" as any)} />
-        <RunCardStat label={i18n.t("runDetail.warnings")} value={String(warnings.length)} tone={warnings.length ? "warning" : "normal"} />
-      </div>
-
-      {warnings.length > 0 && (
-        <section className="rounded-xl border border-warning/25 bg-warning/5 p-4 shadow-sm">
-          <div className="mb-2 flex items-center gap-2 text-sm font-medium text-warning">
-            <AlertTriangle className="h-4 w-4" />
-            {i18n.t("runDetail.warnings")}
-          </div>
-          <ul className="space-y-1 text-xs text-muted-foreground">
-            {warnings.map((warning, index) => <li key={index}>{warning}</li>)}
-          </ul>
-        </section>
-      )}
-
-      <div className="grid gap-4 xl:grid-cols-2">
-        <RunCardPanel title={i18n.t("runDetail.backtestSummary")} icon={Database}>
-          <KeyValueTable data={backtest} empty={i18n.t("runDetail.noBacktestSummary")} />
-        </RunCardPanel>
-        <RunCardPanel title={i18n.t("runDetail.reproducibility")} icon={Fingerprint}>
-          <KeyValueTable data={reproducibility} empty={i18n.t("runDetail.noReproducibilityHashes")} monospaceValues />
-        </RunCardPanel>
-      </div>
-
-      <RunCardPanel title={i18n.t("runDetail.metrics")} icon={BarChart3}>
-        <KeyValueTable data={metrics} empty={i18n.t("runDetail.noScalarMetrics")} />
-      </RunCardPanel>
-
-      <RunCardPanel title={i18n.t("runDetail.structuredMetrics")} icon={Braces}>
-        <KeyValueTable data={structuredMetrics} empty={i18n.t("runDetail.noStructuredMetrics")} monospaceValues />
-      </RunCardPanel>
-
-      <RunCardPanel title={t("runDetail.trust.executionRecords")} icon={List}>
-        <p className="mb-3 text-xs text-muted-foreground">{t("runDetail.trust.executionDescription")}</p>
-        {card.tool_traces?.length ? (
-          <ol className="space-y-3">
-            {card.tool_traces.map((trace, index) => (
-              <li key={`${index}-${trace.started_at}`} className="rounded-lg border border-border/60 p-3">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-sm font-medium">{t(`runDetail.trust.tools.${trace.tool}`)}</span>
-                  <span className={cn("rounded-md px-2 py-1 text-xs", trace.status === "ok" ? "bg-success/10 text-success" : trace.status === "error" ? "bg-danger/10 text-danger" : "bg-muted text-muted-foreground")}>
-                    {t(`runDetail.trust.status.${trace.status}`)}
-                  </span>
-                </div>
-                <dl className="grid gap-3 text-xs sm:grid-cols-2">
-                  <div><dt className="text-muted-foreground">{t("runDetail.trust.startedAt")}</dt><dd className="mt-1 break-all"><time dateTime={trace.started_at}>{trace.started_at || t("runDetail.noneRecorded")}</time></dd></div>
-                  <div><dt className="text-muted-foreground">{t("runDetail.trust.endedAt")}</dt><dd className="mt-1 break-all"><time dateTime={trace.ended_at}>{trace.ended_at || t("runDetail.noneRecorded")}</time></dd></div>
-                  <div><dt className="text-muted-foreground">{t("runDetail.trust.argsHash")}</dt><dd className="mt-1 break-all font-mono" dir="ltr">{trace.args_hash || t("runDetail.noneRecorded")}</dd></div>
-                  <div><dt className="text-muted-foreground">{t("runDetail.trust.resultHash")}</dt><dd className="mt-1 break-all font-mono" dir="ltr">{trace.result_hash || t("runDetail.noneRecorded")}</dd></div>
-                </dl>
-              </li>
-            ))}
-          </ol>
-        ) : <p className="text-sm text-muted-foreground">{t("runDetail.trust.noExecutionRecords")}</p>}
-      </RunCardPanel>
-
-      <RunCardPanel title={t("runDetail.trust.metricEvidence")} icon={FileCheck2}>
-        <p className="mb-3 text-xs text-muted-foreground">{t("runDetail.trust.evidenceDescription")}</p>
-        {card.citations?.length ? (
-          <ul className="space-y-3">
-            {card.citations.map((citation, index) => (
-              <li key={`${index}-${citation.metric}`} className="rounded-lg border border-border/60 p-3">
-                <dl className="grid gap-3 text-xs sm:grid-cols-2">
-                  <div><dt className="text-muted-foreground">{t("runDetail.trust.metric")}</dt><dd className="mt-1 break-all font-mono">{citation.metric}</dd></div>
-                  <div><dt className="text-muted-foreground">{t("runDetail.trust.artifact")}</dt><dd className="mt-1 break-all font-mono" dir="ltr">{citation.artifact_id}</dd></div>
-                  <div><dt className="text-muted-foreground">{t("runDetail.trust.column")}</dt><dd className="mt-1 break-all font-mono">{citation.column}</dd></div>
-                  <div><dt className="text-muted-foreground">{t("runDetail.trust.row")}</dt><dd className="mt-1 font-mono">{citation.row}</dd></div>
-                  <div className="sm:col-span-2"><dt className="text-muted-foreground">{t("runDetail.trust.artifactHash")}</dt><dd className="mt-1 break-all font-mono" dir="ltr">{citation.sha256 || t("runDetail.noneRecorded")}</dd></div>
-                </dl>
-              </li>
-            ))}
-          </ul>
-        ) : <p className="text-sm text-muted-foreground">{t("runDetail.trust.noMetricEvidence")}</p>}
-      </RunCardPanel>
-
-      <RunCardPanel title={i18n.t("runDetail.artifactChecksums")} icon={FileCheck2}>
-        {artifacts.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b bg-muted/40 text-left text-[11px] uppercase tracking-wide text-muted-foreground [&_th]:font-medium">
-                  <th className="py-2 ps-4 pr-4">{i18n.t("runDetail.path")}</th>
-                  <th className="py-2 pr-4">{i18n.t("runDetail.size")}</th>
-                  <th className="py-2">{i18n.t("runDetail.sha256")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {artifacts.map((artifact) => (
-                  <tr key={`${artifact.path}-${artifact.sha256}`} className="border-b last:border-0 hover:bg-muted/40">
-                    <td className="py-2 ps-4 pr-4 font-mono text-xs">{artifact.path}</td>
-                    <td className="py-2 pr-4 font-mono tabular-nums text-muted-foreground">{formatBytes(artifact.size_bytes)}</td>
-                    <td className="py-2 font-mono text-xs text-muted-foreground">{shortHash(artifact.sha256)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <p className="text-sm text-muted-foreground">{i18n.t("runDetail.noArtifactChecksums")}</p>
-        )}
-      </RunCardPanel>
     </div>
   );
 }
@@ -703,17 +571,6 @@ function TearsheetTab({ run }: { run: RunData }) {
       </div>
     </div>
   );
-}
-
-function formatBytes(value: number): string {
-  if (!Number.isFinite(value)) return "-";
-  if (value < 1024) return `${value} B`;
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
-  return `${(value / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function shortHash(value: string): string {
-  return value.length > 16 ? `${value.slice(0, 12)}...${value.slice(-6)}` : value;
 }
 
 function ChartTab({
