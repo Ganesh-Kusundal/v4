@@ -1695,11 +1695,6 @@
       "live": "Live",
       "paper": "Paper"
     },
-    "compatibility": {
-      "native": "Nativer Adapter",
-      "contractTested": "Vertragstest",
-      "experimental": "Experimentell"
-    },
     "editor": {
       "title": "Portfolio-Konten verwalten",
       "subtitle": "Hier werden nur die Kontoauswahl und Anzeigeeinstellungen gespeichert.",

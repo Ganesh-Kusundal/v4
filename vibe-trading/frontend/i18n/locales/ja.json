@@ -1695,11 +1695,6 @@
       "live": "ライブ",
       "paper": "ペーパー"
     },
-    "compatibility": {
-      "native": "専用アダプター",
-      "contractTested": "契約テスト済み",
-      "experimental": "実験的"
-    },
     "editor": {
       "title": "ポートフォリオの口座を管理",
       "subtitle": "ここに保存されるのは口座の選択と表示設定だけで、認証情報は保存されません。",

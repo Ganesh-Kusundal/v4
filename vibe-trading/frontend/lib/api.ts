@@ -633,13 +633,6 @@ export interface PortfolioSnapshot {
   warnings: string[];
 }
 
-export interface PortfolioConnectorCompatibility {
-  level: "native" | "contract_tested" | "experimental";
-  contract_version: number;
-  asset_scope: string;
-  note: string;
-}
-
 /* ---------------------------------------------------------- market overview */
 
 export type MarketOverviewRange = "1M" | "3M" | "6M" | "1Y";
@@ -887,27 +880,6 @@ export interface LiveStatus {
   ready: boolean;
   brokers: LiveBrokerHealth[];
   feed?: Record<string, unknown>;
-}
-
-/* --------------------------------------------------------------- backtest */
-
-export interface BacktestCurvePoint {
-  date: string;
-  close: number;
-  strategy_equity: number;
-  benchmark_equity: number;
-  strategy_return_pct: number;
-  benchmark_return_pct: number;
-  strategy_drawdown_pct: number;
-  benchmark_drawdown_pct: number;
-  rolling_sharpe: number | null;
-  position: number;
-}
-
-export interface BacktestMonthlyReturn {
-  month: string;
-  strategy_return_pct: number;
-  benchmark_return_pct: number;
 }
 
 /* ---------------------------------------------------------------- helpers */

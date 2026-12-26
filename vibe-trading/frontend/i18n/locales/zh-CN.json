@@ -1695,11 +1695,6 @@
       "live": "实盘",
       "paper": "模拟"
     },
-    "compatibility": {
-      "native": "专用适配",
-      "contractTested": "契约测试通过",
-      "experimental": "实验性"
-    },
     "editor": {
       "title": "管理持仓账户",
       "subtitle": "这里只保存账户选择和显示偏好，不保存密钥。",

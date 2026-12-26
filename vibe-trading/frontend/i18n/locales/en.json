@@ -1695,11 +1695,6 @@
       "live": "Live",
       "paper": "Paper"
     },
-    "compatibility": {
-      "native": "Native adapter",
-      "contractTested": "Contract-tested",
-      "experimental": "Experimental"
-    },
     "editor": {
       "title": "Manage portfolio accounts",
       "subtitle": "Only account selection and display preferences are stored here.",

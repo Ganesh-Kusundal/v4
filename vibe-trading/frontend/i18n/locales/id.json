@@ -1695,11 +1695,6 @@
       "live": "Live",
       "paper": "Paper"
     },
-    "compatibility": {
-      "native": "Adapter native",
-      "contractTested": "Diuji dengan contract test",
-      "experimental": "Eksperimental"
-    },
     "editor": {
       "title": "Kelola akun portofolio",
       "subtitle": "Hanya pilihan akun dan preferensi tampilan yang disimpan di sini.",

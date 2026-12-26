@@ -1695,11 +1695,6 @@
       "live": "Ao vivo",
       "paper": "Simulado"
     },
-    "compatibility": {
-      "native": "Adaptador nativo",
-      "contractTested": "Testado em contrato",
-      "experimental": "Experimental"
-    },
     "editor": {
       "title": "Gerenciar contas de portfólio",
       "subtitle": "Apenas a seleção da conta e as preferências de exibição são armazenadas aqui.",

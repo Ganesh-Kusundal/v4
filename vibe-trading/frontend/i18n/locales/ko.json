@@ -1695,11 +1695,6 @@
       "live": "실거래",
       "paper": "페이퍼"
     },
-    "compatibility": {
-      "native": "전용 어댑터",
-      "contractTested": "계약 테스트 완료",
-      "experimental": "실험적"
-    },
     "editor": {
       "title": "포트폴리오 계좌 관리",
       "subtitle": "여기에는 계좌 선택과 표시 설정만 저장되며 자격 증명은 저장되지 않습니다.",

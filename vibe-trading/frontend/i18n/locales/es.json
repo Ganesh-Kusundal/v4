@@ -1695,11 +1695,6 @@
       "live": "En vivo",
       "paper": "Demo"
     },
-    "compatibility": {
-      "native": "Adaptador nativo",
-      "contractTested": "Probado por contrato",
-      "experimental": "Experimental"
-    },
     "editor": {
       "title": "Gestionar las cuentas de la cartera",
       "subtitle": "Aquí solo se guardan la selección de cuentas y las preferencias de visualización.",

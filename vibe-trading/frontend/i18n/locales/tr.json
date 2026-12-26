@@ -1662,11 +1662,6 @@
       "live": "Canlı",
       "paper": "Deneme"
     },
-    "compatibility": {
-      "native": "Yerleşik bağdaştırıcı",
-      "contractTested": "Arayüz sözleşmesi test edilmiş",
-      "experimental": "Deneysel"
-    },
     "editor": {
       "title": "Portföy hesaplarını yönet",
       "subtitle": "Burada yalnızca hesap seçimi ve görüntüleme tercihleri saklanır.",
