@@ -15,28 +15,19 @@ function hslToHex(hsl: string): string {
   return `#${f(0)}${f(8)}${f(4)}`;
 }
 
-function isChinese(): boolean {
-  return (document.documentElement.lang || navigator.language || "").startsWith("zh");
-}
-
 let _cache: ReturnType<typeof buildTheme> | null = null;
 let _cacheKey = "";
 
 function buildTheme() {
-  const cn = isChinese();
   const isDark = document.documentElement.classList.contains("dark");
 
-  const successHex = hslToHex(css("--success")) || "#22c55e";
-  const dangerHex = hslToHex(css("--danger")) || "#ef4444";
+  const upHex = hslToHex(css("--success")) || "#22c55e";
+  const downHex = hslToHex(css("--danger")) || "#ef4444";
   const infoHex = hslToHex(css("--info")) || "#3b82f6";
   const warningHex = hslToHex(css("--warning")) || "#f59e0b";
   const gridHex = hslToHex(css("--chart-grid")) || (isDark ? "#1e2433" : "#e5e7eb");
   const textHex = hslToHex(css("--chart-text")) || "#6b7280";
   const axisHex = hslToHex(css("--chart-axis")) || "#374151";
-
-  // Locale-aware candlestick colors: China = red up / green down
-  const upHex = cn ? dangerHex : successHex;
-  const downHex = cn ? successHex : dangerHex;
 
   return {
     gridColor: gridHex,
@@ -57,7 +48,7 @@ function buildTheme() {
 }
 
 export function getChartTheme() {
-  const key = `${document.documentElement.className}|${document.documentElement.lang || navigator.language}`;
+  const key = document.documentElement.className;
   if (_cache && _cacheKey === key) return _cache;
   _cache = buildTheme();
   _cacheKey = key;

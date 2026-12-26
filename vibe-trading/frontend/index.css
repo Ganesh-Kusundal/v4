@@ -198,9 +198,6 @@
   .msg-enter { animation: none; }
 }
 
-/* RTL: mirror directional icons (chevrons, arrows) automatically */
-[dir="rtl"] .rtl\:flip-x { transform: scaleX(-1); }
-
 /* ===== Bidi/RTL support for chat content =====
    Each markdown block auto-detects its own base direction (first-strong,
    like Telegram) instead of inheriting the LTR document direction.

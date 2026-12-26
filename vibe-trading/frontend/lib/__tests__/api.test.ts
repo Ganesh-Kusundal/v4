@@ -116,13 +116,12 @@ describe("generated client", () => {
 
     const apiModule = await loadApiModule();
     const { default: i18n } = await import("@/i18n");
-    i18n.addResource("en", "translation", "agent.authRequired", "Add an API key in Settings.");
-    await i18n.changeLanguage("en");
+    const message = i18n.t("agent.authRequired");
 
-    expect(apiModule.AUTH_REQUIRED_MESSAGE).toBe("Add an API key in Settings.");
+    expect(apiModule.AUTH_REQUIRED_MESSAGE).toBe(message);
     await expect(apiModule.api.listSessions()).rejects.toMatchObject({
       status: 401,
-      message: "Add an API key in Settings.",
+      message,
     } satisfies Partial<ApiError>);
   });
 });

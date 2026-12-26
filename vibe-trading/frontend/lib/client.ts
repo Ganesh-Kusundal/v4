@@ -42,16 +42,7 @@ export class ApiError extends Error {
   }
 }
 
-const AUTH_REQUIRED_MESSAGE_KEY = "agent.authRequired";
-
-function getAuthRequiredMessage(): string {
-  return i18n.t(AUTH_REQUIRED_MESSAGE_KEY as never);
-}
-
-export let AUTH_REQUIRED_MESSAGE = getAuthRequiredMessage();
-i18n.on("languageChanged", () => {
-  AUTH_REQUIRED_MESSAGE = getAuthRequiredMessage();
-});
+export const AUTH_REQUIRED_MESSAGE = i18n.t("agent.authRequired");
 
 export function isAuthRequiredError(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 401 || error.status === 403);
@@ -79,7 +70,7 @@ export function apiErrorFromBody(body: unknown, status: number): ApiError {
       }
     }
   }
-  if (status === 401 || status === 403) message = getAuthRequiredMessage();
+  if (status === 401 || status === 403) message = AUTH_REQUIRED_MESSAGE;
   return new ApiError(message, status, code, correlationId);
 }
 

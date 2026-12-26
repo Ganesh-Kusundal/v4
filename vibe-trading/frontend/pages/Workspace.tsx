@@ -281,12 +281,9 @@ function Divider({ label, width, onWidth }: { label: string; width: number; onWi
   const change = (next: number) => {
     if (clampWidth(next) !== width) onWidth(clampWidth(next));
   };
-  const isRtl = () => document.documentElement.dir === "rtl";
 
   const onKeyDown = (event: KeyboardEvent) => {
-    const wider = isRtl() ? "ArrowLeft" : "ArrowRight";
-    const narrower = isRtl() ? "ArrowRight" : "ArrowLeft";
-    const next = { [wider]: width + LIST_STEP, [narrower]: width - LIST_STEP, Home: LIST_MIN, End: LIST_MAX }[event.key];
+    const next = { ArrowRight: width + LIST_STEP, ArrowLeft: width - LIST_STEP, Home: LIST_MIN, End: LIST_MAX }[event.key];
     if (next === undefined) return;
     event.preventDefault();
     change(next);
@@ -294,7 +291,7 @@ function Divider({ label, width, onWidth }: { label: string; width: number; onWi
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
     const row = event.currentTarget.parentElement!.getBoundingClientRect();
-    change(isRtl() ? row.right - event.clientX : event.clientX - row.left);
+    change(event.clientX - row.left);
   };
 
   return (
