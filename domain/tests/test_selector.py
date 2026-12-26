@@ -95,7 +95,7 @@ def test_selector_spec_round_trip_and_bounds():
     with pytest.raises(SelectorError):
         SelectorSpec(close_pos_min=Decimal("1.2"))
 
-    assert SELECTOR_RANK_CHOICES == ("rel_vol", "pre_ret", "gap_pct", "orb_strength")
+    assert SELECTOR_RANK_CHOICES == ("rel_vol", "pre_ret", "gap_pct", "orb_strength", "abs_morn_x_or")
 
 
 def test_intraday_candidate_computed_properties():

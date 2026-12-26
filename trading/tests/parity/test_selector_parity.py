@@ -220,3 +220,67 @@ def test_duckdb_selector_matches_incremental_live_bars_and_ignores_post_scan_bar
     mutated_wl = select_intraday_watchlists(tmp_path, spec, target_day, target_day)
     assert mutated_wl[target_day].picks == live_wl.picks
     assert mutated_wl[target_day].scores == live_wl.scores
+
+
+def test_abs_morn_x_or_matches_live_bars_and_stops_before_scan_bar(tmp_path: Path) -> None:
+    """The same-day rule: no history, bars strictly before the scan, open from 09:15..09:20."""
+    day = date(2026, 1, 20)
+    # (symbol, first bar minute offset from 09:15, per-minute drift)
+    shapes = [
+        ("UP", 0, 0.10),
+        ("DOWN", 0, -0.20),
+        ("TIE_B", 0, 0.05),
+        ("TIE_A", 0, 0.05),
+        ("LATE_OPEN", 6, 0.50),  # no bar in 09:15..09:20
+        ("THIN", 0, 0.50),  # 19 bars before the scan
+    ]
+    live_bars: list[Candle] = []
+    for symbol, first, drift in shapes:
+        minutes = list(range(first, 31))  # 09:45 included: must not count
+        if symbol == "THIN":
+            minutes = list(range(19)) + [30]
+        rows = []
+        for m in minutes:
+            ts = datetime.combine(day, time(9, 15)) + timedelta(minutes=m)
+            o = 100.0 + drift * m
+            c = o + drift
+            h, low = max(o, c) + 0.1, min(o, c) - 0.1
+            if m == 30:
+                h, c = 500.0, 400.0 if symbol == "TIE_B" else c
+            rows.append((symbol, "equity", "1m", ts, o, h, low, c, 100))
+            live_bars.append(
+                Candle(
+                    Equity.of("NSE", symbol),
+                    Timeframe.M1,
+                    OHLC(*(Price(Decimal(str(round(v, 8)))) for v in (o, h, low, c))),
+                    Quantity(Decimal(100)),
+                    ts,
+                )
+            )
+        _write_parquet(tmp_path, symbol, rows)
+
+    spec = SelectorSpec(
+        scan_time="09:45",
+        rank_by="abs_morn_x_or",
+        top_k=5,
+        direction="both",
+        min_price=Decimal("0"),
+        above_sma_days=None,
+        rel_vol_min=None,
+    )
+    batch = select_intraday_watchlists(tmp_path, spec, day, day)[day]
+    live = rank_intraday_candidates(
+        build_candidates_from_bars(
+            live_bars,
+            baseline={},
+            day=day,
+            scan_time=spec.scan_time,
+            before_scan=spec.before_scan_only,
+        ),
+        spec,
+        day=day,
+    )
+    assert batch == live
+    assert batch.picks == ("DOWN", "UP", "TIE_A", "TIE_B")
+    # UP: open 100, last close before 09:45 is 103, range 99.9..103.1
+    assert batch.scores["UP"] == Decimal("9.6")

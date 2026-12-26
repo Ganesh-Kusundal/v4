@@ -15,7 +15,14 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping, Sequence
 
-SELECTOR_RANK_CHOICES: tuple[str, ...] = ("rel_vol", "pre_ret", "gap_pct", "orb_strength")
+SELECTOR_RANK_CHOICES: tuple[str, ...] = (
+    "rel_vol",
+    "pre_ret",
+    "gap_pct",
+    "orb_strength",
+    "abs_morn_x_or",
+)
+_ABS_MORN_X_OR_MIN_BARS = 20
 _DIRECTIONS: tuple[str, ...] = ("long", "short", "both")
 _TIME_RE = re.compile(r"^(\d{2}):(\d{2})$")
 _HUNDRED = Decimal("100")
@@ -146,6 +153,11 @@ class SelectorSpec:
         if close_pos is not None and not (_ZERO <= close_pos <= _ONE):
             raise SelectorError(f"close_pos_min must be in [0, 1], got {close_pos}")
 
+    @property
+    def before_scan_only(self) -> bool:
+        """`abs_morn_x_or` uses bars starting strictly before `scan_time`; other rules include it."""
+        return self.rank_by == "abs_morn_x_or"
+
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a JSON-safe dictionary with canonical Decimal strings."""
         return {
@@ -213,6 +225,7 @@ class IntradayCandidate:
     scan_volume: int
     avg_scan_volume: Decimal
     hist_vol_count: int
+    scan_bars: int = 0
 
     @property
     def gap_pct(self) -> Decimal:
@@ -248,6 +261,13 @@ class IntradayCandidate:
         """Opening-range breakout strength: `pre_ret_pct * rel_vol`."""
         return self.pre_ret_pct * self.rel_vol
 
+    @property
+    def or_width_pct(self) -> Decimal:
+        """High-low range up to the scan as a percentage of the day open."""
+        if self.open_px <= _ZERO:
+            return _ZERO
+        return (self.hi_scan - self.lo_scan) / self.open_px * _HUNDRED
+
 
 @dataclass(frozen=True, slots=True)
 class DailyWatchlist:
@@ -262,9 +282,17 @@ class DailyWatchlist:
 def _passes_filters(c: IntradayCandidate, spec: SelectorSpec, day: date) -> bool:
     if c.day != day:
         return False
-    if c.hist_vol_count < spec.vol_lookback_days:
+    if c.open_px <= _ZERO or c.scan_px <= _ZERO:
         return False
-    if c.avg_scan_volume <= _ZERO or c.open_px <= _ZERO or c.prev_close <= _ZERO or c.scan_px <= _ZERO:
+    if spec.rank_by == "abs_morn_x_or":
+        # Same-day rule: needs enough bars today, not a prior-day baseline.
+        if c.scan_bars < _ABS_MORN_X_OR_MIN_BARS:
+            return False
+    elif (
+        c.hist_vol_count < spec.vol_lookback_days
+        or c.avg_scan_volume <= _ZERO
+        or c.prev_close <= _ZERO
+    ):
         return False
     if c.scan_px < spec.min_price:
         return False
@@ -307,11 +335,15 @@ def _rank_score(c: IntradayCandidate, spec: SelectorSpec) -> Decimal:
         return _directional_value(c.pre_ret_pct, spec.direction)
     if spec.rank_by == "gap_pct":
         return _directional_value(c.gap_pct, spec.direction)
+    if spec.rank_by == "abs_morn_x_or":
+        return abs(c.pre_ret_pct) * c.or_width_pct
     return _directional_value(c.orb_strength, spec.direction)
 
 
 def _sort_key(c: IntradayCandidate, spec: SelectorSpec) -> tuple[Decimal, Decimal, Decimal, str]:
     primary = _rank_score(c, spec)
+    if spec.rank_by == "abs_morn_x_or":
+        return (-primary, _ZERO, _ZERO, c.symbol)
     pre_ret_tie = _directional_value(c.pre_ret_pct, spec.direction)
     return (-primary, -pre_ret_tie, -c.rel_vol, c.symbol)
 
