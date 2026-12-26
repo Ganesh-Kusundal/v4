@@ -34,7 +34,7 @@ from tradex_domain.market_calendar import (
     IST,
     MARKET_CLOSE,
     MARKET_OPEN,
-    NSE_HOLIDAYS_2026,
+    NSE_HOLIDAYS,
     NSETradingCalendar,
 )
 from tradex_domain.timeframe import bucket_seconds, candle_epoch, interval_seconds
@@ -133,7 +133,7 @@ def _bar_timeframe(bar: Any, default: str) -> str:
     return str(getattr(tf, "value", tf))
 
 
-_CALENDAR = NSETradingCalendar(set(NSE_HOLIDAYS_2026))
+_CALENDAR = NSETradingCalendar(set(NSE_HOLIDAYS))
 _SESSION_OPEN = MARKET_OPEN.hour * 3600 + MARKET_OPEN.minute * 60
 _SESSION_CLOSE = MARKET_CLOSE.hour * 3600 + MARKET_CLOSE.minute * 60
 

@@ -11,7 +11,8 @@ duck-typed fallback in ``SyncService._upsert`` that warned and replaced.
 The one exception is ``reconcile``: it carries an explicit
 ``repair_authority`` parameter (I3) — the documented opt-in under which
 stored days may be replaced with ``CONFLICT_REPLACE``. Everything else
-called through this class is reject-only ingestion.
+that takes bars from outside is reject-only ingestion. ``rescale`` takes none:
+it moves the stored bars themselves to a new price level.
 
 T3 ops live here beside the T8 sync ops: ``clean_phantom``,
 ``rename_symbol``, ``reconcile``, ``backfill`` and the read-only ``stats``.
@@ -25,9 +26,13 @@ from __future__ import annotations
 
 import inspect
 import logging
+import math
 import shutil
+import tempfile
 from collections.abc import Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -68,6 +73,19 @@ class RenameReport:
     files_moved: int = 0
     rows_moved: int = 0
     dry_run: bool = False
+
+
+@dataclass
+class RescaleReport:
+    """What one rescale did, or would do when ``backup`` is None."""
+
+    symbol: str
+    files: int
+    rows: int
+    days: int
+    close_before: float
+    open_after: float
+    backup: Path | None = None
 
 
 def _require_conflict_policy(store: Any) -> Any:
@@ -295,6 +313,81 @@ class LakeWriter:
             shutil.rmtree(src_dir)
         return report
 
+    def rescale(
+        self, symbol: str, *, before: date, ratio: float, apply: bool = False
+    ) -> RescaleReport:
+        """Move bars before *before* to the price level a split or bonus set.
+
+        *ratio* is old price / new price, 20 for a 20-for-1 split: prices are
+        divided by it and volumes multiplied. Refused unless the stored prices
+        step by about *ratio* at *before*, which also refuses a second run.
+        """
+        sym = symbol.strip().upper()
+        validate_path_symbol(sym)
+        if not math.isfinite(ratio) or ratio <= 0 or ratio == 1:
+            raise ValueError(f"ratio must be a positive number other than 1, got {ratio}")
+        src_dir = self._root / "ohlcv" / f"symbol={sym}"
+        if not src_dir.exists():
+            raise FileNotFoundError(f"missing {src_dir}")
+        cutoff = pd.Timestamp(before)
+        # One lock from read to swap, or a bar stored in between would be lost.
+        with lake_lock(self._root) if apply else nullcontext():
+            frames = {p: pd.read_parquet(p) for p in sorted(src_dir.rglob("*.parquet"))}
+            bars = pd.concat(
+                [df[["timestamp", "open", "close"]] for df in frames.values()]
+            ).sort_values("timestamp")
+            old = bars[bars["timestamp"] < cutoff]
+            new = bars[bars["timestamp"] >= cutoff]
+            if old.empty or new.empty:
+                raise ValueError(f"{sym} needs stored bars on both sides of {before}")
+            touched = [p for p, df in frames.items() if (df["timestamp"] < cutoff).any()]
+            report = RescaleReport(
+                symbol=sym, files=len(touched), rows=len(old),
+                days=old["timestamp"].dt.normalize().nunique(),
+                close_before=float(old["close"].iloc[-1]),
+                open_after=float(new["open"].iloc[0]),
+            )
+            step = report.close_before / report.open_after
+            # 0.8..1.25 is a real overnight move at NSE's widest (20%) band on top
+            # of the split; "nearer ratio than 1" is what refuses a small one twice.
+            if not (
+                0.8 <= step / ratio <= 1.25
+                and abs(math.log(step / ratio)) < abs(math.log(step))
+            ):
+                raise ValueError(
+                    f"{sym} closed at {report.close_before:g} before {before} and opened at "
+                    f"{report.open_after:g}: a step of {step:.4g} does not look like {ratio:g}. "
+                    "Wrong date or ratio, or already rescaled"
+                )
+            if not apply:
+                return report
+
+            # Outside ohlcv/, where every reader would count it as history.
+            backups = self._root / "rescale_backup"
+            backup = backups / f"symbol={sym}.before-{before}"
+            if backup.exists():
+                raise FileExistsError(f"backup exists {backup}: move it away first")
+            backups.mkdir(exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=backups) as tmp:
+                staged = Path(tmp) / src_dir.name
+                shutil.copytree(src_dir, staged)
+                for path in touched:
+                    df = frames[path]
+                    rows = df["timestamp"] < cutoff
+                    df.loc[rows, ["open", "high", "low", "close"]] /= ratio
+                    df.loc[rows, "volume"] = (
+                        (df.loc[rows, "volume"] * ratio).round().astype(df["volume"].dtype)
+                    )
+                    self.rewrite_parquet(staged / path.relative_to(src_dir), df)
+                src_dir.rename(backup)
+                try:
+                    staged.rename(src_dir)
+                except OSError:
+                    backup.rename(src_dir)
+                    raise
+            report.backup = backup
+        return report
+
     def reconcile(
         self,
         symbols: Sequence[str],
@@ -373,4 +466,4 @@ class LakeWriter:
         return measure(self._root)
 
 
-__all__ = ["CleanReport", "LakeWriter", "RenameReport"]
+__all__ = ["CleanReport", "LakeWriter", "RenameReport", "RescaleReport"]

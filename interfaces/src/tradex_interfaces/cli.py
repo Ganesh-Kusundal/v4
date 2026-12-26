@@ -172,7 +172,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sync_parser.set_defaults(func=cmd_sync)
 
     lake_parser = sub.add_parser(
-        "lake", help="Datalake ops: stats/audit/clean/rename/reconcile/backfill/sync-*"
+        "lake", help="Datalake ops: stats/audit/clean/rename/rescale/reconcile/backfill/sync-*"
     )
     lake_parser.add_argument("rest", nargs=argparse.REMAINDER)
 
@@ -745,7 +745,7 @@ def _run_sync(args: Any) -> int:
     print(f"Universe: {args.universe} ({len(instruments)} instruments)")
     print(f"Window:   {start.date()} -> {end.date()} ({args.timeframe})")
 
-    from tradex_domain.market_calendar import NSE_HOLIDAYS_2026
+    from tradex_domain.market_calendar import NSE_HOLIDAYS
     from tradex_market_data.parallel_fetcher import default_workers
     from tradex_market_data.sync_service import SyncConfig, SyncService
 
@@ -767,13 +767,13 @@ def _run_sync(args: Any) -> int:
     if args.skip_existing:
         # converge scans, fetches only the holes, and re-scans until clean or
         # the budget is spent — one path, bounded, instead of a bare fetch.
-        result = svc.converge(instruments, start, end, holidays=NSE_HOLIDAYS_2026)
+        result = svc.converge(instruments, start, end, holidays=NSE_HOLIDAYS)
         if result.under_floored:
             print(f"  Under floor ({args.min_gap_stamps} stamps): "
                   f"{len(result.under_floored)} symbols — lower --min-gap-stamps "
                   f"to fetch them")
     else:
-        result = svc.sync(instruments, start, end, holidays=NSE_HOLIDAYS_2026)
+        result = svc.sync(instruments, start, end, holidays=NSE_HOLIDAYS)
 
     print("\nSync complete:")
     print(f"  Requested: {result.requested}")

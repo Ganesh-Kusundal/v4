@@ -348,7 +348,7 @@ def build_audit_report(*, universe: str = "nifty500", root: Path | None = None,
                        jump: float = _DEFAULT_JUMP) -> dict[str, Any]:
     """Offline resolution + plausibility audit as data (no network, no writes)."""
     logging.disable(logging.WARNING)  # contested warning reported structurally
-    from tradex_domain.market_calendar import NSE_HOLIDAYS_2026
+    from tradex_domain.market_calendar import NSE_HOLIDAYS
 
     store = Path(root) if root else Path(datalake_root())
     masters = Path(masters_dir) if masters_dir else ROOT / "runtime"
@@ -368,7 +368,7 @@ def build_audit_report(*, universe: str = "nifty500", root: Path | None = None,
         report[name] = entry
     report["lake"] = _lake_plausibility(
         store, universe, min_turnover=min_turnover, jump=jump,
-        holidays=NSE_HOLIDAYS_2026,
+        holidays=NSE_HOLIDAYS,
     )
     report["_masters_dir"] = str(masters)
     return report
@@ -487,6 +487,24 @@ def _cmd_rename(args: argparse.Namespace) -> int:
     print(f"rename_symbol: {report.old} -> {report.new}: "
           f"{report.files_moved} file(s), {report.rows_moved:,} row(s)"
           f"{' (dry run)' if report.dry_run else ''}")
+    return 0
+
+
+def _cmd_rescale(args: argparse.Namespace) -> int:
+    try:
+        report = _writer(args).rescale(
+            args.symbol, before=args.before, ratio=args.ratio, apply=args.apply)
+    except (ValueError, FileExistsError, FileNotFoundError) as exc:
+        print(f"rescale: {exc}")
+        return 1
+    print(f"rescale: {report.symbol}: {report.rows:,} row(s) on {report.days:,} day(s) "
+          f"in {report.files} file(s) before {args.before}: "
+          f"price / {args.ratio:g}, volume x {args.ratio:g}")
+    print(f"  last close before: {report.close_before:,.2f} -> "
+          f"{report.close_before / args.ratio:,.2f}; "
+          f"first open after: {report.open_after:,.2f}")
+    print(f"applied; original kept at {report.backup}" if report.backup
+          else "dry run: nothing written, pass --apply")
     return 0
 
 
@@ -686,6 +704,7 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(fn=_cmd_audit)
 
     for name, fn in (("clean", _cmd_clean), ("rename", _cmd_rename),
+                     ("rescale", _cmd_rescale),
                      ("reconcile", _cmd_reconcile), ("backfill", _cmd_backfill),
                      ("sync-universe", _cmd_sync_universe),
                      ("sync-fundamentals", _cmd_sync_fundamentals)):
@@ -698,6 +717,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--from", dest="frm", required=True)
     p.add_argument("--to", required=True)
     p.add_argument("--dry-run", action="store_true")
+    p = sub.choices["rescale"]
+    p.add_argument("--symbol", required=True)
+    p.add_argument("--before", type=date.fromisoformat, required=True,
+                   help="ex-date: every bar before it is rescaled")
+    p.add_argument("--ratio", type=float, required=True,
+                   help="old price / new price, e.g. 20 for a 20-for-1 split")
+    p.add_argument("--apply", action="store_true")
     p = sub.choices["reconcile"]
     p.add_argument("--symbols", required=True)
     p.add_argument("--broker", default="upstox")

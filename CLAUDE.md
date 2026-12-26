@@ -107,6 +107,9 @@ tradex lake clean --data-root data/
 
 # Turnover-preserving price/volume repair (see below)
 tradex lake reconcile --symbols IRB,ANANDRATHI           # dry run
+
+# Move history from before a split or bonus to the new price level (see below)
+tradex lake rescale --symbol BOSCHLTD --before 2026-12-23 --ratio 20   # dry run
 ```
 
 **Gap detection: two things are not gaps, and one of them used to be.**
@@ -469,6 +472,16 @@ all (phantom sessions the storage guard drops at the write chokepoint; `2026-02-
 is a Sunday in both masters). `--apply` writes, then re-reads and reports the
 residual, because a repair announced without confirmation is how those days sat
 wrong for months.
+
+**After a split or bonus use `tradex lake rescale`, not `reconcile`.** `reconcile`
+rewrites only the days its guards accept, so it leaves partial days and 15:30 bars
+at the old price, a false jump on each side of them. `rescale` needs no broker: it
+divides every stored price before `--before` (the ex-date) by `--ratio` (old price /
+new price: 20 for a 20-for-1 split, 2 for a 1:1 bonus) and multiplies volume by it.
+It refuses when the stored prices do not step by about that ratio on that date,
+which also stops a second run. `--apply` keeps the original files in
+`<lake>/rescale_backup/`. A running server can hold the old prices in memory, so
+restart it after `--apply`.
 
 What follows are the invariants, which do not drift:
 

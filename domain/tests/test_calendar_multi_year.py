@@ -2,20 +2,42 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime, time
+from pathlib import Path
 
 from tradex_domain import market_calendar as mc
 
 
-def test_calendar_covers_2027() -> None:
-    assert 2027 in mc.HOLIDAYS_BY_YEAR
-    # No 2027 holiday circular is on record in this repo, so none is invented:
-    # the year is declared, empty, and marked unverified rather than "clean".
-    assert mc.HOLIDAY_STATUS[2027] == "unverified"
-    assert mc.HOLIDAYS_BY_YEAR[2027] == frozenset()
-    assert mc.HOLIDAY_STATUS[2026] == "verified"
-    # A verified-only guard (sync) must still refuse 2027 until evidence lands.
-    assert 2027 not in mc.NSE_HOLIDAY_YEARS
+def test_calendar_covers_2026_and_2027() -> None:
+    assert mc.HOLIDAY_STATUS == {2026: "verified", 2027: "verified"}
+    # The sync guard accepts exactly the years with a verified list.
+    assert mc.NSE_HOLIDAY_YEARS == {2026, 2027}
+    assert mc.NSE_HOLIDAYS == mc.HOLIDAYS_BY_YEAR[2026] | mc.HOLIDAYS_BY_YEAR[2027]
+
+
+def test_callers_use_every_year_not_one() -> None:
+    """A caller holding one year's set trades straight through the next year's holidays."""
+    root = Path(__file__).resolve().parents[2]
+    files = [*root.glob("*/src/**/*.py"), *root.glob("trading/scripts/*.py")]
+    assert len(files) > 100
+    assert [
+        str(f.relative_to(root))
+        for f in files
+        if f.name != "market_calendar.py" and re.search(r"NSE_HOLIDAYS_\d", f.read_text())
+    ] == []
+
+
+def test_2027_holiday_is_not_a_trading_day() -> None:
+    assert not mc.is_trading_day(date(2027, 3, 10))  # Wednesday, Id-Ul-Fitr
+    assert not mc.is_session(datetime(2027, 3, 10, 10, 0))
+    assert mc.is_trading_day(date(2027, 3, 9)) and mc.is_trading_day(date(2027, 3, 11))
+
+
+def test_2027_muhurat_day_has_no_session_until_nse_notifies_the_timings() -> None:
+    muhurat = date(2027, 10, 29)  # Friday, Diwali Laxmi Pujan
+    assert muhurat not in mc.SPECIAL_SESSIONS
+    assert not mc.is_trading_day(muhurat)
 
 
 def test_is_session_is_the_one_predicate() -> None:

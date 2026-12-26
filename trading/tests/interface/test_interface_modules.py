@@ -5,6 +5,7 @@ Tests the ported _build_parser, run_cli, main.
 
 from __future__ import annotations
 
+from datetime import date
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -361,10 +362,29 @@ def tradex_cli_file() -> str:
 
 class TestSyncCommandContract:
     def test_sync_refuses_a_year_without_a_holiday_calendar(self, capsys) -> None:
-        """2027 has no holiday list; every holiday would read as a missing session."""
-        code = run_cli(["sync", "--start", "2027-01-04", "--end", "2027-01-08", "--dry-run"])
+        """2028 has no holiday list; every holiday would read as a missing session."""
+        code = run_cli(["sync", "--start", "2028-01-03", "--end", "2028-01-07", "--dry-run"])
         assert code == 1
         assert "no NSE holiday calendar" in capsys.readouterr().out
+
+    def test_sync_accepts_a_2027_window_and_knows_its_holidays(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        from tradex_market_data.sync_service import SyncService
+
+        monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(tmp_path))
+        with patch.object(SyncService, "converge") as converge:
+            converge.return_value = MagicMock(
+                requested=50, fetched=0, written=0, failed={}, skipped=[],
+                converged=True, elapsed_s=0.0, under_floored=(),
+            )
+            # Spans the year end, so both years' lists are needed.
+            code = run_cli(
+                ["sync", "--dry-run", "--universe", "nifty50",
+                 "--start", "2026-12-24", "--end", "2027-01-29"]
+            )
+        assert code == 0
+        assert {date(2026, 12, 25), date(2027, 1, 26)} <= converge.call_args.kwargs["holidays"]
 
     def test_sync_filter_flags_parse(self) -> None:
         args = _build_parser().parse_args(

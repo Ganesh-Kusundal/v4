@@ -29,7 +29,7 @@ from tradex_domain.market_calendar import (
     IST,
     MARKET_CLOSE,
     MARKET_OPEN,
-    NSE_HOLIDAYS_2026,
+    NSE_HOLIDAYS,
     is_trading_day,
     to_ist_naive,
 )
@@ -557,7 +557,7 @@ class LiveMarketSyncer:
     @staticmethod
     def _is_live_session(now_ist: datetime) -> bool:
         day = now_ist.date()
-        if not is_trading_day(day) or day in NSE_HOLIDAYS_2026:
+        if not is_trading_day(day) or day in NSE_HOLIDAYS:
             return False
         return MARKET_OPEN <= now_ist.time() <= _CLOSE_FLUSH_GRACE
 
@@ -709,7 +709,7 @@ class LiveMarketSyncer:
         """A new trading day, or today's close, without a full run. Hold the lock."""
         last = self._full_run_at
         day = now_ist.date()
-        if last is None or not is_trading_day(day) or day in NSE_HOLIDAYS_2026:
+        if last is None or not is_trading_day(day) or day in NSE_HOLIDAYS:
             return False
         if last.date() < day and now_ist.time() >= MARKET_OPEN:
             return True
@@ -780,7 +780,7 @@ class LiveMarketSyncer:
         with self._lock:
             self._state = "catching_up"
             self._catchup_started_at = catchup_end.isoformat()
-        holidays = set(NSE_HOLIDAYS_2026)
+        holidays = set(NSE_HOLIDAYS)
         start_ist = catchup_end - timedelta(days=self._catchup_lookback_days)
         active_instruments = self._instruments
         try:

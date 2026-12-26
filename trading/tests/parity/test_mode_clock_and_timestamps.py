@@ -409,6 +409,14 @@ class TestPaperSessionGate:
         with pytest.raises(OrderRejectedError, match="market closed"):
             PaperBroker(clock=lambda: sunday)._require_market_session()
 
+    def test_paper_refuses_a_fill_on_a_2027_exchange_holiday(self) -> None:
+        from tradex_brokers.paper.adapter import PaperBroker
+        from tradex_domain.errors import OrderRejectedError
+
+        id_ul_fitr = datetime(2027, 3, 10, 10, 15, tzinfo=IST)  # Wednesday
+        with pytest.raises(OrderRejectedError, match="market closed"):
+            PaperBroker(clock=lambda: id_ul_fitr)._require_market_session()
+
     def test_paper_fills_in_session_and_the_switch_turns_the_gate_off(self) -> None:
         from tradex_brokers.paper.adapter import PaperBroker
 

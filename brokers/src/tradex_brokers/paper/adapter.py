@@ -62,7 +62,7 @@ from tradex_domain.execution import (
 )
 from tradex_domain.instruments import Instrument
 from tradex_domain.market import Depth, HistoricalSeries, Quote, require_depth_supported
-from tradex_domain.market_calendar import NSE_HOLIDAYS_2026, NSETradingCalendar, to_ist_naive
+from tradex_domain.market_calendar import NSE_HOLIDAYS, NSETradingCalendar, to_ist_naive
 from tradex_domain.options import OptionChain
 from tradex_domain.position_math import apply_fill as _domain_apply_fill
 from tradex_domain.protocols import TradingCacheProtocol
@@ -236,7 +236,7 @@ class PaperBroker(BaseBroker):
         calendar:
             Session calendar.  Defaults to
             :class:`~tradex_domain.market_calendar.NSETradingCalendar` with
-            the published 2026 NSE holiday list, so weekends and exchange
+            the published NSE holiday lists, so weekends and exchange
             holidays are both refused.  Inject your own for a different
             venue or a pinned holiday set.
         clock:
@@ -252,7 +252,7 @@ class PaperBroker(BaseBroker):
         self._enforce_margin = enforce_margin
         self._enforce_session = enforce_session
         self._calendar = calendar if calendar is not None else NSETradingCalendar(
-            holidays=set(NSE_HOLIDAYS_2026)
+            holidays=set(NSE_HOLIDAYS)
         )
         self._clock = clock if clock is not None else _DEFAULT_CLOCK
         self._cash = starting_cash if starting_cash is not None else _PAPER_STARTING_CASH
@@ -1044,7 +1044,7 @@ class PaperBroker(BaseBroker):
         simulator that does will book fills — and therefore approve
         strategies — that could never have happened.  The calendar is the
         shared :class:`~tradex_domain.market_calendar.NSETradingCalendar`
-        (09:15-15:30 IST, weekdays, minus the 2026 NSE holiday list), not a
+        (09:15-15:30 IST, weekdays, minus the published NSE holidays), not a
         local literal, so paper and live agree on when the market is shut.
 
         Refused means **not filled**: the fill is skipped, not turned into a

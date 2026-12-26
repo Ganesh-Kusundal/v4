@@ -9,6 +9,7 @@ from tradex_domain.market_calendar import (
     MARKET_CLOSE,
     MARKET_OPEN,
     NSE_HOLIDAYS_2026,
+    NSE_HOLIDAYS_2027,
     to_ist_naive,
 )
 
@@ -58,6 +59,24 @@ def test_nse_holidays_2026_seeded_from_store_evidence() -> None:
     # 16 weekday closures in the published 2026 list, Christmas included.
     assert date(2026, 12, 25) in NSE_HOLIDAYS_2026
     assert len(NSE_HOLIDAYS_2026) == 16
+
+
+def test_nse_holidays_2027_match_the_circular() -> None:
+    """The 10 weekday closures in NSE/CMTR/78111 (22 Dec 2026), with NSE's own weekdays."""
+    published = {
+        date(2027, 1, 26): "Tuesday",
+        date(2027, 3, 10): "Wednesday",
+        date(2027, 3, 22): "Monday",
+        date(2027, 3, 26): "Friday",
+        date(2027, 4, 14): "Wednesday",
+        date(2027, 4, 15): "Thursday",
+        date(2027, 4, 19): "Monday",
+        date(2027, 5, 17): "Monday",
+        date(2027, 6, 16): "Wednesday",
+        date(2027, 10, 29): "Friday",
+    }
+    assert NSE_HOLIDAYS_2027 == set(published)
+    assert {d: d.strftime("%A") for d in NSE_HOLIDAYS_2027} == published
 
 
 def test_is_market_open_takes_an_explicit_instant() -> None:

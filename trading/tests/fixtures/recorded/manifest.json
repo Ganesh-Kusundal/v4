@@ -297,30 +297,30 @@
       "scope": "repository",
       "tracked_in_git": true,
       "path": "domain/src/tradex_domain/market_calendar.py",
-      "source_ref": "tradex_domain.market_calendar (NSETradingCalendar, NSE_HOLIDAYS_2026, NSE_HOLIDAY_YEARS)",
-      "sha256": "6e6d36c1b2c07506a0d419df3300ef4c1ba559588bf6af385495ba0285957a20",
-      "source_hash": "6e6d36c1b2c07506a0d419df3300ef4c1ba559588bf6af385495ba0285957a20",
-      "bytes": 7360,
-      "captured_or_modified_utc": "2026-12-14T06:03:45Z",
-      "provenance": "Checked-in source, not a captured artefact. The module owns the single copy of the session bounds (MARKET_OPEN 09:15, MARKET_CLOSE 15:30, IST) and the holiday set NSE_HOLIDAYS_2026 = {2026-01-15, 2026-01-26, 2026-03-03, 2026-03-26, 2026-03-31, 2026-04-03, 2026-04-14, 2026-05-01, 2026-05-28, 2026-06-26, 2026-09-14, 2026-10-02, 2026-10-20, 2026-11-10, 2026-11-24, 2026-12-25}, with NSE_HOLIDAY_YEARS = {2026} so callers refuse to sync any other year.",
+      "source_ref": "tradex_domain.market_calendar (NSETradingCalendar, NSE_HOLIDAYS, NSE_HOLIDAY_YEARS)",
+      "sha256": "12fda3f2b448fc72331d3fb9ec27531dd2cd98accaa60099d75300a39735a136",
+      "source_hash": "12fda3f2b448fc72331d3fb9ec27531dd2cd98accaa60099d75300a39735a136",
+      "bytes": 8757,
+      "captured_or_modified_utc": "2026-12-24T10:19:19Z",
+      "provenance": "Checked-in source, not a captured artefact. The module owns the single copy of the session bounds (MARKET_OPEN 09:15, MARKET_CLOSE 15:30, IST) and the holiday set NSE_HOLIDAYS, the union of NSE_HOLIDAYS_2026 = {2026-01-15, 2026-01-26, 2026-03-03, 2026-03-26, 2026-03-31, 2026-04-03, 2026-04-14, 2026-05-01, 2026-05-28, 2026-06-26, 2026-09-14, 2026-10-02, 2026-10-20, 2026-11-10, 2026-11-24, 2026-12-25} and NSE_HOLIDAYS_2027 = {2027-01-26, 2027-03-10, 2027-03-22, 2027-03-26, 2027-04-14, 2027-04-15, 2027-04-19, 2027-05-17, 2027-06-16, 2027-10-29}, with NSE_HOLIDAY_YEARS = {2026, 2027} so callers refuse to sync any other year.",
       "availability": "AVAILABLE",
       "capture_method": "checked_in_constant_set",
       "evidence_class": "code_embedded",
-      "source_version": "NSE_HOLIDAYS_2026",
+      "source_version": "NSE_HOLIDAYS_2026 + NSE_HOLIDAYS_2027",
       "known_at": null,
-      "known_at_reason": "The module records no publication date, no circular reference and no source URL for the holiday list; only a prose comment naming the official NSE 2026 circular plus empirical datalake confirmations.",
+      "known_at_reason": "No single date covers both years. The 2027 dates cite NSE circular NSE/CMTR/78111 of 2026-12-22 with its URL. The 2026 dates name circulars NSE/CMTR/71775 and NSE/CMTR/72260, read from third-party copies, plus empirical datalake confirmations, with no publication date or source URL.",
       "calendar_properties": {
         "session_open": "09:15:00 IST",
         "session_close": "15:30:00 IST",
         "weekend_rule": "weekday() < 5",
-        "holiday_rule": "date not in NSE_HOLIDAYS_2026",
+        "holiday_rule": "date not in NSE_HOLIDAYS",
         "distinguishes_holidays_from_weekends": true,
         "holidays_distinguished_from_weekends_how": "is_trading_day requires a weekday AND membership in the weekday-only holiday set; a holiday is a weekday with no trading, a weekend is a non-weekday.",
-        "holiday_count": 16,
-        "holiday_years_covered": [2026],
-        "other_years": "NSE_HOLIDAY_YEARS lets callers refuse a sync outside 2026 rather than misread every exchange holiday as a missing session."
+        "holiday_count": 26,
+        "holiday_years_covered": [2026, 2027],
+        "other_years": "NSE_HOLIDAY_YEARS lets callers refuse a sync outside 2026 and 2027 rather than misread every exchange holiday as a missing session."
       },
-      "qualification": "Usable as the session rule set and it does separate holidays from weekends, but it is a code constant, not a versioned calendar artefact: no exchange circular, holiday CSV or vendor calendar response is stored anywhere in the repository, no calendar_version string exists, and coverage stops at 2026. T06 must qualify it before any coverage claim relies on it."
+      "qualification": "Usable as the session rule set and it does separate holidays from weekends, but it is a code constant, not a versioned calendar artefact: no exchange circular, holiday CSV or vendor calendar response is stored anywhere in the repository, no calendar_version string exists, and coverage stops at 2027. T06 must qualify it before any coverage claim relies on it."
     },
 
     {
@@ -738,7 +738,7 @@
     },
     {
       "id": "calendar.versioned_artifact",
-      "reason": "The session rules and the 2026 holiday set exist only as code constants in domain/src/tradex_domain/market_calendar.py. No exchange circular, holiday CSV or vendor calendar response is stored, and no calendar_version string exists; coverage stops at 2026 while NSE_HOLIDAY_YEARS makes other years refused.",
+      "reason": "The session rules and the 2026 and 2027 holiday sets exist only as code constants in domain/src/tradex_domain/market_calendar.py. No exchange circular, holiday CSV or vendor calendar response is stored, and no calendar_version string exists; coverage stops at 2027 while NSE_HOLIDAY_YEARS makes other years refused.",
       "unblocked_by": "A versioned, hashed calendar artefact (exchange circular PDF or holiday CSV with an explicit version and an effective year range) stored alongside the code that reads it.",
       "blocks": ["T06", "T26"]
     },

@@ -104,3 +104,16 @@ def test_one_instrument_over_the_allowance_still_refuses() -> None:
     now = datetime(2026, 9, 28, 4, 8, tzinfo=UTC)  # 09:38 IST
     outcome = _recover({"AAA": ok, "BBB": bad}, now)
     assert outcome.ok is False
+
+
+def test_a_2027_exchange_holiday_is_not_missing_bars() -> None:
+    from datetime import UTC
+
+    # Tue 2027-03-09 close tail, Wed 03-10 shut (Id-Ul-Fitr), then Thu 03-11 open.
+    walls = [datetime(2027, 3, 9, 15, 28), datetime(2027, 3, 9, 15, 29)] + _minutes(
+        datetime(2027, 3, 11, 9, 15), 5
+    )
+    now = datetime(2027, 3, 11, 3, 50, tzinfo=UTC)  # 09:20 IST
+    outcome = _recover({"RELIANCE": walls}, now)
+    assert outcome.ok is True, outcome.error
+    assert outcome.missing_bars == 0

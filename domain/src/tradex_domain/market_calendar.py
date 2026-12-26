@@ -76,9 +76,32 @@ NSE_HOLIDAYS_2026: frozenset = frozenset({
     date(2026, 12, 25),
 })
 
-#: Calendar years ``NSE_HOLIDAYS_2026`` speaks for. A sync over any other year
+#: NSE cash-market trading holidays for 2027, all 10 weekday closures in NSE's
+#: own circular NSE/CMTR/78111 (22 December 2026, "Trading holidays for the
+#: calendar year 2027"):
+#: https://nsearchives.nseindia.com/content/circulars/CMTR78111.pdf
+#: The nine holidays it lists on a Saturday or Sunday are not repeated here.
+#: Extend or amend only from a later NSE circular — do not guess.
+NSE_HOLIDAYS_2027: frozenset = frozenset({
+    date(2027, 1, 26),  # Republic Day
+    date(2027, 3, 10),  # Id-Ul-Fitr (Ramadan Eid)
+    date(2027, 3, 22),  # Holi
+    date(2027, 3, 26),  # Good Friday
+    date(2027, 4, 14),  # Dr. Baba Saheb Ambedkar Jayanti
+    date(2027, 4, 15),  # Shri Ram Navami
+    date(2027, 4, 19),  # Shri Mahavir Jayanti
+    date(2027, 5, 17),  # Bakri Id
+    date(2027, 6, 16),  # Muharram
+    date(2027, 10, 29),  # Diwali Laxmi Pujan (Muhurat session, see SPECIAL_SESSIONS)
+})
+
+#: Every year on record. Callers use this, not one year's set, so a window or a
+#: running session that crosses a year end keeps its holidays.
+NSE_HOLIDAYS: frozenset = NSE_HOLIDAYS_2026 | NSE_HOLIDAYS_2027
+
+#: Calendar years ``NSE_HOLIDAYS`` speaks for. A sync over any other year
 #: would read every exchange holiday as a missing session, so callers refuse it.
-NSE_HOLIDAY_YEARS: frozenset = frozenset({2026})
+NSE_HOLIDAY_YEARS: frozenset = frozenset({2026, 2027})
 
 #: Holiday sets by calendar year, with how much each is trusted. A year marked
 #: ``unverified`` is declared (so a lookup does not KeyError) but its set is
@@ -86,12 +109,15 @@ NSE_HOLIDAY_YEARS: frozenset = frozenset({2026})
 #: Add a year's dates and flip its status together, with the evidence.
 HOLIDAYS_BY_YEAR: dict[int, frozenset] = {
     2026: NSE_HOLIDAYS_2026,
-    2027: frozenset(),
+    2027: NSE_HOLIDAYS_2027,
 }
-HOLIDAY_STATUS: dict[int, str] = {2026: "verified", 2027: "unverified"}
+HOLIDAY_STATUS: dict[int, str] = {2026: "verified", 2027: "verified"}
 
 #: Special (e.g. Muhurat) sessions by date -> (open, close) IST. They override the
 #: weekday/holiday rule for that date. None are verified yet, so none are listed.
+#: NSE/CMTR/78111 puts 2027's Muhurat session on Friday 29 October, with timings
+#: "notified subsequently". That day is also a listed holiday, and callers that
+#: test ``NSE_HOLIDAYS`` directly will still skip it once it is added here.
 SPECIAL_SESSIONS: dict[date, tuple[time, time]] = {}
 
 
@@ -186,7 +212,9 @@ __all__ = [
     "NSETradingCalendar",
     "HOLIDAYS_BY_YEAR",
     "HOLIDAY_STATUS",
+    "NSE_HOLIDAYS",
     "NSE_HOLIDAYS_2026",
+    "NSE_HOLIDAYS_2027",
     "NSE_HOLIDAY_YEARS",
     "SPECIAL_SESSIONS",
     "is_session",

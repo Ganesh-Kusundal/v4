@@ -257,7 +257,7 @@ def _run_gap_sync(args: dict[str, Any]) -> dict[str, Any]:
             "synced_symbols": 0,
         }
 
-    from tradex_domain.market_calendar import NSE_HOLIDAYS_2026
+    from tradex_domain.market_calendar import NSE_HOLIDAYS
     from tradex_market_data.parquet_storage import ParquetStorage
     from tradex_market_data.sync_service import (
         SyncConfig,
@@ -284,7 +284,7 @@ def _run_gap_sync(args: dict[str, Any]) -> dict[str, Any]:
                 budget_seconds=budget_seconds,
             ),
         )
-        scan = svc.scan(instruments, start, end, holidays=NSE_HOLIDAYS_2026)
+        scan = svc.scan(instruments, start, end, holidays=NSE_HOLIDAYS)
         return {
             "ok": True,
             "dry_run": True,
@@ -338,7 +338,7 @@ def _run_gap_sync(args: dict[str, Any]) -> dict[str, Any]:
     try:
         with sync_lock(_data_root()):
             report = svc.converge(
-                active_instruments, start, end, holidays=NSE_HOLIDAYS_2026
+                active_instruments, start, end, holidays=NSE_HOLIDAYS
             )
     except SyncLocked as exc:
         return {
@@ -531,10 +531,10 @@ def _service_for_files(files: list[str]):
 
 
 def _gap_metadata(max_date_str: str | None) -> tuple[str, bool]:
-    from tradex_domain.market_calendar import NSE_HOLIDAYS_2026
+    from tradex_domain.market_calendar import NSE_HOLIDAYS
     from tradex_market_data.sync_service import last_closed
 
-    expected_dt = last_closed(datetime.now(), NSE_HOLIDAYS_2026)
+    expected_dt = last_closed(datetime.now(), NSE_HOLIDAYS)
     expected_date_str = expected_dt.date().isoformat()
     has_gap = max_date_str is None or max_date_str < expected_date_str
     return expected_date_str, has_gap
@@ -1146,7 +1146,7 @@ def _lake_day_coverage(
                 f"{day.isoformat()} {scan_time}:00", "%Y-%m-%d %H:%M:%S"
             ).replace(tzinfo=IST),
         ),
-        calendar_version="nse_holidays_2026",
+        calendar_version="nse_holidays_2026_2027",
         expected_members=len(members),
         evaluated_members=len(members) - len(without_data),
         per_member_status={

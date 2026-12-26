@@ -60,7 +60,7 @@ for sub in ("domain/src", "brokers/src", "trading/src"):
 from tradex_domain import Timeframe  # noqa: E402 — sys.path setup above
 from tradex_domain.market_calendar import (  # noqa: E402 — sys.path setup above
     MARKET_OPEN,
-    NSE_HOLIDAYS_2026,
+    NSE_HOLIDAYS,
 )
 from tradex_domain.paths import REPO_ROOT  # noqa: E402 — sys.path setup above
 from tradex_market_data.lake_writer import LakeWriter  # noqa: E402
@@ -116,7 +116,7 @@ def _session_days(end: date, count: int) -> list[date]:
     days: list[date] = []
     cursor = end
     while len(days) < count:
-        if cursor.weekday() < 5 and cursor not in NSE_HOLIDAYS_2026:
+        if cursor.weekday() < 5 and cursor not in NSE_HOLIDAYS:
             days.append(cursor)
         cursor -= timedelta(days=1)
     return sorted(days)

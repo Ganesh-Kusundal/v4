@@ -23,7 +23,7 @@ from typing import Any
 import pandas as pd
 from tradex_domain import Timeframe
 from tradex_domain.instruments import Instrument
-from tradex_domain.market_calendar import IST, NSE_HOLIDAYS_2026
+from tradex_domain.market_calendar import IST, NSE_HOLIDAYS
 
 from tradex_market_data.gap_detector import GapDetector
 from tradex_market_data.parallel_fetcher import ParallelHistoryFetcher
@@ -69,7 +69,7 @@ def clip_to_closed(frame: pd.DataFrame, now: datetime) -> pd.DataFrame:
     """Drop bars past the last closed minute (SyncService's rule)."""
     if frame.empty:
         return frame
-    cutoff = _last_closed(now, set(NSE_HOLIDAYS_2026))
+    cutoff = _last_closed(now, set(NSE_HOLIDAYS))
     return frame[frame["timestamp"] <= cutoff]
 
 
@@ -132,7 +132,7 @@ def run_backfill(
         gaps = GapDetector(store).detect(
             instruments, start=start, end=end,
             timeframe=timeframe, bar_freq="1min",
-            holidays=NSE_HOLIDAYS_2026,
+            holidays=NSE_HOLIDAYS,
             min_gap_stamps=min_gap_stamps,
         )
         missing = {inst.symbol for inst, ranges in gaps if ranges}
