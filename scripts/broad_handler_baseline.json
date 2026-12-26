@@ -5,7 +5,7 @@
   "brokers/src/tradex_brokers": 44,
   "config/src/tradex_config": 0,
   "domain/src/tradex_domain": 0,
-  "execution/src/tradex_execution": 38,
+  "execution/src/tradex_execution": 37,
   "httputil/src/tradex_http": 0,
   "interfaces/src/tradex_interfaces": 81,
   "market_data/src/tradex_market_data": 47,

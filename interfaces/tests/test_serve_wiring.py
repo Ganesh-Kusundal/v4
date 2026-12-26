@@ -1,4 +1,4 @@
-"""``tradex serve`` and ``serve_app`` wire strategies when the config names rule sets."""
+"""``tradex serve`` and ``serve_app``: when strategies are wired, and what refuses the start."""
 
 from __future__ import annotations
 
@@ -22,52 +22,36 @@ def _serve(*args: str) -> tuple[int, MagicMock]:
         return run_cli(["serve", *args]), boot
 
 
-def test_paper_serve_without_rule_sets_wires_nothing():
+def test_paper_serve_wires_nothing():
     code, boot = _serve("--broker", "paper")
     assert code == 0
     assert boot.call_args.kwargs["wire_strategies"] is False
 
 
-def test_paper_serve_with_a_rule_set_wires_strategies(monkeypatch):
-    monkeypatch.setenv("TRADEX_RULE_SETS", "orb-one")
-    code, boot = _serve("--broker", "paper")
-    assert code == 0
-    assert boot.call_args.kwargs["wire_strategies"] is True
-
-
-def test_live_serve_wiring_follows_ids_or_rule_sets(monkeypatch):
+def test_live_serve_wiring_follows_strategy_ids(monkeypatch):
     assert _serve("--broker", "dhan")[1].call_args.kwargs["wire_strategies"] is False
     monkeypatch.setenv("TRADEX_STRATEGY_IDS", "a")
     assert _serve("--broker", "dhan")[1].call_args.kwargs["wire_strategies"] is True
-    monkeypatch.delenv("TRADEX_STRATEGY_IDS")
-    monkeypatch.setenv("TRADEX_RULE_SETS", "orb-one")
-    assert _serve("--broker", "dhan")[1].call_args.kwargs["wire_strategies"] is True
 
 
-def test_a_loader_refusal_stops_a_paper_serve_with_its_message(monkeypatch, capsys):
-    for key, value in (("MAX_ORDER_VALUE", "100000"), ("MAX_POSITION_VALUE", "100000"),
-                       ("MAX_ORDERS_PER_MINUTE", "10"), ("MAX_DAILY_LOSS", "-1"),
-                       ("MAX_DRAWDOWN_PCT", "-1")):  # a complete policy, so boot reaches the loader
-        monkeypatch.setenv(f"TRADEX_RISK_{key}", value)
-    monkeypatch.setenv("TRADEX_RULE_SETS", "no-such-set")
-    with patch("tradex_interfaces.fastapi_app.start_fastapi_server") as start:
-        code = run_cli(["serve", "--broker", "paper"])  # real boot, real loader
-    assert code == 1
-    out = capsys.readouterr().out
-    assert "serve failed" in out and "no-such-set" in out
-    start.assert_not_called()
-
-
-def test_main_prints_a_loader_refusal_and_exits_1_without_a_traceback(monkeypatch, capsys):
+def test_a_leftover_rule_sets_variable_stops_every_start_with_one_line(monkeypatch, capsys):
+    from tradex_domain.errors import SDKError
     from tradex_interfaces.cli import main
+    from tradex_runtime.startup import boot
 
-    for key, value in (("MAX_ORDER_VALUE", "100000"), ("MAX_POSITION_VALUE", "100000"),
-                       ("MAX_ORDERS_PER_MINUTE", "10"), ("MAX_DAILY_LOSS", "-1"),
-                       ("MAX_DRAWDOWN_PCT", "-1")):  # a complete policy, so boot reaches the loader
-        monkeypatch.setenv(f"TRADEX_RISK_{key}", value)
-    monkeypatch.setenv("TRADEX_RULE_SETS", "no-such-set")
-    assert main(["health"]) == 1  # the pre-boot every non-lake command runs
-    assert "no-such-set" in capsys.readouterr().err
+    monkeypatch.setenv("TRADEX_RULE_SETS", "orb-one")
+    message = (
+        "TRADEX_RULE_SETS is set, but rule sets were removed from this app on "
+        "2026-12-26. Unset it to start."
+    )
+    with pytest.raises(SDKError, match="Unset it to start"):
+        boot()
+    with patch("tradex_interfaces.fastapi_app.start_fastapi_server") as start:
+        assert run_cli(["serve", "--broker", "paper"]) == 1  # real boot
+        assert capsys.readouterr().out == f"serve failed: {message}\n"
+        assert main(["serve", "--broker", "paper"]) == 1  # the pre-boot
+        assert capsys.readouterr().err == f"error: {message}\n"
+    start.assert_not_called()
 
 
 def _serve_app(monkeypatch, mode: str) -> MagicMock:
@@ -82,10 +66,10 @@ def _serve_app(monkeypatch, mode: str) -> MagicMock:
     return boot
 
 
-def test_serve_app_wires_strategies_for_rule_sets_in_paper_only_when_named(monkeypatch):
+def test_serve_app_wires_strategies_only_for_a_live_session_that_names_them(monkeypatch):
+    monkeypatch.setenv("TRADEX_STRATEGY_IDS", "a")
     assert _serve_app(monkeypatch, "paper").call_args.kwargs["wire_strategies"] is False
-    monkeypatch.setenv("TRADEX_RULE_SETS", "orb-one")
-    assert _serve_app(monkeypatch, "paper").call_args.kwargs["wire_strategies"] is True
+    assert _serve_app(monkeypatch, "live").call_args.kwargs["wire_strategies"] is True
 
 
 def test_non_loopback_bind_requires_the_remote_bind_opt_in(monkeypatch):

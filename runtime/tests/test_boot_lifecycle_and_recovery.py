@@ -273,7 +273,6 @@ def test_boot_paper_forwards_extra_execution_knob_fields(tmp_path: Path) -> None
         auto_register_examples=False,
         pending_max_age_bars=4,
         strategy_ids=(),
-        rule_sets=(),
         fill_delay_bars=2,
         stop_gap_bps=Decimal("15"),
         execution_policy="optimistic",

@@ -352,8 +352,7 @@ def main(argv: list[str] | None = None) -> int:
         # complete policy, so the command died before reaching its own dispatch.
         return run_cli(argv)
 
-    from tradex_config.env import from_env
-    from tradex_runtime.rule_set_loader import RuleSetRefusal
+    from tradex_config.env import RemovedSettingError, from_env
     from tradex_runtime.startup import boot
 
     # via from_env: the operator's TRADEX_RISK_* policy has to reach boot, and
@@ -367,7 +366,7 @@ def main(argv: list[str] | None = None) -> int:
     # never exist for a paper server.
     try:
         session = boot(from_env())
-    except RuleSetRefusal as exc:  # TRADEX_RULE_SETS names a file boot refuses
+    except RemovedSettingError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     runtime = types.SimpleNamespace(
@@ -547,12 +546,7 @@ def cmd_serve(args: Any, runtime: Any = None) -> int:
                     raise RuntimeError("no data broker could be built from the environment")
             session = boot(
                 config,
-                # Named rule sets are wired in either mode (the loader's refusals
-                # must stop the start); strategy ids only gate a live session.
-                wire_strategies=(
-                    bool(config.execution.rule_sets)
-                    or (mode == "live" and bool(config.execution.strategy_ids))
-                ),
+                wire_strategies=mode == "live" and bool(config.execution.strategy_ids),
                 data_brokers=data_brokers or None,
             )
         assert session is not None

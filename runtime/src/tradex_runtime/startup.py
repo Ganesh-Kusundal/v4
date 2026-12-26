@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from tradex_market_data.feed.recovery import FeedRecoveryCoordinator
     from tradex_market_data.feed.service import FeedService
 
+from tradex_config.env import refuse_removed_settings
 from tradex_config.permissions import assert_runtime_secret_permissions, assert_secret_file_mode
 from tradex_config.schema import FEED_INSTRUMENTS_ENV, AppConfig
 from tradex_execution.engine import MemoryIdempotencyGuard
@@ -425,27 +426,7 @@ def _select_strategies(
     Discovery is not consent. Live mode wires exactly the ids the operator
     named, and refuses the example auto-register switch outright. Paper and
     backtest keep the historical switch.
-
-    A session that names rule sets trades only those: the examples are off, and
-    the instances come from ``load_rule_set_strategies`` instead (the gate reads
-    the account's position per symbol, so a second strategy on a symbol would
-    corrupt it).
     """
-    if cfg.execution.rule_sets:
-        from tradex_runtime.rule_set_loader import RuleSetRefusal  # the CLI prints these
-
-        if cfg.mode == Mode.LIVE:
-            if cfg.execution.auto_register_examples:
-                raise RuleSetRefusal(
-                    "auto_register_examples is not allowed in live mode; name the "
-                    "rule sets to trade with TRADEX_RULE_SETS"
-                )
-            if cfg.execution.strategy_ids:
-                raise RuleSetRefusal(
-                    "name rule sets or strategies, not both: unset TRADEX_RULE_SETS "
-                    "or TRADEX_STRATEGY_IDS"
-                )
-        return (), ()
     if cfg.mode == Mode.LIVE:
         if cfg.execution.auto_register_examples:
             raise ValueError(
@@ -596,6 +577,7 @@ def boot(
     Exception
         Any error during boot prevents session creation (fail-closed).
     """
+    refuse_removed_settings()
     cfg = config or AppConfig()
 
     # AC-17 / lane 5c: turn on the structured logging that already existed.
@@ -939,17 +921,6 @@ def _select_strategy_instances(
                 )
 
     instances: list[Any] = []
-    if cfg.execution.rule_sets:
-        from tradex_runtime.rule_set_loader import load_rule_set_strategies
-
-        instances.extend(
-            load_rule_set_strategies(
-                cfg.execution.rule_sets,
-                feed_instruments=universe,
-                session_risk_fraction=cfg.risk.risk_fraction,
-                live=cfg.mode == Mode.LIVE,
-            )
-        )
     for strategy in strategies:
         if strategy.strategy_id in suppressed_strategy_ids:
             log.info(

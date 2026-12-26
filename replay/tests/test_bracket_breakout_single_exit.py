@@ -11,15 +11,12 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-import pytest
 from tradex_domain import Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.market_builder import make_candle
-from tradex_domain.rule_set import RuleSet
 from tradex_execution.fees import FeeCalculator
 from tradex_execution.risk import RiskManager
 from tradex_replay.backtest import BacktestEngine
-from tradex_strategy.core.rule_gate import RuleGate
 from tradex_strategy.extensions.strategies.bracket_breakout import (
     BracketBreakoutStrategy,
 )
@@ -68,8 +65,7 @@ STAIRCASE = [(100, 101, 99, 100)] * 4 + [
 ]
 
 
-@pytest.mark.parametrize("gated", [False, True])
-def test_a_latency_queued_entry_is_not_entered_again(gated: bool) -> None:
+def test_a_latency_queued_entry_is_not_entered_again() -> None:
     # latency_bars=1: an entry from bar t fills at bar t+2, so on bar t+1 the
     # engine still shows the symbol flat. That is not "never filled".
     start = datetime(2026, 1, 5, 9, 30)
@@ -80,10 +76,7 @@ def test_a_latency_queued_entry_is_not_entered_again(gated: bool) -> None:
         )
         for i, (o, h, lo, c) in enumerate(STAIRCASE)
     ]
-    strategy: Any = BracketBreakoutStrategy("bb", INSTRUMENT, lookback=3, atr_period=2)
-    if gated:  # every switch off
-        rules = RuleSet("bracket_breakout", {}, entry_window=("09:15", "15:00"))
-        strategy = RuleGate(strategy, rules)
+    strategy = BracketBreakoutStrategy("bb", INSTRUMENT, lookback=3, atr_period=2)
     risk = RiskManager(allow_short=True)
     risk.fail_closed_cash = True
     result = BacktestEngine(
