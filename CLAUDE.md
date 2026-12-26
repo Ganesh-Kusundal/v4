@@ -352,36 +352,19 @@ only of what the strategy declared; the reference producer is
 
 ---
 
-### Rule-set files — a validated rule set the session trades
+### Rule sets and the brain were removed (2026-12-26)
 
-A rule-set file is one content-hashed JSON document binding a `RuleSet` to its
-symbols and timeframe (`application/src/tradex_application/rule_set_files.py`). It
-lives at `<runtime dir>/brain/rule_sets/<name>.json` (`rule_sets_dir()`); its
-identity is `ruleset:<name>@<hash>`, so editing it by hand makes a new identity with
-no validation report. Validation reports live in the brain store
-(`brain_store_path()`), and the trading-status surface reads a `ruleset:` id's
-promotion status from there, read-only (a missing store is `not_evaluated`).
+The brain is gone: the Brain Lab page, `/api/brain/*`, the `tradex-brain` command,
+the six MCP tools (`brain_list_runs`, `brain_get_run`, `rule_set_list`,
+`rule_set_get`, `rule_set_save`, `rule_set_validate`), rule-set files, `RuleSet`,
+`rule_gate`, `BarRollup`, the regime modules and rule-set loading in `boot()`.
+None of those names import. A leftover `TRADEX_RULE_SETS` makes `boot()` and
+`tradex serve` refuse to start with one line (`refuse_removed_settings` in
+`config/src/tradex_config/env.py`); unset it. A session trades the strategies named
+by `TRADEX_STRATEGY_IDS`. Old data under `<runtime dir>/brain/` is left on disk and
+nothing reads it. The strategy engine, `BacktestEngine`, `protective_request`, the
+square-off and the validation report gate stay.
 
-MCP tools (`agent/src/tradex_agent/brain_tools.py`): `brain_list_runs`,
-`brain_get_run`, `rule_set_list`, `rule_set_get`, plus the two that write,
-`rule_set_save` (a file) and `rule_set_validate` (a report row). Those two are
-MCP-only (`MCP_ONLY_TOOL_NAMES`): served only by the local stdio MCP server
-(`tradex-agent`, which runs them in-process), refused and unlisted over
-`POST /api/mcp`, and not offered to the in-app chat agent.
-
-`TRADEX_RULE_SETS=name1,name2` names the files a session trades; `boot()` loads them
-(`load_rule_set_strategies`) when wiring strategies. `tradex serve` wires strategies whenever rule sets are named, so a loader refusal stops the start. A session that names rule sets
-trades only those (the examples are off, and live refuses to also name
-`TRADEX_STRATEGY_IDS`). Boot refuses, naming the file: a file that cannot be loaded
-(missing, malformed or unsafe); a symbol not in `TRADEX_FEED_INSTRUMENTS`; two rule
-sets on one symbol; a file `risk_fraction` that differs from the session's (a file
-never changes sizing); and, in live, no passing validation report for the exact file
-(an edited file is a new identity).
-
-Every rule set runs behind `BarRollup` (`runtime/src/tradex_runtime/bar_rollup.py`),
-1m included: it feeds the rule set only complete bars rolled up from the session's
-1-minute bars, as a backtest saw them, and stamps them in naive IST, which is what
-makes the 15:00 square-off mean 15:00 IST on UTC-stamped live bars.
 
 ---
 
