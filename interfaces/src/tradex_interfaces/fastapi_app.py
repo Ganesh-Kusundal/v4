@@ -728,9 +728,11 @@ def create_app(
     from tradex_interfaces.routes.lake_query import router as lake_query_router
     from tradex_interfaces.routes.lake_simulator import router as lake_simulator_router
     from tradex_interfaces.routes.safety import router as safety_router
+    from tradex_interfaces.routes.ticklab import router as ticklab_router
 
     app.include_router(lake_query_router)
     app.include_router(lake_simulator_router)
+    app.include_router(ticklab_router)
     app.include_router(safety_router)
 
     # -- Wave 4a routes (W4A T5/T7/T8; INT registration at merge) --------------

@@ -155,7 +155,7 @@ class SelectorSpec:
 
     @property
     def before_scan_only(self) -> bool:
-        """`abs_morn_x_or` uses bars starting strictly before `scan_time`; other rules include it."""
+        """`abs_morn_x_or` uses bars that start before `scan_time`; other rules include it."""
         return self.rank_by == "abs_morn_x_or"
 
     def to_dict(self) -> dict[str, Any]:

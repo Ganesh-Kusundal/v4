@@ -1,0 +1,133 @@
+"""Tick lab's day run, service and route, on a small synthetic lake."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, time
+from pathlib import Path
+
+import pandas as pd
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from tradex_domain.instruments import Equity
+from tradex_interfaces.routes.ticklab import router
+from tradex_runtime.ticklab_day import DayRunRefusedError, list_days, run_day
+from trading.tests.wave_tape import wave_sessions
+
+#: 12 weekdays from Tuesday 2026-09-22 (the wave repeats, one session a day).
+SESSIONS = [d.date() for d in pd.bdate_range("2026-09-22", periods=12)]
+DAY = SESSIONS[-1]
+#: Scale of each symbol's morning move, so the ranking is known.
+STOCKS = {"AAA": 1.0, "BBB": 0.6, "CCC": 0.3}
+
+
+def _frame(symbol: str, scale: float, *, last_minutes: int = 375) -> pd.DataFrame:
+    rows = []
+    for i, c in enumerate(wave_sessions(Equity.of("NSE", symbol), days=len(SESSIONS))):
+        session, minute = divmod(i, 375)
+        if session == len(SESSIONS) - 1 and minute >= last_minutes:
+            break
+        stamp = datetime.combine(SESSIONS[session], c.timestamp.time())
+        ohlc = [
+            round(1000 + (float(p.value) - 1000) * scale, 2)
+            for p in (c.ohlc.open, c.ohlc.high, c.ohlc.low, c.ohlc.close)
+        ]
+        rows.append((symbol, "NSE", "equity", "1m", stamp, *ohlc, 10_000))
+    names = "symbol exchange kind timeframe timestamp open high low close volume"
+    return pd.DataFrame(rows, columns=names.split())
+
+
+def _seed(root: Path, stocks: dict[str, float] = STOCKS, **kwargs: int) -> None:
+    for symbol, scale in stocks.items():
+        frame = _frame(symbol, scale, **kwargs)
+        for (year, month), part in frame.groupby(
+            [frame.timestamp.dt.year, frame.timestamp.dt.month]
+        ):
+            out = root / "ohlcv" / f"symbol={symbol}" / f"year={year}" / f"month={month:02d}"
+            out.mkdir(parents=True)
+            part.to_parquet(out / "data.parquet", index=False)
+
+
+@pytest.fixture
+def lake(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(tmp_path))
+    return tmp_path
+
+
+def test_day_run_picks_trades_and_adds_up(lake):
+    _seed(lake)
+    result = run_day(DAY, top_k=2, capital=200_000)
+
+    assert [p["symbol"] for p in result["picks"]] == ["AAA", "BBB"]
+    assert result["candidates"] == 3
+    assert result["capital_per_stock"] == 100_000
+    for pick in result["picks"]:
+        assert pick["trades"] > 0
+        assert pick["rejected"] == []
+        assert {f["time"].date() for f in pick["fills"]} == {DAY}
+        assert min(f["time"].time() for f in pick["fills"]).isoformat() >= "09:50"
+        signed = [f["qty"] if f["side"] == "BUY" else -f["qty"] for f in pick["fills"]]
+        assert sum(signed) == 0
+        cash = sum(-q * f["price"] - f["fee"] for q, f in zip(signed, pick["fills"], strict=True))
+        assert pick["pnl"] == pytest.approx(cash, abs=0.01)
+    assert result["pnl"] == pytest.approx(sum(p["pnl"] for p in result["picks"]), abs=0.01)
+    assert result["trades"] == sum(p["trades"] for p in result["picks"])
+
+
+def test_winning_exit_larger_than_the_stocks_capital_is_one_fill(lake):
+    # A 6% swing makes a winner's exit worth more than the stock's capital.
+    _seed(lake, {"AAA": 2.5})
+    pick = run_day(DAY, top_k=1, capital=100_000)["picks"][0]
+    assert max(f["qty"] * f["price"] for f in pick["fills"]) > 100_000
+    held = 0.0
+    for fill in pick["fills"]:
+        before, held = held, held + (fill["qty"] if fill["side"] == "BUY" else -fill["qty"])
+        if fill["reason"] in ("flip_exit", "time_exit"):
+            assert before and held == 0
+
+
+def test_position_left_by_a_short_day_is_closed_at_its_last_bar(lake):
+    _seed(lake, last_minutes=70)
+    pick = run_day(DAY, top_k=1)["picks"][0]
+    last = pick["fills"][-1]
+    assert last["reason"] == "eod_exit"
+    assert last["time"] == datetime.combine(DAY, time(10, 24))
+    assert last["fee"] > 0
+
+
+def test_days_and_refusals(lake):
+    assert list_days() == []
+    _seed(lake)
+    assert list_days() == SESSIONS[9:]
+    with pytest.raises(DayRunRefusedError, match="no bars"):
+        run_day(date(2026, 9, 21))
+    with pytest.raises(DayRunRefusedError, match="scan_time"):
+        run_day(DAY, scan_time="10:30", entry_start="10:00")
+
+
+def test_a_late_scan_moves_the_first_entry(lake):
+    _seed(lake)
+    result = run_day(DAY, scan_time="11:00")
+    assert result["entry_start"] == "11:00"
+    times = [f["time"].strftime("%H:%M") for p in result["picks"] for f in p["fills"]]
+    assert times and min(times) > "11:00"
+
+
+def test_route(lake):
+    _seed(lake)
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+
+    assert client.get("/api/ticklab/days").json()["days"][-1] == DAY.isoformat()
+
+    answer = client.post("/api/ticklab/run", json={"day": DAY.isoformat(), "top_k": 1})
+    assert answer.status_code == 200
+    first = answer.json()["picks"][0]["fills"][0]
+    # The chart's convention: epoch seconds of the IST wall clock.
+    stamp = pd.Timestamp(first["time"], unit="s", tz="UTC").tz_convert("Asia/Kolkata")
+    assert stamp.date() == DAY and stamp.strftime("%H:%M") >= "09:50"
+
+    assert client.post("/api/ticklab/run", json={"day": "2026-09-21"}).status_code == 400
+    bad = {"day": DAY.isoformat(), "stop": "tick"}
+    assert client.post("/api/ticklab/run", json=bad).status_code == 422

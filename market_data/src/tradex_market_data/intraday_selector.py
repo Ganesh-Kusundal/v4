@@ -299,6 +299,28 @@ def load_prior_day_stats(
         con.close()
 
 
+def stored_trading_days(lake_root: Path) -> list[date]:
+    """Trading days the lake holds, oldest first.
+
+    shortcut: read from the five symbols with the longest history, so a day none
+    of them has is missed; read every symbol if that ever matters (7.6 s).
+    """
+    symbols = sorted(
+        (lake_root / "ohlcv").glob("symbol=*"),
+        key=lambda p: (-len(list(p.glob("year=*"))), p.name),
+    )[:5]
+    files = [str(f) for s in symbols for f in s.glob("year=*/month=*/*.parquet")]
+    if not files:
+        return []
+    with duckdb.connect(":memory:") as con:
+        rows = con.execute(
+            "SELECT DISTINCT CAST(timestamp AS DATE) AS day "
+            "FROM read_parquet(?, union_by_name=true) ORDER BY day",
+            [files],
+        ).fetchall()
+    return [row[0] for row in rows]
+
+
 def load_intraday_candidates(
     lake_root: Path,
     spec: SelectorSpec,
@@ -489,4 +511,5 @@ __all__ = [
     "load_intraday_candidates",
     "load_prior_day_stats",
     "select_intraday_watchlists",
+    "stored_trading_days",
 ]
