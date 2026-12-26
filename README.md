@@ -29,7 +29,7 @@ kernel; no package may import upward past its declared boundary, enforced by
 | `reactive/` | `tradex_reactive` | RxPY bus |
 | `execution/` | `tradex_execution` | Execution engine, OMS, idempotency, event store |
 | `strategy/` | `tradex_strategy` | Strategy runtime, artifacts, extensions |
-| `replay/` | `tradex_replay` | Backtest engine, walk-forward, Monte Carlo |
+| `replay/` | `tradex_replay` | Backtest engine, synthetic tick replay |
 | `application/` | `tradex_application` | Application command handlers |
 | `market_data/` | `tradex_market_data` | Datalake, parquet storage, history fetch, window loading |
 | `interfaces/` | `tradex_interfaces` | FastAPI/WS routes and the `tradex` CLI |

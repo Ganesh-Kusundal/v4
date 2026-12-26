@@ -360,32 +360,6 @@ class TestFullPipeline:
         finally:
             session.stop()
 
-    def test_optimization_pipeline(self):
-        """Grid search over strategy parameters."""
-        from tradex_replay.optimization import grid_search
-
-        reliance = _eq()
-        candles = [
-            _candle(
-                reliance,
-                100.0 + i * 0.5,
-                datetime(2026, 7, 31, 10, 30 + i, tzinfo=UTC),
-            )
-            for i in range(20)
-        ]
-
-        def run_backtest(params):
-            strategy = BuyAndHoldStrategy(f"bh-{params.get('id', 0)}", reliance)
-            engine = BacktestEngine()
-            return engine.run(strategy, candles)
-
-        result = grid_search(
-            {"id": [1, 2, 3]},
-            run_backtest,
-        )
-        assert result.total_combinations == 3
-        assert result.best is not None
-
 
 # ---------------------------------------------------------------------------
 # Test 9: Reactive bus integration

@@ -34,11 +34,11 @@ Three of those deserve their reasons stated here rather than in a review.
 Sharpes: that weights a 30 bar fold like a 3000 bar one, and the variance of a
 mean is smaller than the variance of the whole, so it comes out *higher*.
 :func:`concatenated_oos_sharpe` is the only way this module computes a Sharpe,
-annualised at the frequency it is handed and at a risk free rate of 0. The
-report itself is written by the research walk-forward entry point
-(``tradex_replay.validation``), never by an HTTP route — a route is a
-presentation surface, and a route that could produce the report could be asked
-for a passing one.
+annualised at the frequency it is handed and at a risk free rate of 0. Nothing
+generates a report today: the walk-forward entry point was removed on
+2026-12-26, and what remains is rehydrating stored ones. An HTTP route must
+never produce one — a route is a presentation surface, and a route that could
+produce the report could be asked for a passing one.
 
 **A round trip is not a fill.** ``oos_round_trips`` is counted by pairing
 entries with the fills that close them, per instrument, and
@@ -208,10 +208,9 @@ class TradeValidationReport:
     profit_factor: float
     #: Drawdown of the concatenated out of sample curve, in percent (negative).
     max_drawdown_pct: float
-    #: ``GridSearchResult.deflated_sharpe``: observed Sharpe minus the expected
-    #: maximum over the trials the search tried.
+    #: Observed Sharpe minus the expected maximum over the trials the search tried.
     deflated_sharpe: float
-    #: ``GridSearchResult.param_stability_share_of_grid``.
+    #: Share of the parameter grid scoring near the best.
     param_stability_share_of_grid: float
     #: Total net P&L of the out of sample segments rerun at
     #: ``COST_STRESS_MULTIPLIER`` times the modelled costs.
@@ -286,18 +285,16 @@ REPORT_FIELD_INFO: Mapping[str, Any] = {
 #: is computed from the verdict or from a field nothing else populates.
 GATING_FIELDS: tuple[str, ...] = tuple(c.field for c in PROMOTION_CRITERIA)
 
-#: Which module produces each gating metric, named in the error a missing one
+#: What each gating metric is computed from, named in the error a missing one
 #: raises. A ``None`` here is the single most likely way a report could be
 #: built with a criterion unevaluated, and it is a ``>= 0.0`` on two of them.
 _METRIC_PRODUCERS: Mapping[str, str] = {
-    "oos_sharpe": (
-        "the concatenated out of sample equity curve (WalkForwardReport.oos_equity_curve)"
-    ),
+    "oos_sharpe": "the concatenated out of sample equity curve",
     "oos_round_trips": "round_trips_from_fills over the out of sample fill records",
     "oos_fills": "oos_fills_in over the out of sample fill records",
-    "oos_span_days": "WalkForwardReport.oos_span_days",
-    "deflated_sharpe": "GridSearchResult.deflated_sharpe (lane 1e)",
-    "param_stability_share_of_grid": "GridSearchResult.param_stability_share_of_grid (lane 1e)",
+    "oos_span_days": "the calendar span of the out of sample bars",
+    "deflated_sharpe": "the best Sharpe deflated by the parameter search's trial count",
+    "param_stability_share_of_grid": "the share of the parameter grid scoring near the best",
     "net_pnl_at_2x_costs": (
         f"a rerun of the out of sample segments at {COST_STRESS_MULTIPLIER:g}x "
         "the modelled costs"

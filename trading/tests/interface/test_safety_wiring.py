@@ -79,11 +79,10 @@ def _unbounded_risk(cfg: AppConfig) -> AppConfig:
 def _rehydrate(kwargs):
     """The composition root's rehydrator, supplied from the test layer.
 
-    AC-13 makes ``tradex_replay.validation`` the single writer of a
-    ``TradeValidationReport`` in production, and
-    ``test_validation_entry_point.py`` fails the build on a second construction
-    site under a production path. A test is not such a site, so the wiring is
-    proven here; the store takes the callable as a parameter for
+    Production constructs a ``TradeValidationReport`` only in
+    ``rehydrate_report``, and ``test_validation_entry_point.py`` fails the build
+    on a second construction site under a production path. A test is not such a site, so
+    the wiring is proven here; the store takes the callable as a parameter for
     exactly this reason.
     """
     return TradeValidationReport(**kwargs)

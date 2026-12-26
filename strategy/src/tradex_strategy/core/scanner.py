@@ -44,9 +44,7 @@ _DEFAULT_MAX_BARS = 30
 # of exactly P bars holds nothing but warmup.  Chained smoothing stages need
 # more than the longest single period (stochastic %K(14) smoothed by %D(3)
 # first emits at bar 16), so the margin covers one smoothing stage on top of
-# the first-value bar.  This is the same quantity the walk-forward warmup
-# carry uses (lane 1d), deliberately: "warm" means the same thing in both
-# places.
+# the first-value bar.
 _WARMUP_MARGIN_BARS = 3
 
 # Longest a finished scan may be reused.  Short enough that the UI's "scan

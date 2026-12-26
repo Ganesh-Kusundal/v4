@@ -362,13 +362,16 @@ None of those names import. A leftover `TRADEX_RULE_SETS` makes `boot()` and
 `tradex serve` refuse to start with one line (`refuse_removed_settings` in
 `config/src/tradex_config/env.py`); unset it. Old data under `<runtime dir>/brain/` is left on
 disk and nothing reads it. The strategy engine, `BacktestEngine`,
-`protective_request`, the square-off and the validation reports stay.
+`protective_request`, the square-off and the validation report store stay.
 
 Two consequences. `tradex serve` wires strategies only in live, from
 `TRADEX_STRATEGY_IDS`; a paper serve now runs no strategy (rule sets were the only
 way it could). And **nothing checks a validation report before a strategy trades
 live**: the rule-set loader was the only caller of `is_promotable`, so the
 promotion status on the trading-status surface is a display, not a gate.
+Walk-forward, optimisation and validation report generation were removed on
+2026-12-26 too: the report store and the status display stay, but nothing writes
+reports, so a strategy without an old stored report reads `not_evaluated`.
 
 
 ---

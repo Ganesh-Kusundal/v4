@@ -9,11 +9,9 @@ and two spellings of the same thing exist.
 
 So this is mechanical rather than editorial: for every module this package
 re-exports, its ``__all__`` must be a subset of the package's, and every name in
-the package's ``__all__`` must actually resolve. ``test_research_validity.py``
-and ``test_validation_report.py`` were edited by two lanes that each added a
-block here without a name either of them owned — which is exactly how
-``GATING_FIELDS``, ``REPORT_FIELDS`` and ``EULER_MASCHERONI`` came to be missing
-while their modules exported them.
+the package's ``__all__`` must actually resolve. Hand-maintained lists drift:
+``GATING_FIELDS`` and ``REPORT_FIELDS`` were once missing here while their
+module exported them.
 """
 
 from __future__ import annotations
@@ -28,7 +26,6 @@ import tradex_analytics
 #: listed here is one where a name in its ``__all__`` that is absent from the
 #: package's is a hole rather than a decision.
 REEXPORTED = (
-    "tradex_analytics.research_validity",
     "tradex_analytics.validation_report",
 )
 

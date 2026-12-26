@@ -17,7 +17,6 @@ from tradex_analytics.reports import sharpe_ratio
 from tradex_domain import OHLC, Candle, Price, Quantity, Timeframe
 from tradex_domain.instruments import Equity
 from tradex_replay.backtest import BacktestEngine
-from tradex_replay.validation import generate_validation_report_by_date
 from tradex_strategy.extensions.strategies.sma_cross import SmaCrossStrategy
 
 _close = partial(pytest.approx, rel=1e-9, abs=1e-12)
@@ -58,23 +57,6 @@ def _run(params, bars):
     return BacktestEngine(initial_capital=Decimal("1000000")).run(strategy, list(bars))
 
 
-def _report(bars, symbols: int):
-    return generate_validation_report_by_date(
-        bars,
-        strategy_id="sma_cross",
-        parameters={},
-        run_fn=_run,
-        optimize_fn=lambda train: {},
-        stress_run_fn=_run,
-        deflated_sharpe=0.0,
-        param_stability_share_of_grid=1.0,
-        train_days=3,
-        test_days=2,
-        purge_bars=2 * symbols,  # the same stamps embargoed either way
-        warmup_bars=21 * symbols,
-    )
-
-
 def test_a_symbol_that_never_trades_does_not_move_the_sharpe():
     alone, pair = _run({}, _ALONE), _run({}, _PAIR)
     assert alone.fills
@@ -88,7 +70,6 @@ def test_a_symbol_that_never_trades_does_not_move_the_sharpe():
     assert pair.sharpe == _close(alone.sharpe)
     assert pair.sortino == _close(alone.sortino)
     assert pair.volatility == _close(alone.volatility)
-    assert _report(_PAIR, 2).oos_sharpe == _close(_report(_ALONE, 1).oos_sharpe)
 
 
 def test_a_single_instrument_sharpe_is_the_per_bar_sharpe_unchanged():

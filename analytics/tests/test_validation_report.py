@@ -270,7 +270,7 @@ def test_a_missing_producer_message_names_where_the_number_comes_from():
     with pytest.raises(ValidationReportError) as excinfo:
         _report(deflated_sharpe=None)
     message = str(excinfo.value)
-    assert "GridSearchResult.deflated_sharpe" in message
+    assert "deflated by the parameter search's trial count" in message
     with pytest.raises(ValidationReportError) as excinfo:
         _report(param_stability_share_of_grid=None)
     assert "param_stability_share_of_grid" in str(excinfo.value)
@@ -375,21 +375,16 @@ def _averages_a_sharpe(source: str) -> bool:
     return False
 
 
-def test_no_module_on_the_report_path_can_average_per_fold_sharpes():
+def test_the_report_module_cannot_average_per_fold_sharpes():
     """The mean of per fold Sharpes is rejected structurally, not by convention.
 
     A reviewer reading ``oos_sharpe`` cannot see whether some other line of the
     report path computed a mean of fold Sharpes instead, so the shape is
-    forbidden in the report module, in the entry point that fills the field, and
-    in the walk-forward aggregation the series comes from: no expression in any
-    of them may divide a Sharpe by a count.  This is the "visibly rejected"
+    forbidden in the report module: no expression in it may divide a Sharpe by
+    a count.  This is the "visibly rejected"
     requirement — the shortcut is not merely unused, it is a build failure.
     """
-    from tradex_replay import validation, walk_forward
-
-    for module in (vr, validation, walk_forward):
-        source = inspect.getsource(module)
-        assert not _averages_a_sharpe(source), module.__name__
+    assert not _averages_a_sharpe(inspect.getsource(vr))
 
 
 def test_the_rejection_guard_is_not_vacuous():
