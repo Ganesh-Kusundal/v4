@@ -67,30 +67,6 @@ describe("RunDetail page", () => {
     expect(screen.getByText("RUN 20260811_110751_32_d951c8")).toHaveClass("text-[10px]");
   });
 
-  it("renders the derived strategy name in the active UI language", async () => {
-    const i18n = (await import("@/i18n")).default;
-    apiMock.getRun.mockResolvedValue({
-      status: "success",
-      run_id: "zh-run",
-      prompt: "回测 000001.SZ 在 2024 年的 20/50 日均线交叉策略。",
-      chart_symbols: ["000001.SZ"],
-    });
-    const previous = i18n.language;
-    await act(async () => {
-      await i18n.changeLanguage("zh-CN");
-    });
-    try {
-      renderRunDetail("/runs/zh-run?view=dashboard");
-      expect(
-        await screen.findByRole("heading", { name: "000001.SZ · 20/50 日均线交叉策略" })
-      ).toBeInTheDocument();
-    } finally {
-      await act(async () => {
-        await i18n.changeLanguage(previous);
-      });
-    }
-  });
-
   it("opens the research dashboard when requested by the terminal report URL", async () => {
     apiMock.getRun.mockResolvedValue({ status: "success", run_id: "terminal-run", prompt: "MA strategy" });
 

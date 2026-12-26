@@ -1,4 +1,3 @@
-import i18n from "@/i18n";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Mock } from "vitest";
@@ -89,20 +88,11 @@ describe("PositionsTab", () => {
     }) as typeof echarts.init);
   });
 
-  afterEach(async () => {
+  afterEach(() => {
     cleanup();
-    await i18n.changeLanguage("en");
   });
 
-  it.each([
-    ["en", "Taiwan Equities"], ["zh-CN", "台湾股票"],
-    ["ja", "台湾株"], ["ko", "대만 주식"],
-    ["ar", "الأسهم التايوانية"], ["fa", "سهام تایوان"],
-    ["es", "Acciones de Taiwán"], ["de", "Taiwanesische Aktien"],
-    ["pt-BR", "Ações de Taiwan"], ["id", "Saham Taiwan"],
-    ["tr", "Tayvan Hisseleri"],
-  ])("renders both Taiwan venues with the translated chart labels in %s", async (language, label) => {
-    await i18n.changeLanguage(language);
+  it("renders both Taiwan venues with the translated chart labels", async () => {
     render(<PositionsTab run={makeRun([
       { timestamp: "2024-01-01", "2330.TW": "0.6", "6488.TWO": "0.4" },
     ])} />);
@@ -114,8 +104,8 @@ describe("PositionsTab", () => {
           .flatMap((series: { data: Array<{ name: string; assetClassLabel: string }> }) => series.data),
       ));
       expect(slices).toEqual(expect.arrayContaining([
-        expect.objectContaining({ name: "2330.TW", assetClassLabel: label }),
-        expect.objectContaining({ name: "6488.TWO", assetClassLabel: label }),
+        expect.objectContaining({ name: "2330.TW", assetClassLabel: "Taiwan Equities" }),
+        expect.objectContaining({ name: "6488.TWO", assetClassLabel: "Taiwan Equities" }),
       ]));
     });
   });

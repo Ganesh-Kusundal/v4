@@ -28,7 +28,6 @@ vi.mock("react-i18next", () => ({
       "layout.delete": "Delete",
       "layout.expand": "Expand",
       "layout.home": "Home",
-      "layout.language": "Language",
       "layout.light": "Light",
       "layout.mainNavigation": "Main navigation",
       "layout.newChat": "New Chat",
@@ -169,14 +168,6 @@ describe("Layout accessibility", () => {
     expect(() => renderLayout()).not.toThrow();
   });
 
-  it("uses button disclosure semantics for the language switcher", () => {
-    renderLayout();
-
-    const languageButton = screen.getByRole("button", { name: "Language" });
-    expect(languageButton).toHaveAttribute("aria-expanded", "false");
-    expect(languageButton).not.toHaveAttribute("aria-haspopup");
-  });
-
   it("synchronizes the sidebar preference from another tab", () => {
     window.localStorage.setItem("qa-sidebar", "expanded");
     renderLayout();
@@ -292,12 +283,11 @@ describe("Layout accessibility", () => {
     expect(screen.getByText(sessions[0].title)).toBeInTheDocument();
   });
 
-  it("keeps history, new chat and language reachable with a collapsed sidebar", async () => {
+  it("keeps history and new chat reachable with a collapsed sidebar", async () => {
     window.localStorage.setItem("qa-sidebar", "collapsed");
     renderLayout();
     const trigger = screen.getByRole("button", { name: "Sessions" });
     expect(screen.queryByRole("link", { name: "New Chat" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Language" })).toBeInTheDocument();
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     expect(await screen.findByText(sessions[0].title)).toBeInTheDocument();

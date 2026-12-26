@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { MemoryRouter } from "react-router";
 import { beforeEach, expect, it, vi } from "vitest";
 import { api, type InstrumentMatch, type MarketOverviewResponse, type PortfolioSnapshot, type SafetyStatus } from "@/lib/api";
-import i18n from "@/i18n";
-import de from "@/i18n/locales/de.json";
+import "@/i18n";
+import en from "@/i18n/locales/en.json";
 import { WorkspaceTopBar } from "../WorkspaceTopBar";
 
 type Props = Parameters<typeof WorkspaceTopBar>[0];
@@ -77,17 +77,12 @@ it("shows 'Orders allowed', and '! Orders blocked' with the reason in words and 
   expect(screen.getByRole("link", { name: "Change this on Trading status" })).toHaveAttribute("href", "/runtime");
 });
 
-it("says why orders are blocked in the reader's language, and shows a reason it does not know as it came", async () => {
+it("says why orders are blocked in words, and shows a reason it does not know as it came", async () => {
   getSafety.mockResolvedValue(safety({ orders_allowed: false, orders_allowed_reason: "live_orders_disarmed" }));
-  await i18n.changeLanguage("de");
-  try {
-    const first = render(bar());
-    fireEvent.click(await screen.findByRole("button", { name: "! Orders gesperrt" }));
-    expect(screen.getByText(`Orders gesperrt: ${de.workspace.blockedReasons.live_orders_disarmed}`)).toBeInTheDocument();
-    first.unmount();
-  } finally {
-    await i18n.changeLanguage("en");
-  }
+  const first = render(bar());
+  fireEvent.click(await screen.findByRole("button", { name: "! Orders blocked" }));
+  expect(screen.getByText(`Orders blocked: ${en.workspace.blockedReasons.live_orders_disarmed}`)).toBeInTheDocument();
+  first.unmount();
 
   getSafety.mockResolvedValue(safety({ orders_allowed: false, orders_allowed_reason: "margin_call" }));
   render(bar());
