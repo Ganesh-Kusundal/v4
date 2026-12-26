@@ -17,9 +17,10 @@ Paths compared in ``test_four_modes_produce_identical_fills_with_brackets_and_wa
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -57,7 +58,9 @@ from tradex_replay.drivers import ReplayRun
 from tradex_runtime import startup
 from tradex_strategy.core.sizing import PositionSizer
 from tradex_strategy.extensions.strategies.bracket_breakout import BracketBreakoutStrategy
+from tradex_strategy.extensions.strategies.halftrend_momentum import HalfTrendMomentumStrategy
 from trading.tests.risk_support import permissive_risk
+from trading.tests.wave_tape import wave_sessions
 
 _INSTRUMENT = Equity.of(ExchangeId.NSE, "RELIANCE")
 _STRATEGY_ID = "bracket_breakout:RELIANCE"
@@ -131,6 +134,10 @@ def _build_bracket_tape() -> _TapeWithWarmup:
     return _TapeWithWarmup(bars, warmup_count=_WARMUP_BARS)
 
 
+def _bracket_strategy(strategy_id: str = _STRATEGY_ID) -> Any:
+    return BracketBreakoutStrategy(strategy_id=strategy_id, instrument=_INSTRUMENT)
+
+
 FillTuple = tuple[datetime, str, str, Decimal, Decimal, str | None]
 
 
@@ -166,8 +173,8 @@ def _positions_snapshot(positions: list[Any]) -> tuple[tuple[str, Decimal, Decim
     return tuple(sorted(rows, key=lambda r: r[0]))
 
 
-def _run_backtest(tape: _TapeWithWarmup) -> _ModeOutcome:
-    strategy = BracketBreakoutStrategy(strategy_id=_STRATEGY_ID, instrument=_INSTRUMENT)
+def _run_backtest(tape: _TapeWithWarmup, make: Any = _bracket_strategy) -> _ModeOutcome:
+    strategy = make()
     result = BacktestEngine(
         fee_calculator=FeeCalculator(),
         initial_capital=_INITIAL_CAPITAL,
@@ -195,7 +202,7 @@ def _run_backtest(tape: _TapeWithWarmup) -> _ModeOutcome:
     return _ModeOutcome(fills=fills, positions=positions, cash=cash)
 
 
-def _make_replay_pipeline(strategy_id: str = _STRATEGY_ID):
+def _make_replay_pipeline(strategy_id: str = _STRATEGY_ID, make: Any = _bracket_strategy):
     clock = SimClock()
     limits = RiskLimits(
         max_order_value=UNBOUNDED,
@@ -213,7 +220,7 @@ def _make_replay_pipeline(strategy_id: str = _STRATEGY_ID):
         sizing={},
         fill_model="simulated",
     )
-    strategy = BracketBreakoutStrategy(strategy_id=strategy_id, instrument=_INSTRUMENT)
+    strategy = make(strategy_id)
     ledger: list[Any] = []
     sizer = PositionSizer(
         max_order_value=_MAX_ORDER_VALUE,
@@ -309,7 +316,9 @@ def _drive_session_tape(
             on_bar(candle)
 
 
-def _run_paper_boot(tmp_path: Path, tape: _TapeWithWarmup, fill_path: str) -> _ModeOutcome:
+def _run_paper_boot(
+    tmp_path: Path, tape: _TapeWithWarmup, fill_path: str, make: Any = _bracket_strategy
+) -> _ModeOutcome:
     db_path = tmp_path / f"paper-{fill_path}.db"
     current_time = [tape[0].timestamp]
     cfg = AppConfig(
@@ -338,8 +347,7 @@ def _run_paper_boot(tmp_path: Path, tape: _TapeWithWarmup, fill_path: str) -> _M
     fills: list[Any] = []
     session.bus.of_type(OrderFilled).subscribe(lambda ev: fills.append(ev.fill))
     try:
-        strategy = BracketBreakoutStrategy(strategy_id=_STRATEGY_ID, instrument=_INSTRUMENT)
-        session.pipeline.register_strategy(strategy)
+        session.pipeline.register_strategy(make())
         _drive_session_tape(session, tape, current_time, warmup=True)
         positions = _positions_snapshot(session.engine.cache.all_positions())
         cash = session.engine.cash_snapshot().cash
@@ -509,7 +517,9 @@ class _DeterministicLiveBroker:
         self._open_brackets = remaining
 
 
-def _run_live_boot(tmp_path: Path, tape: _TapeWithWarmup, monkeypatch: Any) -> _ModeOutcome:
+def _run_live_boot(
+    tmp_path: Path, tape: _TapeWithWarmup, monkeypatch: Any, strategy_id: str = "bracket_breakout"
+) -> _ModeOutcome:
     db_path = tmp_path / "live.db"
     current_time = [tape[0].timestamp]
     stream = _DeterministicOrderStream()
@@ -524,7 +534,7 @@ def _run_live_boot(tmp_path: Path, tape: _TapeWithWarmup, monkeypatch: Any) -> _
         execution=ExecutionConfig(
             fees_enabled=True,
             fill_reference="next_open",
-            strategy_ids=("bracket_breakout",),
+            strategy_ids=(strategy_id,),
         ),
         feed_instruments=(_INSTRUMENT,),
     )
@@ -627,6 +637,57 @@ def test_four_modes_produce_identical_fills_with_brackets_and_warmup(
         assert abs(outcome.cash - bt.cash) <= Decimal("1e-9"), (
             f"{name} cash diverged from backtest: {outcome.cash} vs {bt.cash}"
         )
+
+
+def _halftrend_strategy(strategy_id: str = "halftrend_momentum:RELIANCE") -> Any:
+    return HalfTrendMomentumStrategy(strategy_id=strategy_id, instrument=_INSTRUMENT)
+
+
+def test_halftrend_momentum_fills_identically_in_every_mode(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """Long, short and reversal, sized from an explicit quantity, with no bracket."""
+    candles = [
+        replace(c, timestamp=c.timestamp.replace(tzinfo=_IST).astimezone(UTC))
+        for c in wave_sessions(_INSTRUMENT, days=3)
+    ]
+    tape = _TapeWithWarmup(candles, warmup_count=2 * 375)
+
+    bt = _run_backtest(tape, _halftrend_strategy)
+    assert {f[2] for f in bt.fills} == {"BUY", "SELL"}
+    assert len(bt.fills) >= 6, f"the tape barely trades: {bt.fills}"
+    assert bt.positions == ()
+
+    replay = ReplayRun(
+        "parity-replay",
+        pipeline_factory=partial(
+            _make_replay_pipeline, "halftrend_momentum:RELIANCE", _halftrend_strategy
+        ),
+        events=tape,
+    )
+    try:
+        replay.play()
+        replay_fills = tuple(
+            _fill_tuple(f)
+            for f in sorted(replay.pipeline.recorded_fill_objects, key=lambda f: f.timestamp)
+        )
+    finally:
+        replay.pipeline.close()
+
+    runs = {
+        "replay": replay_fills,
+        "paper_slippage_model": _run_paper_boot(
+            tmp_path, tape, SLIPPAGE_MODEL, _halftrend_strategy
+        ).fills,
+        "paper_book_matching": _run_paper_boot(
+            tmp_path, tape, BOOK_MATCHING, _halftrend_strategy
+        ).fills,
+        "live_mock_broker": _run_live_boot(
+            tmp_path, tape, monkeypatch, "halftrend_momentum"
+        ).fills,
+    }
+    for name, fills in runs.items():
+        assert fills == bt.fills, f"{name} fills diverged:\n  {name}={fills}\n  bt={bt.fills}"
 
 
 def test_paper_restart_preserves_open_bracket_parity_with_backtest(tmp_path: Path) -> None:
