@@ -1,4 +1,4 @@
-import { Activity, BarChart3, BookOpen, Bot, BrainCircuit, CandlestickChart, FileText, LayoutDashboard, PanelsTopLeft, Settings, SlidersHorizontal, Target, WalletCards, type LucideIcon } from "lucide-react";
+import { Activity, BarChart3, BookOpen, Bot, CandlestickChart, FileText, LayoutDashboard, PanelsTopLeft, Settings, SlidersHorizontal, Target, WalletCards, type LucideIcon } from "lucide-react";
 
 export type NavigationItemId =
   | "workspace"
@@ -9,7 +9,6 @@ export type NavigationItemId =
   | "portfolio"
   | "intradayEdge"
   | "backtestingLab"
-  | "brainLab"
   | "optionsLab"
   | "correlation"
   | "runtime"
@@ -44,7 +43,6 @@ export const NAVIGATION_GROUPS: readonly NavigationGroupDef[] = [
     items: [
       { id: "intradayEdge", to: "/intraday-edge", icon: Target },
       { id: "backtestingLab", to: "/backtesting-lab", icon: SlidersHorizontal },
-      { id: "brainLab", to: "/brain-lab", icon: BrainCircuit },
       { id: "optionsLab", to: "/options", icon: CandlestickChart },
       { id: "correlation", to: "/correlation", icon: BarChart3 },
     ],
