@@ -221,13 +221,15 @@ def test_warmup_bars_pads_with_none() -> None:
     engine = AnalyticsEngine(warmup_bars=5)
     result = engine.indicator(series, "sma", period=10)
 
-    # sma(period=10) → 9 Nones + 21 values; padded = 5 Nones + 21 values = 26
-    # Result has 26 candles; first 5 retain original close values (None-padded)
-    # Original candles[4..8] have closes 106..110
-    assert len(result.candles) == 26
-    for i in range(5):
-        expected_close = Decimal(str(102 + 4 + i))  # candles[4+i].close
-        assert result.candles[i].ohlc.close.value == expected_close
+    # sma(period=10) → 9 Nones + 21 values; warmup pads positionally, so the
+    # result keeps every input candle (30). Candles 0..8 (warmup Nones plus
+    # sma's own leading Nones) retain original closes 102..110; the first
+    # computed SMA lands on candle 9 with no shift.
+    assert len(result.candles) == len(series.candles)
+    for i in range(9):
+        assert result.candles[i].ohlc.close.value == Decimal(str(102 + i))
+    assert result.candles[9].ohlc.close.value == Decimal("106.5")  # mean(102..111)
+    assert result.candles[29].ohlc.close.value == Decimal("126.5")  # mean(122..131)
 
 
 def test_warmup_bars_zero_no_padding() -> None:
