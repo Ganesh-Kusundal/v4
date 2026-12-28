@@ -61,7 +61,6 @@
     }
   },
   "layout": {
-    "backToApp": "Back to Vibe-Trading",
     "home": "Home",
     "agent": "Research assistant",
     "runtime": "Trading status",
@@ -1843,58 +1842,6 @@
       "LIQUIDITY": "Liquidity",
       "SIZE": "Size",
       "LEVERAGE": "Leverage"
-    }
-  },
-  "orderFlow": {
-    "title": "Order Flow",
-    "subtitle": "Order book depth and trades over time. All times are IST.",
-    "instrument": "Instrument",
-    "demoData": "Demo data",
-    "demoLabel": "Demo data, not the market",
-    "start": "Start",
-    "stop": "Stop",
-    "status": "Feed status",
-    "statuses": {
-      "waiting": "waiting",
-      "live": "live",
-      "stale": "stale",
-      "demo": "demo"
-    },
-    "requestFailed": "Request failed",
-    "empty": "Press Start to watch an instrument.",
-    "chart": "Order flow chart",
-    "cvd": "Cumulative volume delta (CVD)",
-    "settings": "Chart settings",
-    "window": "History",
-    "minutes": "{{n}} min",
-    "intensity": "Intensity",
-    "gamma": "Gamma",
-    "minTrade": "Smallest trade drawn",
-    "largeTrade": "Large trade from",
-    "toggles": {
-      "heatmap": "Heatmap",
-      "bubbles": "Trade bubbles",
-      "vwap": "VWAP",
-      "profile": "Volume profile",
-      "walls": "Walls",
-      "cvd": "CVD"
-    },
-    "stats": "Last 60 seconds",
-    "tradesPerS": "Trades per second",
-    "avgTrade": "Average trade",
-    "buy60": "Buys 60 s",
-    "sell60": "Sells 60 s",
-    "delta60": "Delta 60 s",
-    "ladder": "Depth ladder",
-    "spread": "Spread: {{low}} to {{high}}",
-    "tape": "Time and sales",
-    "time": "Time",
-    "side": "Side",
-    "price": "Price",
-    "size": "Size",
-    "sides": {
-      "buy": "Buy",
-      "sell": "Sell"
     }
   },
   "tickLab": {

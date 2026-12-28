@@ -2,7 +2,6 @@ import { Suspense, lazy, type ComponentType } from "react";
 import { createBrowserRouter } from "react-router";
 import { RouteErrorBoundary } from "@/components/common/RouteErrorBoundary";
 import { Layout } from "@/components/layout/Layout";
-import { StandaloneLayout } from "@/components/layout/StandaloneLayout";
 
 const CHUNK_RELOAD_KEY = "vt-chunk-reload-path";
 
@@ -106,9 +105,11 @@ const TickLab = lazyWithRetry(() =>
   import("@/pages/TickLab").then((m) => ({ default: m.TickLab })),
 );
 
-const OrderFlow = lazyWithRetry(() =>
-  import("@/pages/OrderFlow").then((m) => ({ default: m.OrderFlow })),
-);
+/** Order Flow is a separate app (public/orderflow); the menu entry leaves this one. */
+function OrderFlowRedirect() {
+  window.location.replace("/orderflow/index.html");
+  return null;
+}
 
 const Workspace = lazyWithRetry(() =>
   import("@/pages/Workspace").then((m) => ({ default: m.Workspace })),
@@ -148,6 +149,7 @@ export const router = createBrowserRouter([
           { path: "/research-artifacts", element: wrap(ResearchArtifacts) },
           { path: "/backtesting-lab", element: wrap(BacktestingLab) },
           { path: "/tick-lab", element: wrap(TickLab) },
+          { path: "/order-flow", element: <OrderFlowRedirect /> },
           { path: "/intraday-edge", element: wrap(IntradayEdge) },
           { path: "/portfolio", element: wrap(Portfolio) },
           { path: "/settings", element: wrap(Settings) },
@@ -158,11 +160,5 @@ export const router = createBrowserRouter([
         ],
       },
     ],
-  },
-  {
-    // Its own full page, outside the sidebar shell; the menu links here.
-    element: <StandaloneLayout />,
-    errorElement: <RouteErrorBoundary />,
-    children: [{ path: "/order-flow", element: wrap(OrderFlow) }],
   },
 ]);
