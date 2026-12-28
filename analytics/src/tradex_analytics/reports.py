@@ -547,6 +547,13 @@ def tearsheet(returns: Sequence[float] | None = None) -> dict[str, Any]:
     -------
     dict[str, Any]
         Performance metrics dictionary.
+
+    Notes
+    -----
+    ``calmar_ratio`` returns ``None`` for series under 30 days or with zero
+    drawdown; the tearsheet maps that ``None`` to ``0.0`` (matching
+    ``BacktestResult.calmar``). The CAGR horizon is ``len(returns)`` bars —
+    bars treated as days.
     """
     if returns is None or len(returns) == 0:
         return {
