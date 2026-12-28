@@ -287,6 +287,9 @@ async def _lifespan(app: FastAPI):  # noqa: ANN201 - Starlette lifespan signatur
                 ticklab_paper.stop()
             except Exception:  # noqa: BLE001 - teardown must not mask shutdown
                 log.error("tick lab paper teardown failed", exc_info=True)
+        orderflow = getattr(app.state, "orderflow", None)
+        if orderflow is not None:
+            orderflow.stop()
 
 
 def _request_correlation_id(request: Request) -> str:
@@ -734,12 +737,14 @@ def create_app(
     app.include_router(restrictions_router)
     from tradex_interfaces.routes.lake_query import router as lake_query_router
     from tradex_interfaces.routes.lake_simulator import router as lake_simulator_router
+    from tradex_interfaces.routes.orderflow import router as orderflow_router
     from tradex_interfaces.routes.safety import router as safety_router
     from tradex_interfaces.routes.ticklab import router as ticklab_router
 
     app.include_router(lake_query_router)
     app.include_router(lake_simulator_router)
     app.include_router(ticklab_router)
+    app.include_router(orderflow_router)
     app.include_router(safety_router)
 
     # -- Wave 4a routes (W4A T5/T7/T8; INT registration at merge) --------------

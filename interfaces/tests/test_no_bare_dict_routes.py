@@ -44,6 +44,7 @@ ROUTE_FILES = [
     "market_data.py",
     "market_overview.py",
     "options.py",
+    "orderflow.py",
     "orders.py",
     "portfolio.py",
     "research.py",

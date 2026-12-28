@@ -1428,6 +1428,108 @@ class TickLabDaysResponse(_Strict):
     days: list[date]
 
 
+class OrderFlowUnwatchRequest(_Strict):
+    """``POST /api/orderflow/unwatch`` body, e.g. ``{"instrument": "NSE:RELIANCE"}``."""
+
+    instrument: str = Field(max_length=64)
+
+
+class OrderFlowWatchRequest(OrderFlowUnwatchRequest):
+    """``POST /api/orderflow/watch`` body; ``demo`` is a made-up market, at any hour."""
+
+    demo: bool = Field(default=False, json_schema_extra=_not_required)
+
+
+class OrderFlowWatched(_Strict):
+    instrument: str
+    demo: bool
+
+
+class OrderFlowWatchResponse(_Strict):
+    """Everything watched after a watch or unwatch; at most three at once."""
+
+    watching: list[OrderFlowWatched]
+
+
+class OrderFlowColumn(_Strict):
+    """One second; ``bids`` and ``asks`` are ``[price, size]`` rows, best first.
+
+    The book is the one at the end of that second. Prices are null before the first
+    quote. ``vwap`` and ``cvd`` count from the start of the watch.
+    """
+
+    t: int
+    last: float | None
+    best_bid: float | None
+    best_ask: float | None
+    vwap: float | None
+    cvd: float
+    vol: float
+    bids: list[list[float]]
+    asks: list[list[float]]
+
+
+class OrderFlowTrade(_Strict):
+    """A trade inferred from the growth of the day's volume between two quotes."""
+
+    seq: int
+    t: float
+    price: float
+    size: float
+    side: Literal["buy", "sell"]
+
+
+class OrderFlowLadder(_Strict):
+    """The book now, as ``[price, size]`` rows, best first."""
+
+    bids: list[list[float]]
+    asks: list[list[float]]
+
+
+class OrderFlowWall(_Strict):
+    """A resting level far larger than the others, ``age_s`` seconds old."""
+
+    price: float
+    side: Literal["bid", "ask"]
+    size: float
+    age_s: float
+
+
+class OrderFlowStats(_Strict):
+    """Over the last 60 seconds."""
+
+    trades_per_s: float
+    avg_trade: float
+    buy_60s: float
+    sell_60s: float
+    delta_60s: float
+
+
+class OrderFlowSnapshot(_Strict):
+    """``GET /api/orderflow/{instrument}`` body; every ``t`` is in epoch seconds.
+
+    ``columns`` start at ``since_t``, so the second still forming is sent again;
+    ``trades`` are those after ``since_trade``. ``profile`` rows are
+    ``[price, buy size, sell size]`` since the start of the watch, lowest price
+    first, and ``poc`` is the price that traded most. A new watch starts ``seq`` at 1.
+    """
+
+    instrument: str
+    demo: bool
+    status: Literal["waiting", "live", "stale"]
+    message: str
+    tick_size: float
+    depth_levels: int
+    last_quote_age_s: float | None
+    columns: list[OrderFlowColumn]
+    trades: list[OrderFlowTrade]
+    ladder: OrderFlowLadder
+    profile: list[list[float]]
+    poc: float | None
+    walls: list[OrderFlowWall]
+    stats: OrderFlowStats
+
+
 class WSSubscribeRequest(_Strict):
     """``{type: "subscribe", instruments: [...], depth: str, snapshot?: bool}``"""
 

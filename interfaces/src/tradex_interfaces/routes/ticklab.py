@@ -16,12 +16,11 @@ from tradex_interfaces.contracts import (
     TickLabRunResponse,
 )
 from tradex_interfaces.routes.chart import _ist_to_utc_seconds
-from tradex_interfaces.routes.deps import data_broker
+from tradex_interfaces.routes.deps import live_feed_registry
 
 router = APIRouter(prefix="/api/ticklab", tags=["ticklab"])
 
 _PAPER_LOCK = threading.Lock()
-_NO_FEED = "this server has no live market feed; serve with --data dhan or --data upstox"
 
 
 @router.get("/days", response_model=TickLabDaysResponse)
@@ -60,15 +59,11 @@ def ticklab_paper(request: Request) -> Any:
 @router.post("/paper/start", response_model=TickLabPaperState)
 def ticklab_paper_start(body: TickLabPaperStartRequest, request: Request) -> Any:
     """Trade today's picks on live quotes and simulated fills; no order leaves the server."""
-    from tradex_brokers import PaperBroker
     from tradex_runtime.ticklab_day import DayRunRefusedError
     from tradex_runtime.ticklab_paper import PaperRefusedError, TickLabPaperSession
 
     state = request.app.state
-    registry = getattr(state, "feed_registry", None)
-    # A paper server without --data has a feed too, but no quotes ever arrive on it.
-    if registry is None or isinstance(data_broker(state.session), PaperBroker):
-        raise HTTPException(status_code=409, detail=_NO_FEED)
+    registry = live_feed_registry(request)
     with _PAPER_LOCK:
         session = getattr(state, "ticklab_paper", None)
         if session is None:
