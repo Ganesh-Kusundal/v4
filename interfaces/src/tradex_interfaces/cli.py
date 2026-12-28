@@ -292,9 +292,13 @@ def run_cli(argv: list[str] | None = None, runtime: Any | None = None) -> int:
         print(json.dumps({"results": []}, indent=2))
         return 0
 
-    if args.command in ("positions", "account", "orders", "watch"):
+    if args.command in ("positions", "account", "orders"):
+        # M8: these read the runtime main() bound, exactly as cmd_serve
+        # receives it — never a second, empty paper session.
         if hasattr(args, "func"):
-            return args.func(args)
+            return args.func(args, runtime)
+    if args.command == "watch" and hasattr(args, "func"):
+        return args.func(args)
 
     parser.print_help(sys.stderr)
     return 2
@@ -379,12 +383,31 @@ def main(argv: list[str] | None = None) -> int:
         session.stop()
 
 
-def cmd_positions(args: Any) -> int:
-    """List all positions with P&L."""
+def _session_of(runtime: Any) -> tuple[Any, bool]:
+    """The session the quote commands read: the bound runtime's, else a fresh
+    paper one. Returns ``(session, owns_session)`` — a session this call
+    booted is the only one the caller may ``stop()`` (M8: ``main`` boots one
+    runtime for every command, and the quote commands must read it rather
+    than boot a second, empty paper book).
+    """
+    session = getattr(runtime, "session", None)
+    if session is not None:
+        return session, False
     from tradex_runtime.session import TradingSession
 
-    session = TradingSession.paper()
-    session.start()
+    fresh = TradingSession.paper()
+    fresh.start()
+    return fresh, True
+
+
+def cmd_positions(args: Any, runtime: Any = None) -> int:
+    """List all positions with unrealized P&L.
+
+    Reads the bound runtime's session when one is passed (``main`` always
+    binds one); only a missing runtime boots a fresh paper session, and only
+    that session is stopped on the way out.
+    """
+    session, owns_session = _session_of(runtime)
     try:
         engine = session.engine
         assert engine is not None  # paper() always constructs the engine
@@ -394,8 +417,11 @@ def cmd_positions(args: Any) -> int:
             print("No positions")
             return 0
 
-        print(f"{'Symbol':<20} {'Qty':>10} {'Avg Price':>12} {'LTP':>12} {'P&L':>12}")
-        print("-" * 70)
+        print(
+            f"{'Symbol':<20} {'Qty':>10} {'Avg Price':>12} {'LTP':>12} "
+            f"{'Unrealized P&L':>16}"
+        )
+        print("-" * 74)
 
         for pos in positions:
             iid = pos.instrument.instrument_id
@@ -404,20 +430,25 @@ def cmd_positions(args: Any) -> int:
             avg_price = str(pos.avg_price.value)
             # LTP would come from market service in real usage
             ltp = "N/A"
-            pnl = str(pos.market_value)
-            print(f"{symbol:<20} {qty:>10} {avg_price:>12} {ltp:>12} {pnl:>12}")
+            # Unrealized P&L (Position.unrealized_pnl), never market_value:
+            # market_value is quantity × avg price — cost basis, not P&L (M8).
+            pnl_money = getattr(pos, "unrealized_pnl", None)
+            pnl = (
+                str(getattr(pnl_money, "amount", pnl_money))
+                if pnl_money is not None
+                else "N/A"
+            )
+            print(f"{symbol:<20} {qty:>10} {avg_price:>12} {ltp:>12} {pnl:>16}")
 
         return 0
     finally:
-        session.stop()
+        if owns_session:
+            session.stop()
 
 
-def cmd_account(args: Any) -> int:
+def cmd_account(args: Any, runtime: Any = None) -> int:
     """Show account balance and margin."""
-    from tradex_runtime.session import TradingSession
-
-    session = TradingSession.paper()
-    session.start()
+    session, owns_session = _session_of(runtime)
     try:
         account = session.broker.get_account()
 
@@ -426,15 +457,13 @@ def cmd_account(args: Any) -> int:
 
         return 0
     finally:
-        session.stop()
+        if owns_session:
+            session.stop()
 
 
-def cmd_orders(args: Any) -> int:
+def cmd_orders(args: Any, runtime: Any = None) -> int:
     """List open orders."""
-    from tradex_runtime.session import TradingSession
-
-    session = TradingSession.paper()
-    session.start()
+    session, owns_session = _session_of(runtime)
     try:
         engine = session.engine
         assert engine is not None  # paper() always constructs the engine
@@ -458,7 +487,8 @@ def cmd_orders(args: Any) -> int:
 
         return 0
     finally:
-        session.stop()
+        if owns_session:
+            session.stop()
 
 
 def cmd_serve(args: Any, runtime: Any = None) -> int:
