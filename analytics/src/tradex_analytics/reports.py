@@ -575,19 +575,12 @@ def tearsheet(returns: Sequence[float] | None = None) -> dict[str, Any]:
     var_r = sum((r - mean_r) ** 2 for r in ret_list) / max(len(ret_list) - 1, 1)
     vol = math.sqrt(var_r * TRADING_DAYS_PER_YEAR)
 
-    downside = [r for r in ret_list if r < 0]
-    if downside:
-        downside_var = sum(r**2 for r in downside) / len(downside)
-        downside_dev = math.sqrt(downside_var * TRADING_DAYS_PER_YEAR)
-        sortino = (
-            (mean_r * TRADING_DAYS_PER_YEAR) / downside_dev
-            if downside_dev > 0
-            else 0
-        )
-    else:
-        sortino = 0.0
+    # Canonical ratios — one definition each, so the tearsheet cannot drift
+    # from the standalone Sortino/Calmar a caller computes for the same series.
+    sortino = sortino_ratio(ret_list)
 
-    calmar = (mean_r * TRADING_DAYS_PER_YEAR) / abs(md) if md != 0 else 0.0
+    calmar_value = calmar_ratio(cagr(tr, len(ret_list)), md)
+    calmar = 0.0 if calmar_value is None else calmar_value
 
     wins = sum(1 for r in ret_list if r > 0)
     win_rate = wins / len(ret_list) if ret_list else 0.0

@@ -346,11 +346,12 @@ class TestFullPipeline:
 
             # 4. Check analytics
             from tradex_analytics.engine import AnalyticsEngine
+            from tradex_analytics.reports import tearsheet
 
             analytics = AnalyticsEngine()
             # Use trade returns
             returns = [0.01, -0.005, 0.02, 0.01, -0.01]
-            sheet = analytics.tearsheet(returns)
+            sheet = tearsheet(returns)
             assert "total_return" in sheet
             assert "sharpe_ratio" in sheet
             assert sheet["num_trades"] == 5

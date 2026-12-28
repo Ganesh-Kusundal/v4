@@ -2,27 +2,22 @@
 
 from __future__ import annotations
 
+from tradex_analytics.reports import tearsheet
+
 
 class TestTearsheet:
-    def _engine(self):
-        from tradex_analytics.engine import AnalyticsEngine
-        return AnalyticsEngine()
-
     def test_tearsheet_empty_returns(self):
-        eng = self._engine()
-        result = eng.tearsheet([])
+        result = tearsheet([])
         assert result["total_return"] == 0.0
         assert result["num_trades"] == 0
 
     def test_tearsheet_none_returns(self):
-        eng = self._engine()
-        result = eng.tearsheet(None)
+        result = tearsheet(None)
         assert result["total_return"] == 0.0
 
     def test_tearsheet_with_returns(self):
-        eng = self._engine()
         returns = [0.01, -0.005, 0.02, 0.01, -0.01]
-        result = eng.tearsheet(returns)
+        result = tearsheet(returns)
         assert "total_return" in result
         assert "sharpe_ratio" in result
         assert "max_drawdown" in result
@@ -34,22 +29,19 @@ class TestTearsheet:
         assert result["num_trades"] == 5
 
     def test_tearsheet_win_rate(self):
-        eng = self._engine()
         returns = [0.01, 0.02, -0.01, 0.03]  # 3 wins, 1 loss
-        result = eng.tearsheet(returns)
+        result = tearsheet(returns)
         assert result["win_rate"] == 0.75  # 3/4
 
     def test_tearsheet_all_wins(self):
-        eng = self._engine()
         returns = [0.01, 0.02, 0.03]
-        result = eng.tearsheet(returns)
+        result = tearsheet(returns)
         assert result["win_rate"] == 1.0
         assert result["profit_factor"] == float("inf")
 
     def test_tearsheet_all_losses(self):
-        eng = self._engine()
         returns = [-0.01, -0.02, -0.03]
-        result = eng.tearsheet(returns)
+        result = tearsheet(returns)
         assert result["win_rate"] == 0.0
 
 
