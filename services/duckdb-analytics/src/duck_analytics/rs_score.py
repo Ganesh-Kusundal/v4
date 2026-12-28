@@ -49,7 +49,9 @@ def rs_score_ctes(
     Ends with ``rs_scored(symbol, i, n_raw, wgt)`` — one row per scored bar.
     Composable into larger scans that need RS context inline.
     """
-    end = canonical_timestamp(end)
+    # Upper bound, not an inclusive end: a date-only value stays midnight so
+    # the RS window never swallows an extra day (M6 kept callers byte-identical).
+    end = canonical_timestamp(end, end_inclusive=False)
     if interval not in _INTRADAY_INTERVALS:
         raise ValueError(
             f"unsupported intraday interval {interval!r}; "

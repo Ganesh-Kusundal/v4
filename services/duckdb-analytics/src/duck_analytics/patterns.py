@@ -86,7 +86,9 @@ def load_daily_closes(
     """Per-symbol daily close series ending at ``end`` (point-in-time safe)."""
     # ``end`` arrives MCP-user-controlled (as_of); canonicalize before it
     # is interpolated into the DATE literal so a quote cannot break out.
-    end = canonical_timestamp(end)
+    # The DATE literal needs the bare date — not the 23:59:59 inclusive-end
+    # form — so end_inclusive stays False (M6 kept callers byte-identical).
+    end = canonical_timestamp(end, end_inclusive=False)
     sym_clause = ""
     if symbols is not None:
         quoted = ", ".join(quote_literal(s) for s in symbols)

@@ -22,7 +22,7 @@ from __future__ import annotations
 from datetime import datetime
 
 
-def canonical_timestamp(value: str) -> str:
+def canonical_timestamp(value: str, *, end_inclusive: bool = True) -> str:
     """Parse *value* as an ISO date/datetime; return canonical SQL-safe text.
 
     Only digits and ``-``, space, ``:``, ``.`` separators survive, so the
@@ -30,6 +30,12 @@ def canonical_timestamp(value: str) -> str:
     only (the lake is IST-naive); date-only and minute-precision inputs
     keep their precision, leaving generated SQL unchanged for valid
     callers. Anything else raises ``ValueError``.
+
+    A date-only value is an inclusive *end* — the whole day — so it
+    canonicalizes to ``23:59:59``; midnight would exclude the end day's
+    entire session (M6). Pass ``end_inclusive=False`` wherever the result
+    is a *start* bound (or an as_of ceiling that must not swallow an extra
+    day): those keep the bare date.
     """
     try:
         parsed = datetime.fromisoformat(value.strip())
@@ -39,6 +45,10 @@ def canonical_timestamp(value: str) -> str:
         raise ValueError(f"timestamp {value!r} must be timezone-naive")
     text = value.strip()
     if ":" not in text:
+        if end_inclusive:
+            # Date-only end means the whole day (docstring: inclusive).
+            # Midnight would exclude the end day's entire session (M6).
+            return f"{parsed.date().isoformat()} 23:59:59"
         return parsed.date().isoformat()
     if parsed.microsecond:
         return parsed.isoformat(sep=" ")
@@ -103,19 +113,23 @@ def resample_sql(
     start: str,
     end: str,
     symbols: list[str] | None = None,
+    *,
+    end_inclusive: bool = True,
 ) -> str:
     """Render RESAMPLE_SQL for a timeframe over an inclusive window.
 
     *timeframe* must be a key of ``TF_TO_INTERVAL`` (session-stripped M1 in,
     so a '1d' bucket equals one NSE trading day). When *symbols* is given it
     is expanded into an IN-list of quoted literals — values come from our own
-    symbol list / universe CSVs, never free user text.
+    symbol list / universe CSVs, never free user text. A date-only *end*
+    covers the end day (M6); pass ``end_inclusive=False`` when the end is a
+    point-in-time ceiling that must stay at midnight (breadth's ``as_of``).
     """
     interval = TF_TO_INTERVAL.get(timeframe)
     if interval is None:
         raise ValueError(f"unsupported timeframe {timeframe!r}; expected {sorted(TF_TO_INTERVAL)}")
-    start = canonical_timestamp(start)
-    end = canonical_timestamp(end)
+    start = canonical_timestamp(start, end_inclusive=False)
+    end = canonical_timestamp(end, end_inclusive=end_inclusive)
     symbols_clause = ""
     if symbols is not None:
         if not symbols:

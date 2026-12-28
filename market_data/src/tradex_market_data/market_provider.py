@@ -444,6 +444,14 @@ class BulkPrefetchMarketProvider:
             if getattr(ts_col.dt, "tz", None) is not None:
                 ts_col = ts_col.dt.tz_convert(IST_ZONE).dt.tz_localize(None)
         lo = pd.Timestamp(start)
+        if timeframe is not Timeframe.M1:
+            # The resampled views are stamped with the bucket START, so a
+            # window whose start is mid-bucket must widen to the containing
+            # bucket — the same widening ParquetMarketProvider.history gets
+            # from resampling — or the left-edge bar is sliced away (S4).
+            # bucket_start returns naive IST for naive and aware input alike,
+            # so no further tz conversion is needed here.
+            lo = pd.Timestamp(bucket_start(start, bucket_seconds(timeframe)))
         hi = pd.Timestamp(end)
         # Convert (never strip) so an aware UTC bound lands on its IST wall
         # clock, matching the store's naive-IST stamps compared below.

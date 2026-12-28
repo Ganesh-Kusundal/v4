@@ -221,7 +221,13 @@ class MarketDataMixin(Protocol):
             lead = min(bucket_seconds(requested_timeframe), 3600)
             from_dt = start - timedelta(seconds=lead)
             to_dt = end + timedelta(seconds=lead)
-            now = datetime.now(to_dt.tzinfo) if to_dt.tzinfo else datetime.now()
+            if to_dt.tzinfo is not None:
+                now = datetime.now(to_dt.tzinfo)
+            else:
+                # Naive bounds are IST wall clock (sync/backfill); compare
+                # against the IST clock, not the host's local one (M5).
+                from datetime import UTC as _UTC
+                now = to_ist_naive(datetime.now(_UTC))
             if to_dt.date() == now.date() and to_dt > now:
                 to_dt = now
             # Dhan reads fromDate/toDate as IST wall clock; callers hand us
