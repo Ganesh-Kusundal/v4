@@ -113,7 +113,7 @@ export function OrderFlow() {
       </header>
 
       <form onSubmit={start} className={cn(CARD, "flex flex-wrap items-end gap-3 p-3")}>
-        {field(t("orderFlow.instrument"), <input className={cn(INPUT, "w-48")} required disabled={watching || busy} value={instrument} onChange={(e) => setInstrument(e.target.value)} />)}
+        {field(t("orderFlow.instrument"), <input className={cn(INPUT, "w-64")} required disabled={watching || busy} value={instrument} onChange={(e) => setInstrument(e.target.value)} />)}
         <label className="flex h-9 items-center gap-2 text-sm">
           <input type="checkbox" className="h-4 w-4" disabled={watching || busy} checked={demo} onChange={(e) => setDemo(e.target.checked)} />
           {t("orderFlow.demoData")}
