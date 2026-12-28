@@ -11,6 +11,8 @@ import { cn } from "@/lib/utils";
 
 type Run = Schemas["TickLabRunResponse"];
 type Pick = Schemas["TickLabPick"];
+type Paper = Schemas["TickLabPaperState"];
+const ACTIVE: Paper["status"][] = ["waiting_for_scan", "waiting_for_bars", "running"];
 type RunBody = Parameters<typeof api.runTickLab>[0];
 
 const istToday = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
@@ -42,6 +44,11 @@ export function TickLab() {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<Run | null>(null);
+  // The paper session: today's picks on live quotes. "paper" shows it in place of the stored run.
+  const [paper, setPaper] = useState<Paper | null>(null);
+  const [view, setView] = useState<"run" | "paper">("run");
+  const paperActive = paper !== null && ACTIVE.includes(paper.status);
+  const shown = view === "paper" ? paper?.run ?? null : result;
   const [selected, setSelected] = useState<string | null>(null);
   // What the result on screen was run with; the live rerun repeats it, not the edited form.
   const [body, setBody] = useState<RunBody | null>(null);
@@ -50,7 +57,7 @@ export function TickLab() {
   const [cursor, setCursor] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(5);
-  const minutes = result?.timeline ?? [];
+  const minutes = shown?.timeline ?? [];
   const last = minutes.length - 1;
   const replaying = cursor !== null && cursor < last;
   // The start of the minute on screen. A cut-off run equals the full run up to it (a server test proves it).
@@ -75,17 +82,44 @@ export function TickLab() {
     } catch {
       // Keep the last result; the next minute tries again.
     }
-  }, 60_000, { enabled: live });
+  }, 60_000, { enabled: live && view === "run" });
+
+  useSmartPolling(async () => {
+    try { setPaper(await api.getTickLabPaper()); } catch { /* the next poll tries again */ }
+  }, 5_000, { enabled: paperActive });
+  const chartsLive = view === "paper" ? paperActive : live;
+  // A new minute in the paper run reloads the chart's finished bars.
+  const chartTick = view === "paper" ? minutes.length : tick;
 
   useEffect(() => {
+    api.getTickLabPaper()
+      .then((state) => { setPaper(state); if (ACTIVE.includes(state.status)) setView("paper"); })
+      .catch(() => { /* no paper session to show */ });
     api.getTickLabDays()
       .then((list) => { setDays(list); setDay(list.at(-1) ?? ""); })
       .catch((e) => { setDays([]); setError(message(e)); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const levels = () => (stop && target ? { stop_pct: Number(stop), target_pct: Number(target), tick_exits: tickExits } : {});
+  const paperCall = async (call: () => Promise<Paper>) => {
+    setError(null);
+    setCursor(null);
+    setPlaying(false);
+    try {
+      setPaper(await call());
+      setView("paper");
+    } catch (e) {
+      setError(message(e));
+    }
+  };
+  const startPaper = () => paperCall(() => api.startTickLabPaper({
+    top_k: Number(topK), capital: Number(capital), slippage_bps: Number(slippage), flip, ...levels(),
+  }));
+
   const run = async (event: FormEvent) => {
     event.preventDefault();
+    setView("run");
     setRunning(true);
     setError(null);
     setResult(null);
@@ -95,7 +129,7 @@ export function TickLab() {
     const next: RunBody = {
       day, top_k: Number(topK), capital: Number(capital), slippage_bps: Number(slippage), flip, scan_time: "09:45",
       // The server takes the two levels as a pair; the form requires both or neither.
-      ...(stop && target ? { stop_pct: Number(stop), target_pct: Number(target), tick_exits: tickExits } : {}),
+      ...levels(),
     };
     try {
       setResult(await api.runTickLab(next));
@@ -110,7 +144,7 @@ export function TickLab() {
   const field = (label: string, control: ReactNode) => (
     <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">{label}{control}</label>
   );
-  const pick = result?.picks.find((p) => p.symbol === selected) ?? result?.picks[0];
+  const pick = shown?.picks.find((p) => p.symbol === selected) ?? shown?.picks[0];
 
   return (
     <div className="mx-auto max-w-7xl space-y-4 p-4 sm:p-6">
@@ -119,10 +153,10 @@ export function TickLab() {
           <h1 className="text-2xl font-semibold">{t("tickLab.title")}</h1>
           <p className="text-sm text-muted-foreground">{t("tickLab.subtitle")}</p>
         </div>
-        {live && (
+        {(view === "paper" ? paperActive : live) && (
           <span role="status" className="inline-flex items-center gap-2 rounded-full border border-success/40 bg-success/10 px-3 py-1 text-xs font-medium text-success">
             <span className="h-2 w-2 animate-pulse rounded-full bg-success" aria-hidden="true" />
-            {t("tickLab.live")}
+            {view === "paper" ? t("tickLab.paperLive") : t("tickLab.live")}
           </span>
         )}
       </header>
@@ -149,26 +183,40 @@ export function TickLab() {
         <button type="submit" disabled={running || !day} className="ml-auto h-9 rounded-md bg-primary px-5 text-sm font-medium text-primary-foreground disabled:opacity-50">
           {running ? t("tickLab.running") : t("tickLab.run")}
         </button>
+        {paperActive
+          ? <button type="button" onClick={() => paperCall(api.stopTickLabPaper)} className="h-9 rounded-md border border-danger/40 px-4 text-sm font-medium text-danger">{t("tickLab.paperStop")}</button>
+          : <button type="button" onClick={startPaper} className="h-9 rounded-md border px-4 text-sm font-medium">{t("tickLab.paperStart")}</button>}
       </form>
+
+      {paper && paper.status !== "idle" && (
+        <div role="status" aria-label={t("tickLab.paper")} className={cn(CARD, "flex flex-wrap items-center gap-3 p-3 text-sm")}>
+          <span className="font-semibold">{t("tickLab.paper")}</span>
+          <span className={cn("rounded px-2 py-0.5 text-xs font-medium", paper.status === "error" ? "bg-danger/15 text-danger" : paperActive ? "bg-success/15 text-success" : "bg-muted text-muted-foreground")}>
+            {paper.status.replaceAll("_", " ")}
+          </span>
+          <span className="text-muted-foreground">{paper.message}</span>
+          {view === "run" && <button type="button" className="ml-auto underline" onClick={() => setView("paper")}>{t("tickLab.paperShow")}</button>}
+        </div>
+      )}
 
       {days === null && <p role="status" className="text-sm text-muted-foreground">{t("tickLab.loadingDays")}</p>}
       {days?.length === 0 && !error && <p className="text-sm text-muted-foreground">{t("tickLab.noDays")}</p>}
       {error && <div role="alert" className="rounded-lg border border-danger/30 bg-danger/5 p-4 text-sm text-danger">{error}</div>}
-      {!result && !error && !running && days !== null && days.length > 0 && (
+      {!shown && view === "run" && !error && !running && days !== null && days.length > 0 && (
         <div className={cn(CARD, "p-10 text-center text-sm text-muted-foreground")}>{t("tickLab.empty")}</div>
       )}
 
-      {result && (
+      {shown && (
         <>
           <section aria-label={t("tickLab.summary")} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {replaying
               ? <Tile label={t("tickLab.pnlAt", { time: fillClock(minutes[cursor].time) })} value={money(minutes[cursor].pnl)} className={signed(minutes[cursor].pnl)} />
-              : <Tile label={t("tickLab.pnl")} value={money(result.pnl)} className={signed(result.pnl)} />}
-            <Tile label={t("tickLab.pnlPct")} value={replaying ? DASH : `${result.pnl_pct.toFixed(3)}%`} className={replaying ? undefined : signed(result.pnl)} />
-            <Tile label={t("tickLab.trades")} value={replaying ? DASH : result.trades} />
-            <Tile label={t("tickLab.fees")} value={replaying ? DASH : money(result.fees)} />
-            <Tile label={t("tickLab.capitalPerStock")} value={money(result.capital_per_stock)} />
-            <Tile label={t("tickLab.candidates")} value={result.candidates} />
+              : <Tile label={t("tickLab.pnl")} value={money(shown.pnl)} className={signed(shown.pnl)} />}
+            <Tile label={t("tickLab.pnlPct")} value={replaying ? DASH : `${shown.pnl_pct.toFixed(3)}%`} className={replaying ? undefined : signed(shown.pnl)} />
+            <Tile label={t("tickLab.trades")} value={replaying ? DASH : shown.trades} />
+            <Tile label={t("tickLab.fees")} value={replaying ? DASH : money(shown.fees)} />
+            <Tile label={t("tickLab.capitalPerStock")} value={money(shown.capital_per_stock)} />
+            <Tile label={t("tickLab.candidates")} value={shown.candidates} />
           </section>
 
           {last > 0 && (
@@ -198,7 +246,7 @@ export function TickLab() {
             </div>
           )}
 
-          {result.picks.length === 0
+          {shown.picks.length === 0
             ? <p className="text-sm text-muted-foreground">{t("tickLab.noPicks")}</p>
             : (
               <div className={cn(CARD, "overflow-x-auto")}>
@@ -210,7 +258,7 @@ export function TickLab() {
                     </tr>
                   </thead>
                   <tbody>
-                    {result.picks.map((p) => (
+                    {shown.picks.map((p) => (
                       <tr
                         key={p.symbol}
                         onClick={() => setSelected(p.symbol)}
@@ -236,7 +284,7 @@ export function TickLab() {
               </div>
             )}
 
-          {pick && <PickDetail key={`${result.day}-${pick.symbol}`} day={result.day} pick={pick} live={live} tick={tick} now={now} />}
+          {pick && <PickDetail key={`${shown.day}-${pick.symbol}`} day={shown.day} pick={pick} live={chartsLive} tick={chartTick} now={now} />}
         </>
       )}
     </div>
