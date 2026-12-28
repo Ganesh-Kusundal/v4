@@ -182,7 +182,7 @@ function Tile({ label, value, className }: { label: string; value: ReactNode; cl
   return (
     <div className={cn(CARD, "p-3")}>
       <div className="text-xs text-muted-foreground">{label}</div>
-      <div className={cn("mt-1 font-mono text-lg font-semibold tabular-nums", className)}>{value}</div>
+      <div className={cn("mt-1 truncate font-mono text-base font-semibold tabular-nums", className)}>{value}</div>
     </div>
   );
 }
@@ -206,7 +206,7 @@ function PickDetail({ day, pick, live, tick }: { day: string; pick: Pick; live: 
           : <Table
               label={t("tickLab.fills", { symbol: pick.symbol })}
               head={[t("tickLab.time"), t("tickLab.side"), t("tickLab.price"), t("tickLab.qty"), t("tickLab.fee"), t("tickLab.reason")]}
-              rows={pick.fills.map((f) => [formatIstTime(f.time), <Side key="s" side={f.side} />, f.price.toFixed(2), f.qty, money(f.fee), (f.reason ?? "—").replace("_", " ")])}
+              rows={pick.fills.map((f) => [formatIstTime(f.time).slice(-5), <Side key="s" side={f.side} />, f.price.toFixed(2), f.qty, money(f.fee), (f.reason ?? "—").replace("_", " ")])}
             />}
         {pick.rejected.length > 0 && (
           <>
@@ -214,7 +214,7 @@ function PickDetail({ day, pick, live, tick }: { day: string; pick: Pick; live: 
             <Table
               label={t("tickLab.rejected", { symbol: pick.symbol })}
               head={[t("tickLab.time"), t("tickLab.side"), t("tickLab.qty"), t("tickLab.reason")]}
-              rows={pick.rejected.map((r) => [formatIstTime(r.time), <Side key="s" side={r.side} />, r.qty, r.reason ?? "—"])}
+              rows={pick.rejected.map((r) => [formatIstTime(r.time).slice(-5), <Side key="s" side={r.side} />, r.qty, r.reason ?? "—"])}
             />
           </>
         )}
