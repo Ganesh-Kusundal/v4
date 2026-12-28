@@ -252,12 +252,3 @@ export function formatSignedPct(value: number | null | undefined, decimals = 2):
   const sign = value > 0 ? "+" : "";
   return `${sign}${value.toFixed(decimals)}%`;
 }
-
-const IST_CLOCK = new Intl.DateTimeFormat("en-IN", {
-  timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-});
-
-/** True UTC epoch seconds as an IST clock, "HH:MM:SS". */
-export function formatIstClock(sec: number): string {
-  return IST_CLOCK.format(sec * 1000);
-}
