@@ -79,10 +79,12 @@ class TestErrorEnvelope:
         that the code mapping exists by checking a known 502 path doesn't leak
         `detail`. Since most 502s require an active session + upstream failure,
         we verify the envelope structure is consistent across all errors."""
-        # History with no session returns 404
+        # History needs no trading session since 7fd3c54c, only a history
+        # service; with none wired it answers 503 like the other market routes.
         r = _client().get("/api/market/history/NSE:RELIANCE")
-        assert r.status_code == 404
+        assert r.status_code == 503
         body = r.json()
+        assert body["error"]["code"] == "no_session"
         assert "error" in body
         assert "code" in body["error"]
         assert "message" in body["error"]

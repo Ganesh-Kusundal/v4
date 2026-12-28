@@ -219,6 +219,12 @@ class CallableClock:
         del instant
 
 
+def _opt_float(value: Decimal | None) -> float | None:
+    # A fill record is float-valued like its price; the protective model is Decimal,
+    # and a Decimal left in the record reaches the API as a JSON string.
+    return None if value is None else float(value)
+
+
 def _parse_ex_date(value: str) -> Any:
     from datetime import date
 
@@ -364,7 +370,7 @@ class Pipeline:
             self.cost_by_order[oid] = self.cost_by_order.get(oid, Decimal("0")) + fee
             self.recorded_fill_objects.append(f)
             if protection is not None:
-                stop, target, trailing = protection.fill_legs(f)
+                stop, target, trailing = map(_opt_float, protection.fill_legs(f))
                 exit_kind = protection.exit_field(f, "kind", None)
                 dual_hit = protection.exit_field(f, "dual_hit", False)
             else:
@@ -413,7 +419,7 @@ class Pipeline:
         self.rejected_events += 1
         protection = self.protection
         if protection is not None:
-            stop, target, trailing = protection.legs_of(ev.order)
+            stop, target, trailing = map(_opt_float, protection.legs_of(ev.order))
             protection.restore(ev.correlation_id, ev.order)
         else:
             stop = target = trailing = None

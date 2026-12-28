@@ -103,6 +103,9 @@ def test_the_bridge_carries_a_declared_pair_onto_the_fill() -> None:
     assert [f["price"] for f in result.fills] == [105.0]
     assert result.fills[0]["stop"] == 95.0
     assert result.fills[0]["target"] == 110.0
+    # Floats like the price: a Decimal here reaches the API as a JSON string.
+    assert isinstance(result.fills[0]["stop"], float)
+    assert isinstance(result.fills[0]["target"], float)
 
 
 def test_the_bridge_ships_no_levels_when_none_are_declared() -> None:

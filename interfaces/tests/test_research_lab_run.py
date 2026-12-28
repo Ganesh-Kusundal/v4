@@ -196,18 +196,25 @@ def test_square_off_leaves_nothing_open(client, strategy):
     result = _run(client, strategy=strategy, params={**params, "square_off_time": "15:00"})
     assert result["round_trips"]
     for t in result["round_trips"]:
-        entry, exit_ = _ist(t["entry_time"]), _ist(t["exit_time"])
-        assert exit_.date() == entry.date()
-        assert (exit_.hour, exit_.minute) <= _CLOSE_AT
+        assert _ist(t["exit_time"]).date() == _ist(t["entry_time"]).date()
     assert result["metrics"]["open_at_day_end"] == 0
-    closing = [
-        t for t in result["round_trips"]
-        if (_ist(t["exit_time"]).hour, _ist(t["exit_time"]).minute) == _CLOSE_AT
-    ]
+
+    def clock(seconds: int) -> tuple[int, int]:
+        return _ist(seconds).hour, _ist(seconds).minute
+
+    closing = [t for t in result["round_trips"] if clock(t["exit_time"]) >= _CLOSE_AT]
     assert closing and all(t["exit_reason"] == "square_off" for t in closing)
-    # Review focus: no leg of a bracket fills after the square-off exit.
-    fill_clocks = [(_ist(f["time"]).hour, _ist(f["time"]).minute) for f in result["trades"]]
-    assert all(clock <= _CLOSE_AT for clock in fill_clocks)
+    # The exit is capped at the order ceiling (94530dc7), so a larger position
+    # is closed over later bars: sma_cross ends day 2 short 102 against a
+    # ceiling of 101. The square-off still starts on time each day...
+    first_exit: dict[date, int] = {}
+    for f in result["trades"]:
+        if f["reason"] == "square_off":
+            first_exit.setdefault(_ist(f["time"]).date(), f["time"])
+    assert first_exit and all(clock(when) <= _CLOSE_AT for when in first_exit.values())
+    # ...and nothing else fills after it: no entry and no leg of a bracket.
+    late = [f for f in result["trades"] if clock(f["time"]) > _CLOSE_AT]
+    assert all(f["reason"] == "square_off" for f in late)
 
 
 @pytest.mark.parametrize(("symbol", "reason"), [("ZZSQSTOP", "stop"), ("ZZSQTARGET", "target")])
