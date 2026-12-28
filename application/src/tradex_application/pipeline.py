@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import pickle
+from collections import deque
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
@@ -26,7 +27,7 @@ from decimal import Decimal
 from typing import Any, Final, Literal, Protocol
 
 from tradex_domain.correlation_id import mint_correlation_id
-from tradex_domain.enums import OrderStatus
+from tradex_domain.enums import OrderStatus, Timeframe
 from tradex_domain.events import (
     DomainEvent,
     ErrorOccurred,
@@ -39,11 +40,12 @@ from tradex_domain.events import (
 )
 from tradex_domain.execution import Fill
 from tradex_domain.instruments import Equity
-from tradex_domain.market import Candle, Depth, Quote
+from tradex_domain.market import OHLC, Candle, Depth, Quote
+from tradex_domain.market_calendar import to_ist_naive
 from tradex_domain.plan import PlanSpec
 from tradex_domain.risk_budget import RiskLimits, is_unbounded
 from tradex_domain.strategy import Signal
-from tradex_domain.value_objects import CorrelationId, Money, Price
+from tradex_domain.value_objects import CorrelationId, Money, Price, Quantity
 from tradex_execution.engine import ExecutionEngine
 from tradex_execution.fees import FeeCalculator
 from tradex_execution.fill_sources import (
@@ -93,6 +95,15 @@ class ExecutionKnobs:
     execution_policy: str = "stress"
     partial_fills: bool = False
     strict_brackets: bool = False
+    #: Check stops and targets, and fill ``next_open`` entries, on every quote
+    #: instead of once per finished bar. A run without quotes then fills nothing.
+    tick_exits: bool = False
+
+    def __post_init__(self) -> None:
+        if self.tick_exits and self.partial_fills:
+            # The volume cap reads the whole bar's volume, which a tick inside
+            # that bar cannot know yet.
+            raise ValueError("tick_exits cannot be combined with partial_fills")
 
     @classmethod
     def backtest(cls, *, fill_delay_bars: int = 0, **kw: Any) -> ExecutionKnobs:
@@ -277,6 +288,8 @@ class Pipeline:
         self._bridge_state: dict[int, _BridgeStrategyState] = {}
         self._collecting: list[DomainEvent] | None = None
         self._in_step: bool = False
+        self._queued_candles: deque[Candle] = deque()
+        self._last_tick_at: dict[Any, datetime] = {}
         self._wire_handlers()
 
     # -- stage chain -----------------------------------------------------
@@ -328,6 +341,8 @@ class Pipeline:
         # without going through Pipeline.push_candle() (the canonical push
         # sink wired by startup.py in Task 5).
         self.bus.of_type(Candle).subscribe(on_next=self._on_candle_push)
+        if self.execution_knobs.tick_exits:
+            self.bus.of_type(Quote).subscribe(on_next=self._on_tick_push)
         self.bus.of_type(ErrorOccurred).subscribe(self._on_pipeline_error)
         try:
             self.bus.of_type(DomainEvent).subscribe(on_next=self._tap)
@@ -428,8 +443,61 @@ class Pipeline:
             return
         self._set_clock(candle.timestamp)
         self._apply_ca_for(candle.timestamp)
+        if self.execution_knobs.tick_exits:
+            return
         self.protection.flush_remainder(candle)
         self.protection.maybe_exit(candle)
+
+    def _on_tick_push(self, quote: Quote) -> None:
+        """Queue the tick check behind the drain that delivered *quote*.
+
+        Every mode reaches this through the bus: a backtest steps modelled
+        quotes, paper and live publish the feed's.
+        """
+        if self.strategy_engine.in_warmup or quote.timestamp is None:
+            return
+        if self.bus.defer_after_drain(lambda: self._run_tick(quote)) is not True:
+            self._run_tick(quote)
+
+    def _run_tick(self, quote: Quote) -> None:
+        """Fill waiting entries, then check stops and targets, at one tick."""
+        inst = quote.instrument.instrument_id
+        at = to_ist_naive(quote.timestamp)
+        if at < self._last_tick_at.get(inst, at):
+            return  # a late print must not trigger a stop at a past price
+        self._last_tick_at[inst] = at
+        tick = Candle(
+            instrument=quote.instrument,
+            timeframe=Timeframe.M1,
+            ohlc=OHLC(open=quote.ltp, high=quote.ltp, low=quote.ltp, close=quote.ltp),
+            volume=Quantity(value=Decimal("0")),
+            timestamp=quote.timestamp,
+        )
+        try:
+            # The tick that closes a bar is also the first tick after it, so the
+            # strategy must see that bar before this tick fills anything.
+            self._drain_candles()
+            self._set_clock(quote.timestamp)
+            self._apply_ca_for(quote.timestamp)
+            if self._use_bridge:
+                self._flush_bridge_pending(tick)
+            self.strategy_engine.flush_pending(tick, trigger=quote)
+            if self.protection is not None:
+                self.protection.flush_remainder(tick)
+                self.protection.maybe_exit(tick)
+        except Exception as exc:  # noqa: BLE001 - the bus only logs a deferred failure
+            self.bus.publish(ErrorOccurred(error=exc))
+
+    def _drain_candles(self) -> None:
+        while self._queued_candles:
+            self.step(self._queued_candles.popleft())
+
+    @property
+    def _use_bridge(self) -> bool:
+        return (
+            self._record_backtest_state
+            and self.execution_knobs.fill_reference != "signal_close"
+        )
 
     def _on_pipeline_error(self, ev: ErrorOccurred) -> None:
         if not self.pipeline_errors:
@@ -625,7 +693,9 @@ class Pipeline:
         inst_bar_count = self._bar_count_by_instrument.get(
             candle.instrument.instrument_id, 0
         )
-        if inst_bar_count < queued_at + 1 + self.execution_knobs.fill_delay_bars:
+        # A tick after the signal's bar is already "the next bar" of bar mode.
+        next_bar = 0 if self.execution_knobs.tick_exits else 1
+        if inst_bar_count < queued_at + next_bar + self.execution_knobs.fill_delay_bars:
             return
         queued.pop(0)
         self._bridge_signal(signal, candle)
@@ -658,7 +728,11 @@ class Pipeline:
                 def _run_deferred() -> None:
                     self.step(candle)
 
-                if defer(_run_deferred) is True:
+                if self.execution_knobs.tick_exits:
+                    if defer(self._drain_candles) is True:
+                        self._queued_candles.append(candle)
+                        return []
+                elif defer(_run_deferred) is True:
                     return []
             return self.step(candle)
 
@@ -674,10 +748,8 @@ class Pipeline:
         previous = self._collecting
         self._collecting = collected
         self._in_step = True
-        use_bridge = (
-            self._record_backtest_state
-            and self.execution_knobs.fill_reference != "signal_close"
-        )
+        use_bridge = self._use_bridge
+        on_bars = not self.execution_knobs.tick_exits
         try:
             if isinstance(event, Candle):
                 self._set_clock(event.timestamp)
@@ -699,15 +771,15 @@ class Pipeline:
                     finally:
                         self.strategy_engine.end_warmup()
                     return collected
-                if use_bridge:
+                if use_bridge and on_bars:
                     self._flush_bridge_pending(event)
-                if self.protection is not None:
+                if self.protection is not None and on_bars:
                     self.protection.flush_remainder(event)
                 self.bus.publish(event)
                 if use_bridge:
                     self._capture_claimed()
                     self._capture_recorded(inst)
-                if self.protection is not None:
+                if self.protection is not None and on_bars:
                     self.protection.maybe_exit(event)
                 self._record_mtm(event.timestamp)
             elif isinstance(event, Quote):
@@ -976,6 +1048,7 @@ def build_pipeline(
         fill_reference=execution.fill_reference,
         pending_max_age_bars=execution.pending_max_age_bars,
         fill_delay_bars=execution.fill_delay_bars,
+        fill_on_tick=execution.tick_exits,
         sizer=sizer,
         analytics=analytics,
         analytics_managed_externally=True,
