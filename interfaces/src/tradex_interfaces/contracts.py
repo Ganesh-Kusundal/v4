@@ -14,6 +14,7 @@ wire-compat choice, not a default.
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Literal
 
@@ -1272,6 +1273,83 @@ class SafetyLiveOrdersResponse(SafetyStatusResponse):
 # them, so malformed payloads are rejected with a structured error rather than
 # causing an unhandled exception mid-handler.
 # ---------------------------------------------------------------------------
+
+
+_CLOCK = r"^([01]\d|2[0-3]):[0-5]\d$"
+# The pick rule needs 20 one-minute bars before the scan, and the selector stops at 11:30.
+_SCAN_CLOCK = r"^(09:(3[5-9]|[45]\d)|10:[0-5]\d|11:([0-2]\d|30))$"
+
+
+class TickLabRunRequest(_Strict):
+    """``POST /api/ticklab/run`` body: one stored day of picks and trades."""
+
+    day: date
+    top_k: int = Field(default=3, ge=1, le=15)
+    scan_time: str = Field(default="09:45", pattern=_SCAN_CLOCK)
+    capital: int = Field(default=1_000_000, ge=1_000, le=1_000_000_000)
+    entry_start: str | None = Field(default=None, pattern=_CLOCK)
+    max_trades: int | None = Field(default=None, ge=1, le=50)
+    flip: bool = False
+    slippage_bps: float = Field(default=5.0, ge=0, le=100)
+
+
+class TickLabFill(_Strict):
+    """One fill; ``time`` is the chart's epoch seconds of the bar it filled on."""
+
+    time: int
+    side: Literal["BUY", "SELL"]
+    price: float
+    qty: float
+    fee: float
+    reason: str | None
+
+
+class TickLabRejectedOrder(_Strict):
+    time: int
+    side: Literal["BUY", "SELL"]
+    qty: float
+    reason: str | None
+
+
+class TickLabPick(_Strict):
+    """One picked stock: why it was picked and what it did."""
+
+    rank: int
+    symbol: str
+    instrument: str
+    score: float
+    pre_ret_pct: float
+    or_width_pct: float
+    gap_pct: float
+    scan_price: float
+    fills: list[TickLabFill]
+    rejected: list[TickLabRejectedOrder]
+    trades: int
+    fees: float
+    pnl: float
+
+
+class TickLabRunResponse(_Strict):
+    """``POST /api/ticklab/run`` body; P&L is net of fees and slippage."""
+
+    day: date
+    scan_time: str
+    entry_start: str
+    capital: int
+    capital_per_stock: float
+    slippage_bps: float
+    candidates: int
+    picks: list[TickLabPick]
+    trades: int
+    fees: float
+    pnl: float
+    pnl_pct: float
+
+
+class TickLabDaysResponse(_Strict):
+    """``GET /api/ticklab/days`` body, oldest day first."""
+
+    days: list[date]
 
 
 class WSSubscribeRequest(_Strict):

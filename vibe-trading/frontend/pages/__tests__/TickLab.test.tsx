@@ -1,0 +1,54 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import i18n from "@/i18n";
+import { TickLab } from "../TickLab";
+
+const apiMock = vi.hoisted(() => ({ getTickLabDays: vi.fn(), runTickLab: vi.fn(), getChartHistory: vi.fn() }));
+vi.mock("@/lib/api", () => ({ api: apiMock }));
+vi.mock("@/components/charts/CandlestickChart", () => ({
+  CandlestickChart: ({ markers }: { markers: unknown[] }) => <div data-testid="chart">{markers.length}</div>,
+}));
+
+const at = (hhmm: string) => Date.parse(`2026-12-24T${hhmm}:00+05:30`) / 1000;
+
+beforeAll(async () => { await i18n.changeLanguage("en"); });
+beforeEach(() => {
+  vi.resetAllMocks();
+  apiMock.getTickLabDays.mockResolvedValue(["2026-12-23", "2026-12-24"]);
+  apiMock.getChartHistory.mockResolvedValue({ source: "datalake", bars: [{ time: at("09:45"), open: 1, high: 1, low: 1, close: 1, volume: 1 }] });
+});
+
+async function run() {
+  render(<TickLab />);
+  await screen.findByRole("option", { name: "2026-12-24" });
+  fireEvent.click(screen.getByRole("button", { name: "Run" }));
+}
+
+it("runs the latest day and shows picks, fills and rejected orders", async () => {
+  apiMock.runTickLab.mockResolvedValue({
+    day: "2026-12-24", trades: 1, fees: 20, pnl: -150, pnl_pct: -0.015,
+    picks: [{
+      rank: 1, symbol: "CGCL", instrument: "NSE:CGCL", score: 4.2, pre_ret_pct: 2.1, or_width_pct: 2, gap_pct: 0.5,
+      scan_price: 200, trades: 1, fees: 20, pnl: -150,
+      fills: [{ time: at("09:46"), side: "BUY", price: 201.5, qty: 100, fee: 20, reason: "entry" }],
+      rejected: [{ time: at("10:00"), side: "SELL", qty: 100, reason: "no cash" }],
+    }],
+  });
+  await run();
+
+  const card = await screen.findByRole("region", { name: "CGCL" });
+  expect(apiMock.runTickLab).toHaveBeenCalledWith({
+    day: "2026-12-24", top_k: 3, capital: 1000000, slippage_bps: 5, flip: false, scan_time: "09:45",
+  });
+  const fills = within(card).getByRole("table", { name: "Fills for CGCL" });
+  expect(fills).toHaveTextContent("09:46");
+  expect(fills).toHaveTextContent("201.50");
+  expect(within(card).getByRole("table", { name: "Rejected orders for CGCL" })).toHaveTextContent("no cash");
+  expect(await within(card).findByTestId("chart")).toHaveTextContent("1");
+  expect(screen.getByRole("region", { name: "Run summary" })).toHaveTextContent("-0.015%");
+});
+
+it("shows the server's refusal", async () => {
+  apiMock.runTickLab.mockRejectedValue(new Error("day is not stored"));
+  await run();
+  expect(await screen.findByRole("alert")).toHaveTextContent("day is not stored");
+});

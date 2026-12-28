@@ -31,6 +31,8 @@ from tradex_domain.timezones import IST_ZONE
 
 _MARKET_OPEN = time(9, 15, 0)
 _MARKET_CLOSE = time(15, 30, 0)
+# `before_scan` candidates take the day open from a bar in 09:15..09:20, or are dropped.
+_LAST_OPEN_BAR = time(9, 20, 0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,11 +69,13 @@ def build_intraday_feature_ctes(
     above_sma_days: int | None,
     source_table: str = "ohlcv_raw",
     include_kind_filter: bool = True,
+    before_scan: bool = False,
 ) -> str:
     """Return canonical DuckDB CTEs (`raw_bars` .. `scan_hist`) for intraday selection.
 
     Strictly causal: `daily_lag` uses `ROWS BETWEEN ... AND 1 PRECEDING` and
-    `scan_agg` filters `tm <= TIME '{scan_time}:00'`.
+    `scan_agg` filters `tm <= TIME '{scan_time}:00'`, or strictly before it
+    with ``before_scan``.
     """
     vol_lb = max(3, min(60, int(vol_lookback_days)))
     if above_sma_days is not None:
@@ -90,6 +94,9 @@ def build_intraday_feature_ctes(
         if include_kind_filter
         else ""
     )
+
+    scan_op = "<" if before_scan else "<="
+    open_filter = f" FILTER (WHERE tm <= TIME '{_LAST_OPEN_BAR}')" if before_scan else ""
 
     return f"""
         WITH raw_bars AS (
@@ -130,13 +137,14 @@ def build_intraday_feature_ctes(
             SELECT
                 symbol,
                 dt,
-                first(open ORDER BY timestamp) AS open_px,
+                first(open ORDER BY timestamp){open_filter} AS open_px,
                 max(high) AS hi_scan,
                 min(low) AS lo_scan,
                 last(close ORDER BY timestamp) AS scan_px,
-                sum(volume) AS vol_scan
+                sum(volume) AS vol_scan,
+                count(*) AS bars_scan
             FROM raw_bars
-            WHERE tm <= TIME '{scan_time}:00'
+            WHERE tm {scan_op} TIME '{scan_time}:00'
             GROUP BY symbol, dt
         ),
         scan_hist AS (
@@ -148,6 +156,7 @@ def build_intraday_feature_ctes(
                 s.lo_scan,
                 s.scan_px,
                 s.vol_scan,
+                s.bars_scan,
                 d.prev_day_close,
                 d.prev_sma,
                 avg(s.vol_scan) OVER (
@@ -240,6 +249,7 @@ def load_prior_day_stats(
             above_sma_days=spec.above_sma_days,
             source_table="ohlcv_raw",
             include_kind_filter=has_kind,
+            before_scan=spec.before_scan_only,
         )
         vol_lb = max(3, min(60, int(spec.vol_lookback_days)))
         sma_len = (
@@ -289,19 +299,40 @@ def load_prior_day_stats(
         con.close()
 
 
-def select_intraday_watchlists(
+def stored_trading_days(lake_root: Path) -> list[date]:
+    """Trading days the lake holds, oldest first.
+
+    shortcut: read from the five symbols with the longest history, so a day none
+    of them has is missed; read every symbol if that ever matters (7.6 s).
+    """
+    symbols = sorted(
+        (lake_root / "ohlcv").glob("symbol=*"),
+        key=lambda p: (-len(list(p.glob("year=*"))), p.name),
+    )[:5]
+    files = [str(f) for s in symbols for f in s.glob("year=*/month=*/*.parquet")]
+    if not files:
+        return []
+    with duckdb.connect(":memory:") as con:
+        rows = con.execute(
+            "SELECT DISTINCT CAST(timestamp AS DATE) AS day "
+            "FROM read_parquet(?, union_by_name=true) ORDER BY day",
+            [files],
+        ).fetchall()
+    return [row[0] for row in rows]
+
+
+def load_intraday_candidates(
     lake_root: Path,
     spec: SelectorSpec,
     start: date,
     end: date,
     *,
     symbols: Sequence[str] | None = None,
-) -> dict[date, DailyWatchlist]:
-    """Select ranked intraday watchlists for each trading day in `[start, end]`.
+) -> dict[date, list[IntradayCandidate]]:
+    """Load unranked candidates for each trading day in `[start, end]`.
 
     Reads only the monthly parquet partitions needed for `[start - lookback*2, end]`,
-    accepts equity rows (`lower(kind) IN ('equity', 'eq')`), excludes indices,
-    and delegates all filtering/ranking/tie-breaking to :func:`rank_intraday_candidates`.
+    accepts equity rows (`lower(kind) IN ('equity', 'eq')`) and excludes indices.
     """
     if start > end:
         return {}
@@ -328,6 +359,12 @@ def select_intraday_watchlists(
             above_sma_days=spec.above_sma_days,
             source_table="ohlcv_raw",
             include_kind_filter=has_kind,
+            before_scan=spec.before_scan_only,
+        )
+        history_filter = (
+            "open_px IS NOT NULL"
+            if spec.before_scan_only
+            else "prev_day_close IS NOT NULL AND avg_vol_scan IS NOT NULL"
         )
         sql = f"""
         {ctes}
@@ -342,11 +379,11 @@ def select_intraday_watchlists(
             prev_sma,
             vol_scan::BIGINT AS scan_volume,
             avg_vol_scan,
-            hist_vol_count::INTEGER AS hist_vol_count
+            hist_vol_count::INTEGER AS hist_vol_count,
+            bars_scan::INTEGER AS scan_bars
         FROM scan_hist
         WHERE dt >= ? AND dt <= ?
-          AND prev_day_close IS NOT NULL
-          AND avg_vol_scan IS NOT NULL
+          AND {history_filter}
         ORDER BY dt, symbol
         """
         rows = con.execute(sql, [start, end]).fetchall()
@@ -366,6 +403,7 @@ def select_intraday_watchlists(
         scan_volume,
         avg_vol_scan,
         hist_vol_count,
+        scan_bars,
     ) in rows:
         day_val = dt if isinstance(dt, date) else date.fromisoformat(str(dt))
         by_day[day_val].append(
@@ -376,17 +414,34 @@ def select_intraday_watchlists(
                 scan_px=_to_decimal(scan_px),
                 hi_scan=_to_decimal(hi_scan),
                 lo_scan=_to_decimal(lo_scan),
-                prev_close=_to_decimal(prev_day_close),
+                prev_close=_to_decimal(prev_day_close or 0),
                 prev_sma=_to_decimal(prev_sma) if prev_sma is not None else None,
                 scan_volume=int(scan_volume),
-                avg_scan_volume=_to_decimal(avg_vol_scan),
+                avg_scan_volume=_to_decimal(avg_vol_scan or 0),
                 hist_vol_count=int(hist_vol_count),
+                scan_bars=int(scan_bars),
             )
         )
 
+    return dict(sorted(by_day.items()))
+
+
+def select_intraday_watchlists(
+    lake_root: Path,
+    spec: SelectorSpec,
+    start: date,
+    end: date,
+    *,
+    symbols: Sequence[str] | None = None,
+) -> dict[date, DailyWatchlist]:
+    """Rank :func:`load_intraday_candidates` for each trading day in `[start, end]`.
+
+    All filtering/ranking/tie-breaking is :func:`rank_intraday_candidates`.
+    """
+    by_day = load_intraday_candidates(lake_root, spec, start, end, symbols=symbols)
     return {
         dt: rank_intraday_candidates(candidates, spec, day=dt)
-        for dt, candidates in sorted(by_day.items())
+        for dt, candidates in by_day.items()
     }
 
 
@@ -396,8 +451,13 @@ def build_candidates_from_bars(
     baseline: Mapping[str, PriorDayStats],
     day: date,
     scan_time: str,
+    before_scan: bool = False,
 ) -> list[IntradayCandidate]:
-    """Build :class:`IntradayCandidate` snapshots from incremental 1m bars up to ``scan_time``."""
+    """Build :class:`IntradayCandidate` snapshots from incremental 1m bars up to ``scan_time``.
+
+    ``before_scan`` (pass ``spec.before_scan_only``) stops strictly before
+    ``scan_time`` and does not need a baseline entry per symbol.
+    """
     scan_t = _parse_scan_time(scan_time)
     grouped: dict[str, list[tuple[datetime, Candle]]] = defaultdict(list)
 
@@ -405,7 +465,7 @@ def build_candidates_from_bars(
         if not bar.closed:
             continue
         symbol = bar.instrument.symbol
-        if symbol not in baseline:
+        if symbol not in baseline and not before_scan:
             continue
         ts_ist = _to_ist_naive(bar.timestamp)
         bar_day = bar.session_date if bar.session_date is not None else ts_ist.date()
@@ -414,12 +474,17 @@ def build_candidates_from_bars(
         bar_time = ts_ist.time()
         if not (_MARKET_OPEN <= bar_time <= scan_t and bar_time <= _MARKET_CLOSE):
             continue
+        if before_scan and bar_time >= scan_t:
+            continue
         grouped[symbol].append((ts_ist, bar))
 
     candidates: list[IntradayCandidate] = []
     for symbol in sorted(grouped):
-        ordered = [b for _, b in sorted(grouped[symbol], key=lambda item: item[0])]
-        stats = baseline[symbol]
+        timed = sorted(grouped[symbol], key=lambda item: item[0])
+        if before_scan and timed[0][0].time() > _LAST_OPEN_BAR:
+            continue
+        ordered = [b for _, b in timed]
+        stats = baseline.get(symbol) or PriorDayStats(Decimal(0), None, Decimal(0), 0)
         candidates.append(
             IntradayCandidate(
                 symbol=symbol,
@@ -433,6 +498,7 @@ def build_candidates_from_bars(
                 scan_volume=sum(int(b.volume.value) for b in ordered),
                 avg_scan_volume=stats.avg_scan_volume,
                 hist_vol_count=stats.hist_vol_count,
+                scan_bars=len(ordered),
             )
         )
     return candidates
@@ -442,6 +508,8 @@ __all__ = [
     "PriorDayStats",
     "build_candidates_from_bars",
     "build_intraday_feature_ctes",
+    "load_intraday_candidates",
     "load_prior_day_stats",
     "select_intraday_watchlists",
+    "stored_trading_days",
 ]

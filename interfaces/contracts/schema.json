@@ -7847,6 +7847,344 @@
         "title": "SystemStatus",
         "type": "object"
       },
+      "TickLabDaysResponse": {
+        "additionalProperties": false,
+        "description": "``GET /api/ticklab/days`` body, oldest day first.",
+        "properties": {
+          "days": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Days",
+            "type": "array"
+          }
+        },
+        "required": [
+          "days"
+        ],
+        "title": "TickLabDaysResponse",
+        "type": "object"
+      },
+      "TickLabFill": {
+        "additionalProperties": false,
+        "description": "One fill; ``time`` is the chart's epoch seconds of the bar it filled on.",
+        "properties": {
+          "fee": {
+            "title": "Fee",
+            "type": "number"
+          },
+          "price": {
+            "title": "Price",
+            "type": "number"
+          },
+          "qty": {
+            "title": "Qty",
+            "type": "number"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "side": {
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "time": {
+            "title": "Time",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "side",
+          "price",
+          "qty",
+          "fee",
+          "reason"
+        ],
+        "title": "TickLabFill",
+        "type": "object"
+      },
+      "TickLabPick": {
+        "additionalProperties": false,
+        "description": "One picked stock: why it was picked and what it did.",
+        "properties": {
+          "fees": {
+            "title": "Fees",
+            "type": "number"
+          },
+          "fills": {
+            "items": {
+              "$ref": "#/components/schemas/TickLabFill"
+            },
+            "title": "Fills",
+            "type": "array"
+          },
+          "gap_pct": {
+            "title": "Gap Pct",
+            "type": "number"
+          },
+          "instrument": {
+            "title": "Instrument",
+            "type": "string"
+          },
+          "or_width_pct": {
+            "title": "Or Width Pct",
+            "type": "number"
+          },
+          "pnl": {
+            "title": "Pnl",
+            "type": "number"
+          },
+          "pre_ret_pct": {
+            "title": "Pre Ret Pct",
+            "type": "number"
+          },
+          "rank": {
+            "title": "Rank",
+            "type": "integer"
+          },
+          "rejected": {
+            "items": {
+              "$ref": "#/components/schemas/TickLabRejectedOrder"
+            },
+            "title": "Rejected",
+            "type": "array"
+          },
+          "scan_price": {
+            "title": "Scan Price",
+            "type": "number"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "trades": {
+            "title": "Trades",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rank",
+          "symbol",
+          "instrument",
+          "score",
+          "pre_ret_pct",
+          "or_width_pct",
+          "gap_pct",
+          "scan_price",
+          "fills",
+          "rejected",
+          "trades",
+          "fees",
+          "pnl"
+        ],
+        "title": "TickLabPick",
+        "type": "object"
+      },
+      "TickLabRejectedOrder": {
+        "additionalProperties": false,
+        "properties": {
+          "qty": {
+            "title": "Qty",
+            "type": "number"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "side": {
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "time": {
+            "title": "Time",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "side",
+          "qty",
+          "reason"
+        ],
+        "title": "TickLabRejectedOrder",
+        "type": "object"
+      },
+      "TickLabRunRequest": {
+        "additionalProperties": false,
+        "description": "``POST /api/ticklab/run`` body: one stored day of picks and trades.",
+        "properties": {
+          "capital": {
+            "default": 1000000,
+            "maximum": 1000000000.0,
+            "minimum": 1000.0,
+            "title": "Capital",
+            "type": "integer"
+          },
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "entry_start": {
+            "anyOf": [
+              {
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Start"
+          },
+          "flip": {
+            "default": false,
+            "title": "Flip",
+            "type": "boolean"
+          },
+          "max_trades": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Trades"
+          },
+          "scan_time": {
+            "default": "09:45",
+            "pattern": "^(09:(3[5-9]|[45]\\d)|10:[0-5]\\d|11:([0-2]\\d|30))$",
+            "title": "Scan Time",
+            "type": "string"
+          },
+          "slippage_bps": {
+            "default": 5.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Slippage Bps",
+            "type": "number"
+          },
+          "top_k": {
+            "default": 3,
+            "maximum": 15.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day"
+        ],
+        "title": "TickLabRunRequest",
+        "type": "object"
+      },
+      "TickLabRunResponse": {
+        "additionalProperties": false,
+        "description": "``POST /api/ticklab/run`` body; P&L is net of fees and slippage.",
+        "properties": {
+          "candidates": {
+            "title": "Candidates",
+            "type": "integer"
+          },
+          "capital": {
+            "title": "Capital",
+            "type": "integer"
+          },
+          "capital_per_stock": {
+            "title": "Capital Per Stock",
+            "type": "number"
+          },
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "entry_start": {
+            "title": "Entry Start",
+            "type": "string"
+          },
+          "fees": {
+            "title": "Fees",
+            "type": "number"
+          },
+          "picks": {
+            "items": {
+              "$ref": "#/components/schemas/TickLabPick"
+            },
+            "title": "Picks",
+            "type": "array"
+          },
+          "pnl": {
+            "title": "Pnl",
+            "type": "number"
+          },
+          "pnl_pct": {
+            "title": "Pnl Pct",
+            "type": "number"
+          },
+          "scan_time": {
+            "title": "Scan Time",
+            "type": "string"
+          },
+          "slippage_bps": {
+            "title": "Slippage Bps",
+            "type": "number"
+          },
+          "trades": {
+            "title": "Trades",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "scan_time",
+          "entry_start",
+          "capital",
+          "capital_per_stock",
+          "slippage_bps",
+          "candidates",
+          "picks",
+          "trades",
+          "fees",
+          "pnl",
+          "pnl_pct"
+        ],
+        "title": "TickLabRunResponse",
+        "type": "object"
+      },
       "ToolsOut": {
         "properties": {
           "tools": {
@@ -13372,6 +13710,68 @@
         "summary": "System Status",
         "tags": [
           "system"
+        ]
+      }
+    },
+    "/api/ticklab/days": {
+      "get": {
+        "operationId": "ticklab_days_api_ticklab_days_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TickLabDaysResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Ticklab Days",
+        "tags": [
+          "ticklab"
+        ]
+      }
+    },
+    "/api/ticklab/run": {
+      "post": {
+        "operationId": "ticklab_run_api_ticklab_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TickLabRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TickLabRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ticklab Run",
+        "tags": [
+          "ticklab"
         ]
       }
     },

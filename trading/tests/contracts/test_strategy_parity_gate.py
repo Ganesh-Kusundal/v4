@@ -59,6 +59,7 @@ from tradex_strategy.core.engine import ReactiveStrategyEngine
 from tradex_strategy.core.protocols import Strategy
 from tradex_strategy.core.spec_validator import validate_strategy_spec
 from tradex_strategy.extensions import all_definitions, all_strategies
+from trading.tests.wave_tape import wave_sessions
 
 _GOLDENS = Path(__file__).resolve().parents[3] / "analytics" / "tests" / "goldens"
 _INSTRUMENT = Equity.of("NSE", "RELIANCE")
@@ -129,8 +130,12 @@ def _candles_for(strategy: Strategy) -> list[Candle]:
 
     The 300-bar analytics golden fixture starts in an uptrend and rolls over
     without a second bull cross, so a long-only EMA(20,50) cross needs a
-    deterministic rebound appended to verify non-vacuous parity.
+    deterministic rebound appended to verify non-vacuous parity. The HalfTrend
+    strategy needs 100 five-minute bars before it trades, so it gets three
+    sessions of its own.
     """
+    if strategy.strategy_id.startswith("halftrend_momentum"):
+        return wave_sessions(_INSTRUMENT, days=3)
     if not strategy.strategy_id.startswith("ema_cross_long"):
         return list(_CANDLES)
     last_ts = _CANDLES[-1].timestamp

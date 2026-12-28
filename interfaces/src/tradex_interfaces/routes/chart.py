@@ -147,7 +147,7 @@ def _build_strategy(name: str, instrument: Any, params: dict[str, Any]) -> Any:
         clean_params[key] = int(value) if kind == "int" else float(value)
     try:
         return cls(strategy_id=f"{name}_chart", instrument=instrument, **clean_params)
-    except TypeError as exc:
+    except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 

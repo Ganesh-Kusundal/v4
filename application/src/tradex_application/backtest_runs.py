@@ -45,6 +45,9 @@ STRATEGY_PARAM_TYPES: dict[str, str] = {
     "atr_period": "int",
     "stop_atr": "float",
     "reward": "float",
+    "capital_per_stock": "float",
+    "size_pct": "float",
+    "max_daily_loss_pct": "float",
 }
 
 STRATEGY_DEFAULTS: dict[str, dict[str, Any]] = {
@@ -62,6 +65,13 @@ STRATEGY_DEFAULTS: dict[str, dict[str, Any]] = {
         "atr_period": 14,
         "stop_atr": 2.5,
     },
+    # Numbers only, which is all the chart's form edits. ``entry_start``,
+    # ``max_trades`` and ``flip`` keep their constructor defaults there.
+    "halftrend_momentum": {
+        "capital_per_stock": 100_000.0,
+        "size_pct": 0.95,
+        "max_daily_loss_pct": 0.05,
+    },
 }
 
 _STRATEGIES: dict[str, tuple[str, str]] = {
@@ -69,6 +79,7 @@ _STRATEGIES: dict[str, tuple[str, str]] = {
     "mean_reversion": ("mean_reversion", "MeanReversionStrategy"),
     "bracket_breakout": ("bracket_breakout", "BracketBreakoutStrategy"),
     "ema_cross_long": ("ema_cross_long", "EmaCrossLongStrategy"),
+    "halftrend_momentum": ("halftrend_momentum", "HalfTrendMomentumStrategy"),
 }
 
 #: Dotted-path form of ``_STRATEGIES`` for the routes that import by name.

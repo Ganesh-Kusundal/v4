@@ -1888,6 +1888,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ticklab/days": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ticklab Days */
+        get: operations["ticklab_days_api_ticklab_days_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ticklab/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ticklab Run */
+        post: operations["ticklab_run_api_ticklab_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health/live": {
         parameters: {
             query?: never;
@@ -5096,6 +5130,154 @@ export interface components {
             ready: boolean;
             /** Status */
             status: string;
+        };
+        /**
+         * TickLabDaysResponse
+         * @description ``GET /api/ticklab/days`` body, oldest day first.
+         */
+        TickLabDaysResponse: {
+            /** Days */
+            days: string[];
+        };
+        /**
+         * TickLabFill
+         * @description One fill; ``time`` is the chart's epoch seconds of the bar it filled on.
+         */
+        TickLabFill: {
+            /** Fee */
+            fee: number;
+            /** Price */
+            price: number;
+            /** Qty */
+            qty: number;
+            /** Reason */
+            reason: string | null;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "BUY" | "SELL";
+            /** Time */
+            time: number;
+        };
+        /**
+         * TickLabPick
+         * @description One picked stock: why it was picked and what it did.
+         */
+        TickLabPick: {
+            /** Fees */
+            fees: number;
+            /** Fills */
+            fills: components["schemas"]["TickLabFill"][];
+            /** Gap Pct */
+            gap_pct: number;
+            /** Instrument */
+            instrument: string;
+            /** Or Width Pct */
+            or_width_pct: number;
+            /** Pnl */
+            pnl: number;
+            /** Pre Ret Pct */
+            pre_ret_pct: number;
+            /** Rank */
+            rank: number;
+            /** Rejected */
+            rejected: components["schemas"]["TickLabRejectedOrder"][];
+            /** Scan Price */
+            scan_price: number;
+            /** Score */
+            score: number;
+            /** Symbol */
+            symbol: string;
+            /** Trades */
+            trades: number;
+        };
+        /** TickLabRejectedOrder */
+        TickLabRejectedOrder: {
+            /** Qty */
+            qty: number;
+            /** Reason */
+            reason: string | null;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "BUY" | "SELL";
+            /** Time */
+            time: number;
+        };
+        /**
+         * TickLabRunRequest
+         * @description ``POST /api/ticklab/run`` body: one stored day of picks and trades.
+         */
+        TickLabRunRequest: {
+            /**
+             * Capital
+             * @default 1000000
+             */
+            capital: number;
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Entry Start */
+            entry_start?: string | null;
+            /**
+             * Flip
+             * @default false
+             */
+            flip: boolean;
+            /** Max Trades */
+            max_trades?: number | null;
+            /**
+             * Scan Time
+             * @default 09:45
+             */
+            scan_time: string;
+            /**
+             * Slippage Bps
+             * @default 5
+             */
+            slippage_bps: number;
+            /**
+             * Top K
+             * @default 3
+             */
+            top_k: number;
+        };
+        /**
+         * TickLabRunResponse
+         * @description ``POST /api/ticklab/run`` body; P&L is net of fees and slippage.
+         */
+        TickLabRunResponse: {
+            /** Candidates */
+            candidates: number;
+            /** Capital */
+            capital: number;
+            /** Capital Per Stock */
+            capital_per_stock: number;
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Entry Start */
+            entry_start: string;
+            /** Fees */
+            fees: number;
+            /** Picks */
+            picks: components["schemas"]["TickLabPick"][];
+            /** Pnl */
+            pnl: number;
+            /** Pnl Pct */
+            pnl_pct: number;
+            /** Scan Time */
+            scan_time: string;
+            /** Slippage Bps */
+            slippage_bps: number;
+            /** Trades */
+            trades: number;
         };
         /** ToolsOut */
         ToolsOut: {
@@ -8662,6 +8844,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SystemStatus"];
+                };
+            };
+        };
+    };
+    ticklab_days_api_ticklab_days_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TickLabDaysResponse"];
+                };
+            };
+        };
+    };
+    ticklab_run_api_ticklab_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TickLabRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TickLabRunResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
