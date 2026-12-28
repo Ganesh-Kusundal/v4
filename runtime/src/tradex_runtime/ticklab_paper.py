@@ -1,0 +1,430 @@
+"""Run tick lab through today's session on live quotes and simulated fills.
+
+The session is apart from the served one: its own pipeline, bus and cash. All it
+takes from the server is a copy of the picks' quotes, and it can only send orders
+to its own :class:`SimulatedFillSource`. State is in memory: a restart loses it.
+
+Quotes reach it in two steps. The handler on the served bus only queues them, so
+paper work never holds up the live order path; :meth:`TickLabPaperSession.poll`,
+on the session's own thread, trades them.
+
+Hand-over from stored to live bars: the feed is subscribed during some minute P,
+which the feed therefore saw only in part. The session waits for the stored bars
+of P, warms up through P, and drops every quote of P or earlier. So each minute
+comes from one source, whole, and the first order can come in P+1.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+from queue import Empty, SimpleQueue
+from typing import Any
+
+from tradex_domain import Timeframe
+from tradex_domain.instruments import Equity
+from tradex_domain.market import Quote
+from tradex_domain.market_calendar import IST, MARKET_CLOSE, is_trading_day, to_ist_naive
+from tradex_market_data.aggregator import SessionBarAggregator
+from tradex_market_data.intraday_selector import scan_coverage, stored_trading_days
+from tradex_market_data.paths import datalake_root
+from tradex_reactive.bus import ReactiveBus
+
+from tradex_runtime.ticklab_day import (
+    build_day_pipeline,
+    first_entry_time,
+    in_order,
+    load_bars,
+    select_picks,
+    summarise,
+    warmup_start,
+)
+
+log = logging.getLogger(__name__)
+
+SCAN_TIME = "09:45"
+_SCAN_GIVE_UP = time(10, 15)
+#: The strategy closes everything at the 15:15 open, so a later start cannot trade.
+_LAST_START = time(15, 15)
+#: A minute after the close, for the last quotes to arrive.
+_FINISH = time(15, 31)
+#: Share of the stocks that must have their last bar before the scan.
+_READY_SHARE = 0.98
+_SCAN_RETRY = timedelta(seconds=30)
+_HANDOVER_RETRY = timedelta(seconds=5)
+_HANDOVER_WAIT = timedelta(minutes=3)
+#: The live sync replaces lake files all session long, and a read can land on one.
+_READ_RETRY = timedelta(seconds=5)
+_READ_TRIES = 6
+_MINUTE = timedelta(minutes=1)
+_CLIENT = "ticklab-paper"
+_ACTIVE = ("waiting_for_scan", "waiting_for_bars", "running")
+_IN_MEMORY = "Kept in memory only: a server restart loses it."
+
+
+class _ReadAgainError(Exception):
+    """A lake read failed and will be tried again."""
+
+
+class PaperRefusedError(RuntimeError):
+    """The paper session cannot start now; the message says why."""
+
+
+class TickLabPaperSession:
+    """One paper session at a time, started and stopped explicitly.
+
+    Started late, it first replays the day's stored bars into the indicators.
+    That places no orders, so it begins flat, trading from the current minute.
+
+    Args:
+        bus: the served session's bus, only read for ``Quote``.
+        registry: the ``FeedRegistry`` the picks are subscribed through.
+        now: the clock; naive values are IST.
+        poll_seconds: how often the session's thread runs :meth:`poll`; ``None``
+            starts no thread and leaves the calls to the caller.
+    """
+
+    def __init__(
+        self,
+        bus: Any,
+        registry: Any,
+        *,
+        now: Callable[[], datetime] | None = None,
+        poll_seconds: float | None = 1.0,
+    ) -> None:
+        self._served_bus = bus
+        self._registry = registry
+        self._clock = now or (lambda: datetime.now(IST))
+        self._poll_seconds = poll_seconds
+        # Guards every field below, and with them the pipeline and its unlocked
+        # bus. Never held during a lake read or a feed call.
+        self._lock = threading.RLock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._status = "idle"
+        self._message = f"No paper session since the server started. {_IN_MEMORY}"
+        self._reset({}, None)
+
+    def _reset(self, params: dict[str, Any], started_at: datetime | None) -> None:
+        self._params = params
+        self._started_at = started_at
+        self._retry_at: datetime | None = None
+        self._failed_reads = 0
+        self._quotes: SimpleQueue[Quote] = SimpleQueue()
+        self._subscription: Any = None
+        self._subscribed: tuple[Any, ...] = ()
+        self._candidates: dict[str, Any] = {}
+        self._symbols: tuple[str, ...] | None = None
+        self._bars: dict[str, list[Any]] = {}
+        self._warm_through: datetime | None = None
+        self._pipeline: Any = None
+        self._candle_bus: Any = None
+        self._aggregator: Any = None
+        self._closed: list[Any] = []
+
+    # -- controls ------------------------------------------------------------------
+
+    def start(
+        self,
+        *,
+        top_k: int = 3,
+        capital: int = 1_000_000,
+        slippage_bps: float = 5.0,
+        flip: bool = False,
+        stop_pct: float | None = None,
+        target_pct: float | None = None,
+        tick_exits: bool = False,
+        max_trades: int | None = None,
+        entry_start: str | None = None,
+    ) -> None:
+        """Start today's session; the parameters are :func:`run_day`'s.
+
+        The stocks are picked from the bars before 09:45, at once if it is later.
+        """
+        params = {
+            "top_k": top_k, "capital": capital, "slippage_bps": slippage_bps, "flip": flip,
+            "stop_pct": stop_pct, "target_pct": target_pct, "tick_exits": tick_exits,
+            "max_trades": max_trades, "entry_start": entry_start,
+        }
+        first_entry_time(entry_start, SCAN_TIME)
+        with self._lock:
+            now = self._now()
+            if self._status in _ACTIVE:
+                raise PaperRefusedError("a paper session is already running")
+            if self._thread is not None and self._thread.is_alive():
+                raise PaperRefusedError("the last paper session is still stopping")
+            if not is_trading_day(now.date()):
+                raise PaperRefusedError(f"{now.date()} is not a trading day")
+            if now.time() >= _LAST_START:
+                raise PaperRefusedError("too late: the strategy is flat from 15:15")
+            self._reset(params, now)
+            waiting = now < self._at(time.fromisoformat(SCAN_TIME))
+            self._status = "waiting_for_scan" if waiting else "waiting_for_bars"
+            self._message = f"Picks stocks at {SCAN_TIME}." if waiting else "Picking stocks."
+            self._stop.clear()
+            if self._poll_seconds is not None:
+                self._thread = threading.Thread(
+                    target=self._work, name="ticklab-paper", daemon=True
+                )
+                self._thread.start()
+
+    def stop(self) -> None:
+        """Stop trading and leave the feed; the last state stays readable. Idempotent."""
+        self._stop.set()
+        self._end("stopped", f"Stopped at {self._now():%H:%M}. {_IN_MEMORY}")
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout=10)
+        self._detach()
+
+    def state(self) -> dict[str, Any]:
+        """Status and, once stocks are picked and warmed up, the result so far.
+
+        ``run`` has :func:`run_day`'s shape, with times in naive IST.
+        """
+        with self._lock:
+            return {
+                "status": self._status,
+                "message": self._message,
+                "started_at": self._started_at,
+                "params": dict(self._params) or None,
+                "run": self._summary(),
+            }
+
+    # -- the session's own thread ----------------------------------------------------
+
+    def _work(self) -> None:
+        try:
+            while True:
+                self.poll()
+                if self._status not in _ACTIVE or self._stop.wait(self._poll_seconds):
+                    return
+        finally:
+            self._detach()
+
+    def poll(self) -> None:
+        """Take the next step that is due: pick, warm up, or trade what arrived."""
+        try:
+            if self._status not in _ACTIVE:
+                return
+            if self._status == "running":
+                self._trade()
+            elif self._now() < (self._retry_at or self._at(time.fromisoformat(SCAN_TIME))):
+                return
+            elif self._symbols is None:
+                self._pick()
+            else:
+                self._warm_up()
+        except _ReadAgainError:
+            return
+        except Exception as exc:  # noqa: BLE001 - shown in the state, never only logged
+            log.exception("tick lab paper session failed")
+            self._end("error", f"{type(exc).__name__}: {exc}")
+        if self._status not in _ACTIVE:
+            self._detach()
+
+    def _read(self, read: Callable[..., Any], *args: Any) -> Any:
+        try:
+            return read(*args)
+        except Exception as exc:
+            self._failed_reads += 1
+            if self._failed_reads >= _READ_TRIES:
+                raise
+            log.warning("tick lab paper: lake read failed, trying again", exc_info=True)
+            self._retry_at = self._now() + _READ_RETRY
+            raise _ReadAgainError from exc
+
+    def _pick(self) -> None:
+        now, root = self._now(), datalake_root()
+        ready, expected = self._read(scan_coverage, root, self._day, SCAN_TIME)
+        if not expected or ready < expected * _READY_SHARE:
+            have = f"{ready} of {expected} stocks have today's bars up to {SCAN_TIME}"
+            if now >= self._at(_SCAN_GIVE_UP):
+                self._end("error", f"Gave up: only {have}. Is the live lake sync running?")
+            else:
+                self._retry_at = now + _SCAN_RETRY
+                self._say("waiting_for_bars", f"Waiting for the lake: {have}.")
+            return
+        candidates, symbols = self._read(
+            select_picks, root, self._day, SCAN_TIME, self._params["top_k"]
+        )
+        if not symbols:
+            with self._lock:
+                self._candidates, self._symbols = candidates, symbols
+            self._end("finished", "No stock passed the pick rule today.")
+            return
+        instruments = tuple(Equity.of("NSE", s) for s in symbols)
+        wanted = {i.instrument_id for i in instruments}
+        quotes = self._quotes
+
+        def queue(quote: Quote) -> None:
+            if quote.instrument.instrument_id in wanted:
+                quotes.put(quote)
+
+        with self._lock:
+            if self._status not in _ACTIVE:
+                return
+            self._subscribed = instruments
+            self._subscription = self._served_bus.of_type(Quote).subscribe(queue)
+        self._registry.subscribe(instruments, client=_CLIENT)
+        through = self._now().replace(second=0, microsecond=0)
+        with self._lock:
+            self._subscribed = instruments  # a stop() meanwhile may have cleared it
+            self._candidates, self._symbols = candidates, symbols
+            self._warm_through = through
+            self._retry_at = through + _MINUTE
+        self._say(
+            "waiting_for_bars",
+            f"Picked {', '.join(symbols)}. Waiting for their stored {through:%H:%M} bars.",
+        )
+
+    def _warm_up(self) -> None:
+        now, through, symbols = self._now(), self._warm_through, self._symbols
+        assert through is not None and symbols
+        first = warmup_start(self._read(stored_trading_days, datalake_root()), self._day)
+        stored_bars = self._read(load_bars, symbols, first, self._day, None)
+        bars = {
+            symbol: [c for c in stored if c.timestamp <= through]
+            for symbol, stored in stored_bars.items()
+        }
+        late = [s for s, b in bars.items() if not b or b[-1].timestamp != through]
+        if late and now < through + _MINUTE + _HANDOVER_WAIT:
+            self._retry_at = now + _HANDOVER_RETRY
+            return
+        p = self._params
+        pipeline = build_day_pipeline(
+            symbols,
+            p["capital"],
+            p["slippage_bps"],
+            p["tick_exits"],
+            capital_per_stock=Decimal(p["capital"]) / p["top_k"],
+            entry_start=first_entry_time(p["entry_start"], SCAN_TIME),
+            max_trades=p["max_trades"],
+            flip=p["flip"],
+            stop_pct=p["stop_pct"],
+            target_pct=p["target_pct"],
+        )
+        for bar in in_order(bars):
+            pipeline.step(bar, warmup=True)
+        pipeline.end_warmup()
+        missing = f" No stored {through:%H:%M} bar for {', '.join(late)}." if late else ""
+        with self._lock:
+            if self._status not in _ACTIVE:  # stopped during the warm-up
+                pipeline.close()
+                return
+            self._bars, self._pipeline = bars, pipeline
+            # A bus of its own: a closed bar must reach the pipeline before the
+            # quote that closed it does.
+            self._candle_bus = ReactiveBus()
+            self._aggregator = SessionBarAggregator(
+                self._candle_bus, self._subscribed, Timeframe.M1, on_candle=self._closed.append
+            )
+        self._say(
+            "running",
+            f"Paper trading from {through + _MINUTE:%H:%M}; earlier minutes only warmed up "
+            f"the indicators.{missing} {_IN_MEMORY}",
+        )
+
+    def _trade(self) -> None:
+        with self._lock:
+            while self._status == "running":
+                try:
+                    quote = self._quotes.get_nowait()
+                except Empty:
+                    break
+                self._on_quote(quote)
+            if self._status == "running" and self._now() >= self._at(_FINISH):
+                self._aggregator.flush()
+                self._deliver_closed()
+                self._end("finished", f"The session is over. {_IN_MEMORY}")
+
+    def _on_quote(self, quote: Quote) -> None:
+        if quote.timestamp is None:
+            return
+        stamp = to_ist_naive(quote.timestamp)
+        if not self._warm_through + _MINUTE <= stamp < self._at(MARKET_CLOSE):
+            return
+        # The pipeline runs on the lake's clock, naive IST.
+        quote = replace(quote, timestamp=stamp)
+        self._candle_bus.publish(quote)
+        self._deliver_closed()
+        self._pipeline.bus.publish(quote)
+        self._raise_failure()
+
+    def _deliver_closed(self) -> None:
+        while self._closed:
+            bar = self._closed.pop(0)
+            bar = replace(bar, timestamp=to_ist_naive(bar.timestamp))
+            seen = self._bars[bar.instrument.symbol]
+            if seen and bar.timestamp <= seen[-1].timestamp:
+                continue  # rebuilt from a late print: that minute was delivered
+            seen.append(bar)
+            self._pipeline.push_candle(bar)
+            self._raise_failure()
+
+    def _raise_failure(self) -> None:
+        if self._pipeline.pipeline_errors:
+            raise self._pipeline.pipeline_errors[0]
+
+    # -- shared bits -------------------------------------------------------------------
+
+    def _now(self) -> datetime:
+        return to_ist_naive(self._clock())
+
+    @property
+    def _day(self) -> date:
+        assert self._started_at is not None
+        return self._started_at.date()
+
+    def _at(self, moment: time) -> datetime:
+        return datetime.combine(self._day, moment)
+
+    def _say(self, status: str, message: str) -> None:
+        """Set the state, unless the session ended meanwhile."""
+        with self._lock:
+            if self._status in _ACTIVE:
+                self._status, self._message = status, message
+
+    def _end(self, status: str, message: str) -> None:
+        with self._lock:
+            if self._status in _ACTIVE:
+                self._say(status, message)
+                if self._pipeline is not None:
+                    self._pipeline.close()
+
+    def _detach(self) -> None:
+        with self._lock:
+            subscription, self._subscription = self._subscription, None
+            instruments, self._subscribed = self._subscribed, ()
+        if subscription is not None:
+            subscription.dispose()
+        if instruments:
+            try:
+                self._registry.unsubscribe(instruments, client=_CLIENT)
+            except Exception:  # noqa: BLE001 - the session is over either way
+                log.warning("tick lab paper: feed unsubscribe failed", exc_info=True)
+
+    def _summary(self) -> dict[str, Any] | None:
+        if self._symbols is None or (self._symbols and self._pipeline is None):
+            return None
+        p = self._params
+        return summarise(
+            self._day,
+            self._candidates,
+            self._symbols,
+            self._bars,
+            list(self._pipeline.recorded_fills) if self._pipeline is not None else [],
+            top_k=p["top_k"],
+            scan_time=SCAN_TIME,
+            entry_start=first_entry_time(p["entry_start"], SCAN_TIME),
+            capital=p["capital"],
+            slippage_bps=p["slippage_bps"],
+            day_over=self._status == "finished",
+        )
+
+
+__all__ = ["SCAN_TIME", "PaperRefusedError", "TickLabPaperSession"]

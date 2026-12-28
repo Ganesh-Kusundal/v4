@@ -321,6 +321,38 @@ def stored_trading_days(lake_root: Path) -> list[date]:
     return [row[0] for row in rows]
 
 
+def scan_coverage(lake_root: Path, day: date, scan_time: str) -> tuple[int, int]:
+    """``(ready, expected)`` stocks for a scan of *day*, for a lake still being written.
+
+    Expected: those with bars on the last stored day before *day*. Ready: those
+    of them whose bar of the minute before ``scan_time`` is stored too.
+    """
+    files = _collect_partition_files(lake_root, day, day, 10, None)
+    if not files:
+        return 0, 0
+    last_bar = datetime.combine(day, _parse_scan_time(scan_time)) - timedelta(minutes=1)
+    with duckdb.connect(":memory:") as con:
+        row = con.execute(
+            """
+            WITH bars AS (
+                SELECT symbol, timestamp
+                FROM read_parquet(?, union_by_name=true)
+                WHERE lower(kind) IN ('equity', 'eq')
+            ),
+            expected AS (
+                SELECT DISTINCT symbol FROM bars WHERE CAST(timestamp AS DATE) = (
+                    SELECT max(CAST(timestamp AS DATE)) FROM bars WHERE timestamp < ?
+                )
+            )
+            SELECT count(*) FILTER (WHERE symbol IN (
+                SELECT symbol FROM bars WHERE timestamp = ?
+            )), count(*) FROM expected
+            """,
+            [[str(f) for f in files], datetime.combine(day, time.min), last_bar],
+        ).fetchone()
+    return (int(row[0]), int(row[1])) if row else (0, 0)
+
+
 def load_intraday_candidates(
     lake_root: Path,
     spec: SelectorSpec,
@@ -510,6 +542,7 @@ __all__ = [
     "build_intraday_feature_ctes",
     "load_intraday_candidates",
     "load_prior_day_stats",
+    "scan_coverage",
     "select_intraday_watchlists",
     "stored_trading_days",
 ]
