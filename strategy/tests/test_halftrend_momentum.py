@@ -248,6 +248,16 @@ def test_future_bars_do_not_change_past_fills(monkeypatch) -> None:
         assert _fills(_tape(script, monkeypatch, minutes)) == [f for f in whole if f[0] < cut]
 
 
+@pytest.mark.parametrize(("bar", "exit_price"), [
+    ((100, 100, 97, 98), 98.0),  # short from 100: target 2% below
+    ((100, 103, 100, 100), 103.0),  # stop 1% above; the bar printed through it
+])
+def test_stop_and_target_close_a_short(bar, exit_price, monkeypatch) -> None:
+    script = {"10:04": _DOWN, "10:09": {"bar": bar}}
+    fills = _fills(_tape(script, monkeypatch), stop_pct=1.0, target_pct=2.0)
+    assert fills == [("10:05", "SELL", 100.0), ("10:05", "BUY", exit_price)]
+
+
 def test_rejects_bars_it_cannot_read() -> None:
     from dataclasses import replace
 
@@ -259,6 +269,8 @@ def test_rejects_bars_it_cannot_read() -> None:
 @pytest.mark.parametrize("params", [
     {"capital_per_stock": 0}, {"size_pct": 0}, {"size_pct": 1.5},
     {"max_trades": 0}, {"max_daily_loss_pct": 0}, {"entry_start": "late"},
+    {"stop_pct": 1.0}, {"target_pct": 1.0},
+    {"stop_pct": 0, "target_pct": 1}, {"stop_pct": 1, "target_pct": 100},
 ])
 def test_rejects_bad_parameters(params) -> None:
     with pytest.raises(ValueError):

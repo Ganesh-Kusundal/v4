@@ -55,6 +55,7 @@ from tradex_execution.fill_sources import (
 from tradex_execution.recovery import InMemoryEventStore
 from tradex_replay.backtest import BacktestEngine
 from tradex_replay.drivers import ReplayRun
+from tradex_replay.synthetic_ticks import SyntheticTickGenerator
 from tradex_runtime import startup
 from tradex_strategy.core.sizing import PositionSizer
 from tradex_strategy.extensions.strategies.bracket_breakout import BracketBreakoutStrategy
@@ -173,13 +174,16 @@ def _positions_snapshot(positions: list[Any]) -> tuple[tuple[str, Decimal, Decim
     return tuple(sorted(rows, key=lambda r: r[0]))
 
 
-def _run_backtest(tape: _TapeWithWarmup, make: Any = _bracket_strategy) -> _ModeOutcome:
+def _run_backtest(
+    tape: _TapeWithWarmup, make: Any = _bracket_strategy, *, tick_exits: bool = False
+) -> _ModeOutcome:
     strategy = make()
     result = BacktestEngine(
         fee_calculator=FeeCalculator(),
         initial_capital=_INITIAL_CAPITAL,
         max_order_value=_MAX_ORDER_VALUE,
         risk_fraction=_RISK_FRACTION,
+        tick_exits=tick_exits,
     ).run(strategy, tape)
     fills = tuple(_fill_tuple(f) for f in result.fill_records)
     positions = tuple(
@@ -202,7 +206,9 @@ def _run_backtest(tape: _TapeWithWarmup, make: Any = _bracket_strategy) -> _Mode
     return _ModeOutcome(fills=fills, positions=positions, cash=cash)
 
 
-def _make_replay_pipeline(strategy_id: str = _STRATEGY_ID, make: Any = _bracket_strategy):
+def _make_replay_pipeline(
+    strategy_id: str = _STRATEGY_ID, make: Any = _bracket_strategy, *, tick_exits: bool = False
+):
     clock = SimClock()
     limits = RiskLimits(
         max_order_value=UNBOUNDED,
@@ -246,7 +252,7 @@ def _make_replay_pipeline(strategy_id: str = _STRATEGY_ID, make: Any = _bracket_
         metrics=None,
         bus_threading="plain",
         corporate_actions=None,
-        execution=ExecutionKnobs.backtest(),
+        execution=ExecutionKnobs.backtest(tick_exits=tick_exits),
         strategies=[strategy],
         sizer=sizer,
         allow_short=True,
@@ -255,16 +261,16 @@ def _make_replay_pipeline(strategy_id: str = _STRATEGY_ID, make: Any = _bracket_
     return pipeline
 
 
-def _run_replay_with_seek(tape: _TapeWithWarmup) -> _ModeOutcome:
+def _run_replay_with_seek(tape: _TapeWithWarmup, *, tick_exits: bool = False) -> _ModeOutcome:
     run = ReplayRun(
         "parity-replay",
-        pipeline_factory=_make_replay_pipeline,
+        pipeline_factory=partial(_make_replay_pipeline, tick_exits=tick_exits),
         events=tape,
     )
     try:
         # Advance past entry #1 and stop #1 (bar 23), then seek back to bar 22
         # (open position mid-flight) and play through the end.
-        while run.cursor <= 24:
+        while run.cursor <= 24 or len(run.pipeline.recorded_fills) < 2:
             assert run.step()
         run.seek(tape[22].timestamp)
         run.play()
@@ -316,8 +322,38 @@ def _drive_session_tape(
             on_bar(candle)
 
 
+def _drive_session_ticks(
+    session: Any, tape: _TapeWithWarmup, current_time: list[datetime], on_tick: Any = None
+) -> None:
+    """Publish the tape's modelled ticks as quotes; the aggregator closes the bars."""
+    for candle in tape[:tape.warmup_count]:
+        current_time[0] = candle.timestamp
+        session.pipeline.step(candle, warmup=True)
+    session.pipeline.end_warmup()
+    generator = SyntheticTickGenerator(None, method="ohlc")
+    ticks = [q for candle in tape[tape.warmup_count:] for q in generator.iter_ticks(candle)]
+    # A next-minute quote closes the final bar.
+    ticks.append(_quote(tape[-1].timestamp + timedelta(minutes=1), tape[-1].ohlc.close.value))
+    for quote in ticks:
+        current_time[0] = quote.timestamp
+        session.bus.publish(quote)
+        if on_tick is not None:
+            on_tick(Candle(
+                instrument=quote.instrument,
+                timeframe=Timeframe.M1,
+                ohlc=OHLC(open=quote.ltp, high=quote.ltp, low=quote.ltp, close=quote.ltp),
+                volume=quote.volume,
+                timestamp=quote.timestamp,
+            ))
+
+
 def _run_paper_boot(
-    tmp_path: Path, tape: _TapeWithWarmup, fill_path: str, make: Any = _bracket_strategy
+    tmp_path: Path,
+    tape: _TapeWithWarmup,
+    fill_path: str,
+    make: Any = _bracket_strategy,
+    *,
+    tick_exits: bool = False,
 ) -> _ModeOutcome:
     db_path = tmp_path / f"paper-{fill_path}.db"
     current_time = [tape[0].timestamp]
@@ -331,11 +367,13 @@ def _run_paper_boot(
             book_spread_bps=Decimal("0"),
             fill_reference="next_open",
             auto_register_examples=False,
+            tick_exits=tick_exits,
         ),
         # Empty feed_instruments avoids wiring BarAggregator onto the bus while
         # driving completed candles directly via pipeline.push_candle() and
-        # clock-aligned Quote marks via session.bus.publish().
-        feed_instruments=(),
+        # clock-aligned Quote marks via session.bus.publish(). With tick_exits
+        # the session is driven by quotes alone and closes its own bars.
+        feed_instruments=(_INSTRUMENT,) if tick_exits else (),
     )
     broker = PaperBroker(starting_cash=_INITIAL_CAPITAL, clock=lambda: current_time[0])
     session = startup.boot(
@@ -348,7 +386,10 @@ def _run_paper_boot(
     session.bus.of_type(OrderFilled).subscribe(lambda ev: fills.append(ev.fill))
     try:
         session.pipeline.register_strategy(make())
-        _drive_session_tape(session, tape, current_time, warmup=True)
+        if tick_exits:
+            _drive_session_ticks(session, tape, current_time)
+        else:
+            _drive_session_tape(session, tape, current_time, warmup=True)
         positions = _positions_snapshot(session.engine.cache.all_positions())
         cash = session.engine.cash_snapshot().cash
     finally:
@@ -518,7 +559,12 @@ class _DeterministicLiveBroker:
 
 
 def _run_live_boot(
-    tmp_path: Path, tape: _TapeWithWarmup, monkeypatch: Any, strategy_id: str = "bracket_breakout"
+    tmp_path: Path,
+    tape: _TapeWithWarmup,
+    monkeypatch: Any,
+    strategy_id: str = "bracket_breakout",
+    *,
+    tick_exits: bool = False,
 ) -> _ModeOutcome:
     db_path = tmp_path / "live.db"
     current_time = [tape[0].timestamp]
@@ -535,6 +581,7 @@ def _run_live_boot(
             fees_enabled=True,
             fill_reference="next_open",
             strategy_ids=(strategy_id,),
+            tick_exits=tick_exits,
         ),
         feed_instruments=(_INSTRUMENT,),
     )
@@ -558,36 +605,43 @@ def _run_live_boot(
     fills: list[Any] = []
     session.bus.of_type(OrderFilled).subscribe(lambda ev: fills.append(ev.fill))
     try:
-        for idx in range(tape.warmup_count):
-            candle = tape[idx]
-            current_time[0] = candle.timestamp
-            session.pipeline.step(candle, warmup=True)
-        session.pipeline.end_warmup()
-        for idx in range(tape.warmup_count, len(tape)):
-            candle = tape[idx]
-            # The first tick of bar `idx` closes bar `idx-1` in BarAggregator,
-            # triggering push_candle(bar[idx-1]) and flushing any pending entry.
-            current_time[0] = candle.timestamp
-            session.bus.publish(_quote(candle.timestamp, candle.ohlc.open.value))
-            if idx > tape.warmup_count:
-                prev = tape[idx - 1]
-                broker.flush_entry_fill(prev)
-                broker.on_bar_brackets(prev)
-            for seconds, price in (
-                (15, candle.ohlc.high.value),
-                (30, candle.ohlc.low.value),
-                (45, candle.ohlc.close.value),
-            ):
-                ts = candle.timestamp + timedelta(seconds=seconds)
-                current_time[0] = ts
-                session.bus.publish(_quote(ts, price))
-        # Close the final bar with a sentinel next-minute open quote.
-        last = tape[-1]
-        end_ts = last.timestamp + timedelta(minutes=1)
-        current_time[0] = end_ts
-        session.bus.publish(_quote(end_ts, last.ohlc.close.value))
-        broker.flush_entry_fill(last)
-        broker.on_bar_brackets(last)
+        if tick_exits:
+            def _venue(tick: Candle) -> None:
+                broker.flush_entry_fill(tick)
+                broker.on_bar_brackets(tick)
+
+            _drive_session_ticks(session, tape, current_time, on_tick=_venue)
+        else:
+            for idx in range(tape.warmup_count):
+                candle = tape[idx]
+                current_time[0] = candle.timestamp
+                session.pipeline.step(candle, warmup=True)
+            session.pipeline.end_warmup()
+            for idx in range(tape.warmup_count, len(tape)):
+                candle = tape[idx]
+                # The first tick of bar `idx` closes bar `idx-1` in BarAggregator,
+                # triggering push_candle(bar[idx-1]) and flushing any pending entry.
+                current_time[0] = candle.timestamp
+                session.bus.publish(_quote(candle.timestamp, candle.ohlc.open.value))
+                if idx > tape.warmup_count:
+                    prev = tape[idx - 1]
+                    broker.flush_entry_fill(prev)
+                    broker.on_bar_brackets(prev)
+                for seconds, price in (
+                    (15, candle.ohlc.high.value),
+                    (30, candle.ohlc.low.value),
+                    (45, candle.ohlc.close.value),
+                ):
+                    ts = candle.timestamp + timedelta(seconds=seconds)
+                    current_time[0] = ts
+                    session.bus.publish(_quote(ts, price))
+            # Close the final bar with a sentinel next-minute open quote.
+            last = tape[-1]
+            end_ts = last.timestamp + timedelta(minutes=1)
+            current_time[0] = end_ts
+            session.bus.publish(_quote(end_ts, last.ohlc.close.value))
+            broker.flush_entry_fill(last)
+            broker.on_bar_brackets(last)
         positions = _positions_snapshot(session.engine.cache.all_positions())
         cash = session.engine.cash_snapshot().cash
     finally:
@@ -597,6 +651,28 @@ def _run_live_boot(
         positions=positions,
         cash=cash,
     )
+
+
+def _assert_modes_agree(
+    bt: _ModeOutcome, replay: _ModeOutcome, others: dict[str, _ModeOutcome]
+) -> None:
+    runs = {"backtest": bt, "replay_with_seek": replay, **others}
+    for name, outcome in runs.items():
+        assert outcome.fills == bt.fills, (
+            f"{name} fills diverged:\n  {name}={outcome.fills}\n  bt={bt.fills}"
+        )
+        assert outcome.positions == bt.positions, (
+            f"{name} positions diverged: {outcome.positions} vs {bt.positions}"
+        )
+        # BacktestResult.equity_curve is list[float] (drivers.py), so compare
+        # exact Decimal across replay/paper/live and within 1e-9 of float64 bt.
+        if name != "backtest":
+            assert outcome.cash == replay.cash, (
+                f"{name} cash diverged from replay: {outcome.cash} vs {replay.cash}"
+            )
+        assert abs(outcome.cash - bt.cash) <= Decimal("1e-9"), (
+            f"{name} cash diverged from backtest: {outcome.cash} vs {bt.cash}"
+        )
 
 
 def test_four_modes_produce_identical_fills_with_brackets_and_warmup(
@@ -614,29 +690,51 @@ def test_four_modes_produce_identical_fills_with_brackets_and_warmup(
     assert len(bt.fills) == 4, f"expected 4 fills on reference backtest, got {bt.fills}"
     assert bt.positions == (), f"expected flat terminal book, got {bt.positions}"
 
-    runs = {
-        "backtest": bt,
-        "replay_with_seek": replay,
+    _assert_modes_agree(bt, replay, {
         "paper_slippage_model": paper_slip,
         "paper_book_matching": paper_book,
         "live_mock_broker": live,
-    }
-    for name, outcome in runs.items():
-        assert outcome.fills == bt.fills, (
-            f"{name} fills diverged:\n  {name}={outcome.fills}\n  bt={bt.fills}"
+    })
+
+
+def test_four_modes_fill_on_the_same_tick_with_tick_exits(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    tape = _build_bracket_tape()
+
+    bt = _run_backtest(tape, tick_exits=True)
+    _assert_modes_agree(bt, _run_replay_with_seek(tape, tick_exits=True), {
+        "paper_slippage_model": _run_paper_boot(tmp_path, tape, SLIPPAGE_MODEL, tick_exits=True),
+        "paper_book_matching": _run_paper_boot(tmp_path, tape, BOOK_MATCHING, tick_exits=True),
+        "live_mock_broker": _run_live_boot(tmp_path, tape, monkeypatch, tick_exits=True),
+    })
+
+    # Bar 23 falls (open, high, low, close) and bar 27 rises (open, low, high,
+    # close): each exit lands on the +40s tick that crossed, not on the +59s close.
+    assert [(f[0], f[2], f[4]) for f in bt.fills] == [
+        (tape[22].timestamp, "BUY", Decimal("101.00")),
+        (tape[23].timestamp + timedelta(seconds=40), "SELL", Decimal("99.00")),
+        (tape[26].timestamp, "BUY", Decimal("102.00")),
+        (tape[27].timestamp + timedelta(seconds=40), "SELL", Decimal("105.53571428571429")),
+    ]
+    assert bt.positions == ()
+
+
+def test_bracket_run_without_tick_exits_is_unchanged() -> None:
+    """Values recorded from this run before ``tick_exits`` existed (078b60f4)."""
+    tape = _build_bracket_tape()
+    outcome = _run_backtest(tape)
+    assert outcome.fills == tuple(
+        (tape[bar].timestamp, "NSE:RELIANCE", side, Decimal(qty), Decimal(price), _STRATEGY_ID)
+        for bar, side, qty, price in (
+            (22, "BUY", "666", "101.00"),
+            (23, "SELL", "666", "99.00"),
+            (26, "BUY", "564", "102.00"),
+            (27, "SELL", "564", "105.53571428571429"),
         )
-        assert outcome.positions == bt.positions, (
-            f"{name} positions diverged: {outcome.positions} vs {bt.positions}"
-        )
-        # BacktestResult.equity_curve is list[float] (drivers.py), so compare
-        # exact Decimal across replay/paper/live and within 1e-9 of float64 bt.
-        if name != "backtest":
-            assert outcome.cash == replay.cash, (
-                f"{name} cash diverged from replay: {outcome.cash} vs {replay.cash}"
-            )
-        assert abs(outcome.cash - bt.cash) <= Decimal("1e-9"), (
-            f"{name} cash diverged from backtest: {outcome.cash} vs {bt.cash}"
-        )
+    )
+    assert outcome.positions == ()
+    assert outcome.cash == Decimal("100524.12285714287")
 
 
 def _halftrend_strategy(strategy_id: str = "halftrend_momentum:RELIANCE") -> Any:

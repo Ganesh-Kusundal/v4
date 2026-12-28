@@ -56,8 +56,14 @@ def run_day(
     max_trades: int | None = None,
     flip: bool = False,
     slippage_bps: float = 5.0,
+    stop_pct: float | None = None,
+    target_pct: float | None = None,
+    tick_exits: bool = False,
 ) -> dict[str, Any]:
     """Pick and trade one stored day.
+
+    ``stop_pct`` and ``target_pct`` (percent, both or neither) protect every
+    entry. ``tick_exits`` checks them on each bar's modelled ticks, not once a bar.
 
     Returns the picks with their features, fills and P&L, and the day total.
     Times are naive IST, as stored.
@@ -86,7 +92,19 @@ def run_day(
     at = days.index(day)
     bars = _load_bars(symbols, days[max(0, at - WARMUP_DAYS)], day)
     records = (
-        _run(bars, day, capital, per_stock, first_entry, max_trades, flip, slippage)
+        _run(
+            bars,
+            day,
+            capital,
+            slippage,
+            tick_exits,
+            capital_per_stock=per_stock,
+            entry_start=first_entry,
+            max_trades=max_trades,
+            flip=flip,
+            stop_pct=stop_pct,
+            target_pct=target_pct,
+        )
         if symbols
         else []
     )
@@ -97,7 +115,8 @@ def run_day(
         instrument = Equity.of("NSE", symbol)
         mine = [r for r in records if r["instrument"] == str(instrument.instrument_id)]
         fills = [
-            {k: r[k] for k in ("time", "side", "price", "qty", "fee", "reason")}
+            {k: r[k] for k in ("time", "side", "price", "qty", "fee")}
+            | {"reason": r.get("exit_kind") or r["reason"]}
             for r in mine
             if not r["rejected"]
         ]
@@ -154,11 +173,9 @@ def _run(
     bars: dict[str, list[Any]],
     day: date,
     capital: int,
-    per_stock: Decimal,
-    entry_start: str,
-    max_trades: int | None,
-    flip: bool,
     slippage: PercentageSlippageModel,
+    tick_exits: bool,
+    **params: Any,
 ) -> list[dict[str, Any]]:
     from tradex_replay.drivers import run_backtest
 
@@ -176,10 +193,7 @@ def _run(
         HalfTrendMomentumStrategy(
             f"halftrend_momentum:{symbol}",
             Equity.of("NSE", symbol),
-            capital_per_stock=per_stock,
-            entry_start=entry_start,
-            max_trades=max_trades,
-            flip=flip,
+            **params,
         )
         for symbol in bars
     ]
@@ -215,7 +229,7 @@ def _run(
         metrics=None,
         bus_threading="plain",
         corporate_actions=None,
-        execution=ExecutionKnobs.backtest(),
+        execution=ExecutionKnobs.backtest(tick_exits=tick_exits),
         strategies=strategies,
         # The strategy states its own quantity. The cap sits far above it, or it
         # would cut the exit of a winning trade, worth more than its entry.
@@ -223,7 +237,7 @@ def _run(
             max_order_value=cash * 10,
             risk_fraction=Decimal(1),
             equity=cash,
-            fallback_notional=per_stock,
+            fallback_notional=params["capital_per_stock"],
             label="ticklab",
         ),
         allow_short=True,

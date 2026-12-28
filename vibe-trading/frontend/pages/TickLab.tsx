@@ -21,6 +21,8 @@ const TH = "px-3 py-2 text-left text-[11px] font-medium uppercase tracking-wide 
 const TD = "px-3 py-2 font-mono text-xs tabular-nums";
 const money = (v: number) => formatMetricVal("net_profit", v);
 const signed = (v: number) => (v > 0 ? "text-success" : v < 0 ? "text-danger" : undefined);
+/** IST clock of a fill; a per tick fill inside a minute keeps its seconds. */
+const fillClock = (time: number) => formatIstTime(time - (time % 60)).slice(-5) + (time % 60 ? `:${String(time % 60).padStart(2, "0")}` : "");
 const pct = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
 
 export function TickLab() {
@@ -31,6 +33,9 @@ export function TickLab() {
   const [capital, setCapital] = useState("1000000");
   const [slippage, setSlippage] = useState("5");
   const [flip, setFlip] = useState(false);
+  const [stop, setStop] = useState("");
+  const [target, setTarget] = useState("");
+  const [tickExits, setTickExits] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<Run | null>(null);
@@ -66,6 +71,8 @@ export function TickLab() {
     setBody(null);
     const next: RunBody = {
       day, top_k: Number(topK), capital: Number(capital), slippage_bps: Number(slippage), flip, scan_time: "09:45",
+      // The server takes the two levels as a pair; the form requires both or neither.
+      ...(stop && target ? { stop_pct: Number(stop), target_pct: Number(target), tick_exits: tickExits } : {}),
     };
     try {
       setResult(await api.runTickLab(next));
@@ -106,6 +113,12 @@ export function TickLab() {
         {field(t("tickLab.topK"), <input className={cn(INPUT, "w-24")} type="number" min={1} max={15} required value={topK} onChange={(e) => setTopK(e.target.value)} />)}
         {field(t("tickLab.capital"), <input className={cn(INPUT, "w-36")} type="number" min={1} step="any" required value={capital} onChange={(e) => setCapital(e.target.value)} />)}
         {field(t("tickLab.slippage"), <input className={cn(INPUT, "w-24")} type="number" min={0} max={100} step="any" required value={slippage} onChange={(e) => setSlippage(e.target.value)} />)}
+        {field(t("tickLab.stop"), <input className={cn(INPUT, "w-24")} type="number" min={0.1} max={20} step="any" placeholder={t("tickLab.off")} required={Boolean(target)} value={stop} onChange={(e) => setStop(e.target.value)} />)}
+        {field(t("tickLab.target"), <input className={cn(INPUT, "w-24")} type="number" min={0.1} max={50} step="any" placeholder={t("tickLab.off")} required={Boolean(stop)} value={target} onChange={(e) => setTarget(e.target.value)} />)}
+        <label className="flex h-9 items-center gap-2 text-sm">
+          <input type="checkbox" className="h-4 w-4" disabled={!stop || !target} checked={tickExits} onChange={(e) => setTickExits(e.target.checked)} />
+          {t("tickLab.tickExits")}
+        </label>
         <label className="flex h-9 items-center gap-2 text-sm">
           <input type="checkbox" className="h-4 w-4" checked={flip} onChange={(e) => setFlip(e.target.checked)} />
           {t("tickLab.flip")}
@@ -206,7 +219,7 @@ function PickDetail({ day, pick, live, tick }: { day: string; pick: Pick; live: 
           : <Table
               label={t("tickLab.fills", { symbol: pick.symbol })}
               head={[t("tickLab.time"), t("tickLab.side"), t("tickLab.price"), t("tickLab.qty"), t("tickLab.fee"), t("tickLab.reason")]}
-              rows={pick.fills.map((f) => [formatIstTime(f.time).slice(-5), <Side key="s" side={f.side} />, f.price.toFixed(2), f.qty, money(f.fee), (f.reason ?? "—").replace("_", " ")])}
+              rows={pick.fills.map((f) => [fillClock(f.time), <Side key="s" side={f.side} />, f.price.toFixed(2), f.qty, money(f.fee), (f.reason ?? "—").replace("_", " ")])}
             />}
         {pick.rejected.length > 0 && (
           <>
@@ -291,7 +304,7 @@ function PickChart({ day, pick, live, tick }: { day: string; pick: Pick; live: b
   return (
     <CandlestickChart
       data={shown}
-      markers={pick.fills.map((f) => ({ time: String(f.time), side: f.side, price: f.price }))}
+      markers={pick.fills.map((f) => ({ time: String(f.time - (f.time % 60)), side: f.side, price: f.price }))}
       height={440}
       hideRangeSelector
       serverIndicatorsOnly

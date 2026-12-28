@@ -85,6 +85,7 @@ class ReactiveStrategyEngine:
         fill_reference: str = "next_open",
         pending_max_age_bars: int = 0,
         fill_delay_bars: int = 0,
+        fill_on_tick: bool = False,
         sizer: PositionSizer | None = None,
         analytics: AnalyticsRuntime | None = None,
         analytics_managed_externally: bool = False,
@@ -120,6 +121,10 @@ class ReactiveStrategyEngine:
                 the next-bar fill; ``N`` releases the order at the ``N``-th bar
                 after the one it would normally fill at, re-priced at that later
                 bar's open. Only affects ``next_open`` (deferred) orders.
+            fill_on_tick: when ``True`` a ``next_open`` order is released by the
+                first tick after its signal instead of by the next bar. The
+                owner must call :meth:`flush_pending` per tick (``Pipeline``
+                does); bars then only age the queue.
             sizer: the ``PositionSizer`` for this engine. ``None`` means
                 :func:`~tradex_strategy.core.sizing.unconfigured_sizer`.
             analytics: optional ``AnalyticsRuntime`` each candle is ingested
@@ -229,6 +234,7 @@ class ReactiveStrategyEngine:
         # 0 == no expiry (backward-compat). > 0 == cancel after N bars.
         self._pending_max_age_bars = pending_max_age_bars
         self._fill_delay_bars = fill_delay_bars
+        self._fill_on_tick = fill_on_tick
         # F-47: per-strategy order outcomes. Live publishes ErrorOccurred and
         # bumps a session-global counter, so a strategy whose orders are
         # refused reads the same as one that is fine; the backtest re-raises
@@ -266,6 +272,10 @@ class ReactiveStrategyEngine:
     def begin_warmup(self) -> None:
         """Enter warmup: ingest bars into strategies without publishing orders."""
         self._warmup = True
+
+    @property
+    def in_warmup(self) -> bool:
+        return self._warmup
 
     def end_warmup(self) -> None:
         """Leave warmup; the next bar is a requested-window bar."""
@@ -476,7 +486,10 @@ class ReactiveStrategyEngine:
                 if self._fill_reference == "next_open" and not self._warmup:
                     # Fill prior deferred orders at THIS bar's open, then let the
                     # strategy evaluate the bar (its own signal waits for the next).
-                    self._flush_pending(candle)
+                    if self._fill_on_tick:
+                        self._sweep_stale_pending()
+                    else:
+                        self._flush_pending(candle)
             # Routing guard (Phase 1): skip the strategy call for
             # instruments it is not subscribed to. Placed AFTER the
             # bookkeeping above so _bar_count and _flush_pending evolve
@@ -520,9 +533,13 @@ class ReactiveStrategyEngine:
             for entry in entries
         )
 
-    def flush_pending(self, candle: Any) -> None:
-        """Public flush of deferred orders for *candle* (replay drivers) [REF-5]."""
-        self._flush_pending(candle)
+    def flush_pending(self, candle: Any, *, trigger: Any = None) -> None:
+        """Public flush of deferred orders for *candle* (replay drivers) [REF-5].
+
+        *trigger* is the event behind *candle*: an order decided on that same
+        event stays queued, so no signal fills at the price that caused it.
+        """
+        self._flush_pending(candle, trigger)
 
     def _place(self, request: OrderRequest, strategy_id: str) -> None:
         """Hand *request* to the venue through the injected ``submit`` (AC-22).
@@ -571,7 +588,7 @@ class ReactiveStrategyEngine:
             )
             self._bus.publish(ErrorOccurred(error=exc))
 
-    def _flush_pending(self, candle: Any) -> None:
+    def _flush_pending(self, candle: Any, trigger: Any = None) -> None:
         """Fill deferred orders for *candle*'s instrument at the candle's OPEN.
 
         Mirrors BacktestEngine: a signal on bar N is filled at bar N+1's open.
@@ -591,8 +608,13 @@ class ReactiveStrategyEngine:
             # against its counter — the global _bar_count would let other
             # instruments' bars (or extra handlers) release the order early.
             inst_bar_count = self._bar_count_by_instrument.get(inst_id, 0)
-            due = [p for p in pending_for_inst if p.get("release_at_bar", 0) <= inst_bar_count]
-            waiting = [p for p in pending_for_inst if p.get("release_at_bar", 0) > inst_bar_count]
+            due: list[dict[str, Any]] = []
+            waiting: list[dict[str, Any]] = []
+            for p in pending_for_inst:
+                held = p.get("release_at_bar", 0) > inst_bar_count or (
+                    trigger is not None and p.get("event") is trigger
+                )
+                (waiting if held else due).append(p)
             if waiting:
                 self._pending[inst_id] = waiting
             open_price = Price(value=Decimal(str(candle.ohlc.open.value)))
@@ -835,6 +857,7 @@ class ReactiveStrategyEngine:
                 "signal": result,
                 "quantity": provisional,
                 "correlation_id": correlation_id,
+                "event": event,
                 # Global bar index, for the max-age sweep only (its semantics
                 # are bars processed engine-wide, unchanged).
                 "deferred_at_bar": self._bar_count,
@@ -846,7 +869,7 @@ class ReactiveStrategyEngine:
                 # sibling strategies' wrappers from releasing it early.
                 "release_at_bar": (
                     self._bar_count_by_instrument.get(inst_id, 0)
-                    + 1
+                    + (0 if self._fill_on_tick else 1)
                     + self._fill_delay_bars
                 ),
             })

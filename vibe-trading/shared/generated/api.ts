@@ -5142,6 +5142,9 @@ export interface components {
         /**
          * TickLabFill
          * @description One fill; ``time`` is the chart's epoch seconds of the bar it filled on.
+         *
+         *     With ``tick_exits`` it is the tick inside that bar. ``reason`` is the
+         *     strategy's, or ``stop`` / ``target`` for a protective exit.
          */
         TickLabFill: {
             /** Fee */
@@ -5240,6 +5243,12 @@ export interface components {
              * @default 5
              */
             slippage_bps: number;
+            /** Stop Pct */
+            stop_pct?: number | null;
+            /** Target Pct */
+            target_pct?: number | null;
+            /** Tick Exits */
+            tick_exits?: boolean;
             /**
              * Top K
              * @default 3

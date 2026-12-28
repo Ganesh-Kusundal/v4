@@ -18,8 +18,10 @@ The HalfTrend is computed here: ``context.analytics`` holds the pipeline's
 1-minute bars, and this strategy reads 5-minute ones. A test pins it to the native
 ``halftrend`` indicator.
 
-There is no stop and no target, so signals carry no bracket. It is long and
-short: the run must allow shorts (``allow_short``) or every short is refused.
+By default there is no stop and no target. With ``stop_pct`` and ``target_pct``
+every entry declares both, measured from the price it was decided on, and the
+engine carries them onto the order. It is long and short: the run must allow
+shorts (``allow_short``) or every short is refused.
 """
 
 from __future__ import annotations
@@ -69,6 +71,8 @@ class HalfTrendMomentumStrategy:
         max_trades: int | None = None,
         flip: bool = False,
         max_daily_loss_pct: float = 0.05,
+        stop_pct: float | None = None,
+        target_pct: float | None = None,
     ) -> None:
         """Initialize the strategy.
 
@@ -82,6 +86,9 @@ class HalfTrendMomentumStrategy:
             flip: Reverse on every opposite flip, also after a losing trade.
             max_daily_loss_pct: Day loss, as a share of the capital, that stops
                 new entries.
+            stop_pct: Stop distance in percent of the entry price (1.0 is 1%).
+            target_pct: Target distance in percent. Give both or neither: the
+                engine and the venue only carry the pair.
         """
         if capital_per_stock <= 0:
             raise ValueError("capital_per_stock must be positive")
@@ -91,6 +98,11 @@ class HalfTrendMomentumStrategy:
             raise ValueError("max_trades must be at least 1")
         if max_daily_loss_pct <= 0:
             raise ValueError("max_daily_loss_pct must be positive")
+        if (stop_pct is None) != (target_pct is None):
+            raise ValueError("stop_pct and target_pct must be given together")
+        for name, value in (("stop_pct", stop_pct), ("target_pct", target_pct)):
+            if value is not None and not 0 < value < 100:
+                raise ValueError(f"{name} must be above 0 and below 100")
         self._id = strategy_id
         self._instrument = instrument
         self._capital = Decimal(str(capital_per_stock))
@@ -99,6 +111,8 @@ class HalfTrendMomentumStrategy:
         self._max_trades = max_trades
         self._flip = flip
         self._loss_limit = self._capital * Decimal(str(max_daily_loss_pct))
+        self._stop_share = None if stop_pct is None else Decimal(str(stop_pct)) / 100
+        self._target_share = None if target_pct is None else Decimal(str(target_pct)) / 100
         self._minutes: list[Any] = []  # 1-minute bars of the open 5-minute bar
         self._bars: list[dict[str, float]] = []
         self._bar_day: date | None = None
@@ -328,7 +342,12 @@ class HalfTrendMomentumStrategy:
         if quantity < 1:
             return None
         self._exiting = None
-        return self._emit(context, side, reason, quantity=quantity)
+        stop = target = None
+        if self._stop_share is not None and self._target_share is not None:
+            away = 1 if side is _BUY else -1
+            stop = price * (1 - away * self._stop_share)
+            target = price * (1 + away * self._target_share)
+        return self._emit(context, side, reason, quantity=quantity, stop=stop, target=target)
 
     def _emit(
         self,
@@ -337,10 +356,18 @@ class HalfTrendMomentumStrategy:
         reason: str,
         *,
         quantity: Decimal | None = None,
+        stop: Decimal | None = None,
+        target: Decimal | None = None,
         reduce_only: bool = False,
     ) -> Signal:
         signal = build_signal(
-            self._instrument, side, reason, context.timestamp, reduce_only=reduce_only
+            self._instrument,
+            side,
+            reason,
+            context.timestamp,
+            stop=stop,
+            target=target,
+            reduce_only=reduce_only,
         )
         if quantity is not None:
             signal = replace(signal, quantity=Quantity(value=quantity))

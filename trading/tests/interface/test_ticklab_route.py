@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -95,6 +95,36 @@ def test_position_left_by_a_short_day_is_closed_at_its_last_bar(lake):
     assert last["fee"] > 0
 
 
+@pytest.mark.parametrize("tick_exits", [False, True])
+def test_stop_and_target_fills_name_their_leg(lake, tick_exits):
+    _seed(lake, {"AAA": 1.0})
+    options = {"top_k": 1, "stop_pct": 1.0, "target_pct": 1.5, "tick_exits": tick_exits}
+    first, second = run_day(DAY, **options)["picks"][0]["fills"][:2]
+    assert (first["reason"], second["reason"]) == ("entry", "target")
+
+    # A 2% spike against the entry, two bars after it.
+    path = lake / f"ohlcv/symbol=AAA/year={DAY.year}/month={DAY.month:02d}/data.parquet"
+    frame = pd.read_parquet(path)
+    row = frame.timestamp == first["time"] + timedelta(minutes=2)
+    side, away = ("low", 0.98) if first["side"] == "BUY" else ("high", 1.02)
+    frame.loc[row, side] = round(first["price"] * away, 2)
+    frame.to_parquet(path, index=False)
+
+    fills = run_day(DAY, **options)["picks"][0]["fills"]
+    assert fills[0] == first
+    assert fills[1]["reason"] == "stop"
+    inside = fills[1]["time"] - first["time"] - timedelta(minutes=2)
+    assert inside in ((timedelta(seconds=20), timedelta(seconds=40)) if tick_exits else (
+        timedelta(0),
+    ))
+
+
+def test_a_lone_stop_is_refused(lake):
+    _seed(lake)
+    with pytest.raises(ValueError, match="together"):
+        run_day(DAY, stop_pct=1.0)
+
+
 def test_days_and_refusals(lake):
     assert list_days() == []
     _seed(lake)
@@ -131,6 +161,11 @@ def test_route(lake):
     assert client.post("/api/ticklab/run", json={"day": "2026-09-21"}).status_code == 400
     bad = {"day": DAY.isoformat(), "stop": "tick"}
     assert client.post("/api/ticklab/run", json=bad).status_code == 422
+    for extra in ({"stop_pct": 1}, {"target_pct": 1}, {"stop_pct": 0, "target_pct": 1}):
+        bad = {"day": DAY.isoformat(), **extra}
+        assert client.post("/api/ticklab/run", json=bad).status_code == 422
+    good = {"day": DAY.isoformat(), "stop_pct": 1, "target_pct": 2, "tick_exits": True}
+    assert client.post("/api/ticklab/run", json=good).status_code == 200
     for scan in ("09:00", "09:34", "12:00"):  # too early for 20 bars, or past the selector
         bad = {"day": DAY.isoformat(), "scan_time": scan}
         assert client.post("/api/ticklab/run", json=bad).status_code == 422

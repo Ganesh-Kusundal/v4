@@ -395,6 +395,9 @@ class ExecutionConfig:
     #: order that never fills is a position the operator did not intend, and
     #: ``0`` is reachable explicitly. Must be >= 0.
     pending_max_age_bars: int = 3
+    #: Check stops and targets, and fill deferred entries, on every quote
+    #: instead of once per finished bar (``ExecutionKnobs.tick_exits``).
+    tick_exits: bool = False
     #: Strategies this session may wire by name. Live requires at least one;
     #: paper/backtest ignore it. Discovered examples are never implied by it.
     strategy_ids: tuple[str, ...] = ()

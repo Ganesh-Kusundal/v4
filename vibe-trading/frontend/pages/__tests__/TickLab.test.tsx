@@ -95,3 +95,15 @@ it("does not rerun a past day", async () => {
   await screen.findByRole("region", { name: "Run summary" });
   expect(poll.enabled).toBe(false);
 });
+
+it("sends the stop, target and per tick switch together", async () => {
+  apiMock.runTickLab.mockResolvedValue({ day: "2026-12-24", trades: 0, fees: 0, pnl: 0, pnl_pct: 0, picks: [] });
+  render(<TickLab />);
+  await screen.findByRole("option", { name: "2026-12-24" });
+  fireEvent.change(screen.getByLabelText("Stop %"), { target: { value: "1" } });
+  fireEvent.change(screen.getByLabelText("Target %"), { target: { value: "2" } });
+  fireEvent.click(screen.getByLabelText("Check exits per tick"));
+  fireEvent.click(screen.getByRole("button", { name: "Run" }));
+  await screen.findByRole("region", { name: "Run summary" });
+  expect(apiMock.runTickLab).toHaveBeenCalledWith(expect.objectContaining({ stop_pct: 1, target_pct: 2, tick_exits: true }));
+});

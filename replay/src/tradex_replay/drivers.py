@@ -12,10 +12,11 @@ from __future__ import annotations
 
 import logging
 import pickle
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
+from itertools import chain, groupby
 from typing import Any
 
 from tradex_analytics.reports import (
@@ -33,6 +34,8 @@ from tradex_application.pipeline import Pipeline
 from tradex_domain import Candle, Fill, Quote, Signal
 from tradex_domain.enums import OrderStatus, Timeframe
 from tradex_domain.value_objects import OrderId
+
+from tradex_replay.synthetic_ticks import SyntheticTickGenerator
 
 log = logging.getLogger(__name__)
 
@@ -89,6 +92,31 @@ def last_mark_per_timestamp(curve: Sequence[float], stamps: Sequence[Any]) -> li
     return [points[0], *(points[i + 1] for i in last_of_stamp)]
 
 
+def _tick_tape(pipeline: Pipeline, events: Sequence[Any]) -> Iterator[Any]:
+    """*events*, with each bar's modelled ticks ahead of the finished bar.
+
+    Unchanged unless the pipeline runs with ``tick_exits``, and for a tape that
+    already carries quotes. Bars sharing a minute have their ticks merged by
+    time, so no instrument sees a later second before another's earlier one.
+    """
+    if not pipeline.execution_knobs.tick_exits or any(
+        isinstance(e, Quote) for e in events
+    ):
+        yield from events
+        return
+    generator = SyntheticTickGenerator(None, method="ohlc")
+    for minute, group in groupby(
+        events, key=lambda e: e.timestamp if isinstance(e, Candle) else None
+    ):
+        items = list(group)
+        if minute is not None:
+            # Every bar has the same four offsets, so a zip is time order.
+            yield from chain.from_iterable(
+                zip(*(generator.iter_ticks(bar) for bar in items), strict=True)
+            )
+        yield from items
+
+
 def run_backtest(
     pipeline: Pipeline,
     strategy: Any,
@@ -122,7 +150,7 @@ def run_backtest(
         pipeline.end_warmup()
     _pre_signals = len(getattr(strategy, "signals", []) or [])
 
-    for event in data[warmup_count:]:
+    for event in _tick_tape(pipeline, data[warmup_count:]):
         if pipeline.on_handler_error == "abort" and pipeline.pipeline_errors:
             break
         pipeline.step(event)
@@ -323,13 +351,15 @@ class ReplayRun:
         self.run_id = run_id
         self._factory = pipeline_factory
         event_list = list(events)
-        self._events = event_list
         self._warmup_count = min(
             max(int(getattr(events, "warmup_count", 0) or 0), 0),
             len(event_list),
         )
         self._sleep = sleep
         self.pipeline: Pipeline = pipeline_factory()
+        self._events = event_list[:self._warmup_count] + list(
+            _tick_tape(self.pipeline, event_list[self._warmup_count:])
+        )
         self.cursor: int = 0
         self.paused: bool = False
         self.speed: float = 1.0
