@@ -12,7 +12,7 @@ import {
 import { useSessionsStore } from "@/stores/sessions";
 import { useSSE } from "@/hooks/useSSE";
 import { useLlmUsageCounter } from "@/hooks/useLlmUsageCounter";
-import { ApiError, AUTH_REQUIRED_MESSAGE, api, isAuthRequiredError, type ChatOrderProposal, type LLMSettings, type RunPreview } from "@/lib/api";
+import { ApiError, AUTH_REQUIRED_MESSAGE, api, isAuthRequiredError, type LLMSettings, type RunPreview } from "@/lib/api";
 import {
   extractUploadedAttachments,
 } from "@/lib/attachments";
@@ -27,7 +27,6 @@ import { ThinkingTimeline } from "@/components/chat/ThinkingTimeline";
 import { ConversationTimeline } from "@/components/chat/ConversationTimeline";
 import { ActivityLine } from "@/components/chat/ActivityLine";
 import { LlmUsageCounter } from "@/components/chat/LlmUsageCounter";
-import { OrderProposalCard } from "@/components/chat/OrderProposalCard";
 import {
   Composer,
   type ComposerHandle,
@@ -109,22 +108,6 @@ function toDisplayPrompt(content: string): {
   };
 }
 
-/* ---------- Live-channel timeline items ----------
- * Order proposals render as standalone timeline items, never folded into
- * the thinking timeline. They are driven by dedicated state rather than
- * the chat message store because they are privileged-surface artifacts,
- * not chat messages. (Scheduled-research proposals were removed with
- * their fabricated commit endpoint: no producer ever emitted them.) */
-interface OrderProposalItem {
-  kind: "order_proposal";
-  timestamp: number;
-  proposal: ChatOrderProposal;
-  /** I5: settled receipt once confirmed; syncs the card so it cannot
-   *  re-arm after a remount and keeps the proposal out of the pending set. */
-  submitted?: { orderId: string; status: string } | null;
-}
-type LiveItem = OrderProposalItem;
-
 /* ---------- Component ---------- */
 export function Agent() {
   const { t } = useTranslation();
@@ -154,7 +137,6 @@ export function Agent() {
   const completedAttemptIdsRef = useRef<Set<string>>(new Set());
 
   /* Connector runtime channel state (SPEC Consent §1/§4/§5) */
-  const [liveItems, setLiveItems] = useState<LiveItem[]>([]);
   const [visibleRowCount, setVisibleRowCount] = useState(TIMELINE_WINDOW_SIZE);
   const visibleRowsSessionRef = useRef<string | null>(null);
   const [llmSettings, setLlmSettings] = useState<LLMSettings | null>(null);
@@ -975,20 +957,6 @@ export function Agent() {
         scrollToBottom();
       },
 
-      "order.proposal": (d) => {
-        touch();
-        const proposal = d as unknown as ChatOrderProposal;
-        if (!proposal.confirmation_token || !proposal.instrument) return;
-        setLiveItems((items) => [
-          ...items.filter(
-            (item) =>
-              !(item.kind === "order_proposal" && item.proposal.confirmation_token === proposal.confirmation_token),
-          ),
-          { kind: "order_proposal", timestamp: Date.now(), proposal },
-        ]);
-        scrollToBottom();
-      },
-
       heartbeat: () => {},
       reconnect: (d) => { act().setSseStatus("reconnecting", Number(d.attempt ?? 0)); },
     });
@@ -1013,8 +981,6 @@ export function Agent() {
       genRef.current = gen;
       doDisconnect();
       setRuntimeIdentity({});
-      // Live-channel timeline items are per-session; clear on switch.
-      setLiveItems([]);
       if (curSid && curMsgs.length > 0) cacheSession(curSid, curMsgs);
 
       // Atomic switch: cache hit = instant, cache miss = show loading skeleton
@@ -1059,7 +1025,6 @@ export function Agent() {
       doDisconnect();
       setRuntimeIdentity({});
       setHistoryError(null);
-      setLiveItems([]);
       if (curSid && curMsgs.length > 0) cacheSession(curSid, curMsgs);
       reset();
     }
@@ -1306,25 +1271,18 @@ export function Agent() {
     setVisibleRowCount(TIMELINE_WINDOW_SIZE);
   }, [sessionId]);
 
-  /* Merge message groups with live-channel items, ordered by timestamp, so a
-   * live-action chip / proposal card renders inline at the point it arrived. */
-  type TimelineRow =
-    | { sort: number; render: "group"; group: MsgGroup; key: string }
-    | { sort: number; render: "live"; item: LiveItem; key: string };
+  /* Message groups in timeline order. */
+  type TimelineRow = { sort: number; group: MsgGroup; key: string };
   const timelineRows = useMemo<TimelineRow[]>(() => {
     const rows: TimelineRow[] = groups.map((g, i) => {
       const ts = g.kind === "timeline" ? g.msgs[0].timestamp : g.msg.timestamp;
       const key = g.kind === "timeline"
         ? `${sessionId ?? "draft"}_timeline_${g.msgIdx}_${g.msgs[0].id || g.msgs[0].timestamp}`
         : `${sessionId ?? "draft"}_message_${g.msgIdx}_${g.msg.id || g.msg.timestamp}_${i}`;
-      return { sort: ts, render: "group", group: g, key };
+      return { sort: ts, group: g, key };
     });
-    for (const item of liveItems) {
-      const key = `${sessionId ?? "draft"}_op_${item.proposal.confirmation_token}`;
-      rows.push({ sort: item.timestamp, render: "live", item, key });
-    }
     return rows.sort((a, b) => a.sort - b.sort);
-  }, [groups, liveItems, sessionId]);
+  }, [groups, sessionId]);
 
   const visibleCountForSession = visibleRowsSessionRef.current === sessionId
     ? visibleRowCount
@@ -1433,30 +1391,6 @@ export function Agent() {
               mountRowCountRef.current !== null &&
               rowIdx >= mountRowCountRef.current
             );
-            if (row.render === "live") {
-              if (row.item.kind === "order_proposal") {
-                const proposalToken = row.item.proposal.confirmation_token;
-                return (
-                  <div key={row.key} className={shouldAnimate ? "msg-enter" : undefined}>
-                    <OrderProposalCard
-                      proposal={row.item.proposal}
-                      submitted={row.item.submitted ?? null}
-                      onConfirmed={(result) =>
-                        setLiveItems((items) =>
-                          items.map((item) =>
-                            item.kind === "order_proposal" &&
-                            item.proposal.confirmation_token === proposalToken
-                              ? { ...item, submitted: result }
-                              : item,
-                          ),
-                        )
-                      }
-                    />
-                  </div>
-                );
-              }
-              return null;
-            }
             const g = row.group;
             if (g.kind === "timeline") {
               const isLastRow = rowIdx === timelineRows.length - 1;

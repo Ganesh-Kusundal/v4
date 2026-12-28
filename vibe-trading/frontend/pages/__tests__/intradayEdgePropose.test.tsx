@@ -1,0 +1,194 @@
+/**
+ * M2: the desk propose flow saves the current draft first and proposes the
+ * candidate from the save's returned payload — the confirm card and the
+ * server's bracket derive from the same saved plan, never from the stale
+ * optimistic draft. A failed save aborts with a toast and never proposes.
+ */
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Toaster } from "sonner";
+import { IntradayEdge } from "@/pages/IntradayEdge";
+import {
+  fetchIntradayBreadth,
+  fetchIndianHeatmap,
+  fetchIndianScreener,
+  fetchIntradayWorkspace,
+  proposeIntradayOrder,
+  saveIntradayWorkspace,
+  type IntradayComputedPayload,
+  type IntradayEdgeState,
+  type IntradayOrderProposal,
+  type IndianScreenerResponse,
+  type IntradayWorkspacePayload,
+  type PositionPlan,
+  type StockCandidate,
+} from "@/lib/intradayEdge";
+
+vi.mock("@/hooks/useLiveQuotes", () => ({
+  useLiveQuotes: () => ({ quotes: {}, status: "idle" as const, lastTickAt: null }),
+}));
+
+vi.mock("@/components/intraday/LiveDeskView", () => ({
+  LiveDeskView: () => <div data-testid="live-desk-stub" />,
+}));
+
+vi.mock("@/lib/intradayEdge", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/intradayEdge")>("@/lib/intradayEdge");
+  return {
+    ...actual,
+    fetchIntradayWorkspace: vi.fn(),
+    fetchIndianScreener: vi.fn(),
+    fetchIndianHeatmap: vi.fn(),
+    fetchIntradayBreadth: vi.fn(),
+    refreshIndianCandidates: vi.fn(),
+    importIndianCandidateFromMarket: vi.fn(),
+    syncIntradayHeatmap: vi.fn(),
+    saveIntradayWorkspace: vi.fn(),
+    proposeIntradayOrder: vi.fn(),
+    confirmIntradayOrder: vi.fn(),
+    cancelIntradayOrder: vi.fn(),
+  };
+});
+
+const basePlan: PositionPlan = {
+  totalCapital: 100000,
+  maxRiskPct: 1,
+  maxRiskAmount: 1000,
+  plannedEntry: 100,
+  plannedStopLoss: 98,
+  plannedTarget: 104,
+  side: "LONG",
+  productMode: "MIS",
+  tickSize: 0.05,
+  riskPerShare: 2,
+  calculatedQuantity: 100,
+  capitalDeployed: 10000,
+  capitalAllocationPct: 2,
+  marginRequired: 2000,
+  estimatedCharges: 42,
+  breakevenMovePct: 0.21,
+  feesAtStop: 30,
+  feesAtTarget: 36,
+  breakevenPrice: 100.36,
+  netRewardRatio: 1.9,
+  keyLevelsNote: "",
+};
+
+const baseCandidate = {
+  id: "c1",
+  symbol: "SBIN",
+  name: "State Bank of India",
+  sector: "Banking",
+  status: "FINAL_WATCHLIST",
+  orderId: undefined,
+  filters: { volatility: { atrPctOfPrice: 1.2 } },
+  positionPlan: basePlan,
+} as unknown as StockCandidate;
+
+const baseProposal: IntradayOrderProposal = {
+  token: "tok-1",
+  expiresAt: "2026-12-29T10:15:00.000Z",
+  summary: {
+    candidateId: "c1",
+    symbol: "SBIN",
+    side: "BUY",
+    quantity: 100,
+    entry: 100,
+    stopLoss: 98,
+    target: 104,
+    product: "MIS",
+  },
+};
+
+const computed = { guardrails: [], watchlistCount: 1 } as unknown as IntradayComputedPayload;
+
+function stateWith(candidates: StockCandidate[]): IntradayEdgeState {
+  return {
+    activeDemo: "custom",
+    tradingDay: { date: "2026-12-29" },
+    newsEvents: [],
+    sectors: [],
+    candidates,
+    journalEntries: [],
+    archivedDays: [],
+    revengeCooldownActive: false,
+    lastLossSymbol: null,
+  } as unknown as IntradayEdgeState;
+}
+
+const workspacePayload = (candidates: StockCandidate[]): IntradayWorkspacePayload => ({
+  state: stateWith(candidates),
+  computed,
+});
+
+const screener = { evaluatedSymbols: 0, items: [] } as unknown as IndianScreenerResponse;
+
+function renderPage() {
+  return render(
+    <>
+      <Toaster position="bottom-right" />
+      <IntradayEdge />
+    </>,
+  );
+}
+
+async function openWatchlistTab(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: /watchlist & sizer/i }));
+  return await screen.findByRole("button", { name: /review trade/i });
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(fetchIntradayWorkspace).mockResolvedValue(workspacePayload([baseCandidate]));
+  vi.mocked(fetchIndianScreener).mockResolvedValue(screener);
+  vi.mocked(fetchIndianHeatmap).mockRejectedValue(new Error("heatmap unused in this test"));
+  vi.mocked(fetchIntradayBreadth).mockRejectedValue(new Error("breadth unused in this test"));
+});
+
+describe("IntradayEdge propose flow (M2: save before propose)", () => {
+  it("proposes from the saved plan, not the optimistic draft", async () => {
+    // The persisted payload the save returns carries the server's plan (entry 95);
+    // the optimistic draft still holds the local edit (entry 100).
+    const savedCandidate = {
+      ...baseCandidate,
+      positionPlan: { ...basePlan, plannedEntry: 95 },
+    } as unknown as StockCandidate;
+    vi.mocked(saveIntradayWorkspace).mockImplementation(async (draftState) => ({
+      state: { ...draftState, candidates: [savedCandidate] },
+      computed,
+    }));
+    vi.mocked(proposeIntradayOrder).mockResolvedValue(baseProposal);
+
+    const user = userEvent.setup();
+    renderPage();
+    await openWatchlistTab(user);
+    await user.click(await screen.findByRole("button", { name: /review trade/i }));
+
+    await waitFor(() => expect(proposeIntradayOrder).toHaveBeenCalledTimes(1));
+
+    // The draft went to the save; the candidate came back from the save's payload.
+    expect(saveIntradayWorkspace).toHaveBeenCalledTimes(1);
+    const draftArg = vi.mocked(saveIntradayWorkspace).mock.calls[0][0];
+    expect(draftArg.candidates[0].positionPlan.plannedEntry).toBe(100);
+
+    const candidateArg = vi.mocked(proposeIntradayOrder).mock.calls[0][1];
+    expect(candidateArg?.positionPlan.plannedEntry).toBe(95);
+
+    // The saved plan lands back in the UI and the confirm card renders.
+    expect(await screen.findByDisplayValue("95")).toBeInTheDocument();
+    expect(await screen.findByText(/confirm bracket/i)).toBeInTheDocument();
+  });
+
+  it("aborts with a toast when the save fails", async () => {
+    vi.mocked(saveIntradayWorkspace).mockRejectedValue(new Error("network"));
+
+    const user = userEvent.setup();
+    renderPage();
+    await openWatchlistTab(user);
+    await user.click(await screen.findByRole("button", { name: /review trade/i }));
+
+    await waitFor(() => expect(screen.getByText(/unable to save/i)).toBeInTheDocument());
+    expect(proposeIntradayOrder).not.toHaveBeenCalled();
+  });
+});

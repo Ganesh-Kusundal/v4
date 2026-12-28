@@ -262,8 +262,30 @@ export function IntradayEdge() {
   };
 
   const handleProposeTrade = async (id: string) => {
+    if (!workspaceRef.current) {
+      toast.error("Workspace not loaded.");
+      return null;
+    }
+    // M2: save before propose — the candidate is taken from the save's
+    // returned payload, so the confirm card and the server's bracket derive
+    // from the same persisted plan, never from the optimistic draft.
+    let persisted: IntradayWorkspacePayload;
     try {
-      return await proposeIntradayOrder(id, workspace?.state.candidates.find((c) => c.id === id));
+      persisted = await saveIntradayWorkspace(workspaceRef.current.state);
+    } catch {
+      toast.error("Unable to save workspace. Trade not proposed.");
+      return null;
+    }
+    latestReqRef.current += 1;
+    workspaceVersionRef.current += 1;
+    setWorkspace(persisted);
+    const candidate = persisted.state.candidates.find((c) => c.id === id);
+    if (!candidate) {
+      toast.error("Candidate not found in saved workspace.");
+      return null;
+    }
+    try {
+      return await proposeIntradayOrder(id, candidate);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Unable to propose trade.");
       return null;
