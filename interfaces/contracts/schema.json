@@ -7868,7 +7868,7 @@
       },
       "TickLabFill": {
         "additionalProperties": false,
-        "description": "One fill; ``time`` is the chart's epoch seconds of the bar it filled on.\n\nWith ``tick_exits`` it is the tick inside that bar. ``reason`` is the\nstrategy's, or ``stop`` / ``target`` for a protective exit.",
+        "description": "One fill; ``time`` is the chart's epoch seconds of the bar it filled on.\n\nWith ``tick_exits`` it is the tick inside that bar. ``reason`` is the\nstrategy's, or ``stop`` / ``target`` for a protective exit. On a pick's last\nfill, ``eod_exit`` closes the position at the end of the day and ``open`` only\nmarks one still held when the bars stop before 15:14.",
         "properties": {
           "fee": {
             "title": "Fee",
@@ -7915,6 +7915,26 @@
           "reason"
         ],
         "title": "TickLabFill",
+        "type": "object"
+      },
+      "TickLabMinute": {
+        "additionalProperties": false,
+        "description": "Net P&L at the close of the minute that starts at ``time``.",
+        "properties": {
+          "pnl": {
+            "title": "Pnl",
+            "type": "number"
+          },
+          "time": {
+            "title": "Time",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "pnl"
+        ],
+        "title": "TickLabMinute",
         "type": "object"
       },
       "TickLabPick": {
@@ -7975,6 +7995,13 @@
             "title": "Symbol",
             "type": "string"
           },
+          "timeline": {
+            "items": {
+              "$ref": "#/components/schemas/TickLabPickMinute"
+            },
+            "title": "Timeline",
+            "type": "array"
+          },
           "trades": {
             "title": "Trades",
             "type": "integer"
@@ -7993,9 +8020,35 @@
           "rejected",
           "trades",
           "fees",
-          "pnl"
+          "pnl",
+          "timeline"
         ],
         "title": "TickLabPick",
+        "type": "object"
+      },
+      "TickLabPickMinute": {
+        "additionalProperties": false,
+        "description": "``pnl`` prices an open ``position`` (signed quantity) as if closed there.",
+        "properties": {
+          "pnl": {
+            "title": "Pnl",
+            "type": "number"
+          },
+          "position": {
+            "title": "Position",
+            "type": "number"
+          },
+          "time": {
+            "title": "Time",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "time",
+          "pnl",
+          "position"
+        ],
+        "title": "TickLabPickMinute",
         "type": "object"
       },
       "TickLabRejectedOrder": {
@@ -8133,6 +8186,18 @@
             "minimum": 1.0,
             "title": "Top K",
             "type": "integer"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Until"
           }
         },
         "required": [
@@ -8193,6 +8258,13 @@
             "title": "Slippage Bps",
             "type": "number"
           },
+          "timeline": {
+            "items": {
+              "$ref": "#/components/schemas/TickLabMinute"
+            },
+            "title": "Timeline",
+            "type": "array"
+          },
           "trades": {
             "title": "Trades",
             "type": "integer"
@@ -8210,7 +8282,8 @@
           "trades",
           "fees",
           "pnl",
-          "pnl_pct"
+          "pnl_pct",
+          "timeline"
         ],
         "title": "TickLabRunResponse",
         "type": "object"

@@ -35,6 +35,8 @@ from tradex_runtime.clocks import SimClock
 WARMUP_DAYS = 9
 _DEFAULT_ENTRY_START = "09:50"
 _LAST_MINUTE = time(15, 29)
+#: The strategy's end-of-day exit is decided here; a day whose bars stop sooner is unfinished.
+_DAY_DONE = time(15, 14)
 
 
 class DayRunRefusedError(ValueError):
@@ -59,13 +61,17 @@ def run_day(
     stop_pct: float | None = None,
     target_pct: float | None = None,
     tick_exits: bool = False,
+    until: str | None = None,
 ) -> dict[str, Any]:
     """Pick and trade one stored day.
 
     ``stop_pct`` and ``target_pct`` (percent, both or neither) protect every
     entry. ``tick_exits`` checks them on each bar's modelled ticks, not once a bar.
+    ``until`` (``HH:MM``) hides the day's bars from that minute on, as if it were now.
 
-    Returns the picks with their features, fills and P&L, and the day total.
+    Returns the picks with their features, fills, P&L and P&L per minute, and the
+    day total. A position still open at the last bar is marked there with a closing
+    fill, ``open`` before 15:14 and ``eod_exit`` after.
     Times are naive IST, as stored.
     """
     if entry_start is not None and entry_start < scan_time:
@@ -74,6 +80,8 @@ def run_day(
         )
     # A scan later than the usual first entry moves the first entry with it.
     first_entry = entry_start or max(_DEFAULT_ENTRY_START, scan_time)
+    if until is not None and until < first_entry:
+        raise DayRunRefusedError(f"until must not be before the first entry at {first_entry}")
     root = datalake_root()
     days = stored_trading_days(root)
     if day not in days:
@@ -90,7 +98,7 @@ def run_day(
     per_stock = Decimal(capital) / top_k
     slippage = PercentageSlippageModel(Decimal(str(slippage_bps)) / 10_000)
     at = days.index(day)
-    bars = _load_bars(symbols, days[max(0, at - WARMUP_DAYS)], day)
+    bars = _load_bars(symbols, days[max(0, at - WARMUP_DAYS)], day, until)
     records = (
         _run(
             bars,
@@ -137,6 +145,14 @@ def run_day(
             "trades": sum(f["reason"] in ("entry", "reverse") for f in fills),
             "fees": round(sum(f["fee"] for f in fills), 2),
             "pnl": round(sum(_cash_flow(f) for f in fills), 2),
+            "timeline": _timeline(
+                fills,
+                [
+                    b for b in bars[symbol]
+                    if b.timestamp >= datetime.combine(day, time.fromisoformat(scan_time))
+                ],
+                slippage,
+            ),
         })
     pnl = round(sum(p["pnl"] for p in picks), 2)
     return {
@@ -152,13 +168,20 @@ def run_day(
         "fees": round(sum(p["fees"] for p in picks), 2),
         "pnl": pnl,
         "pnl_pct": round(pnl / capital * 100, 3),
+        "timeline": _total_timeline([p["timeline"] for p in picks]),
     }
 
 
-def _load_bars(symbols: tuple[str, ...], first: date, day: date) -> dict[str, list[Any]]:
+def _load_bars(
+    symbols: tuple[str, ...], first: date, day: date, until: str | None
+) -> dict[str, list[Any]]:
     loader = MarketWindowLoader()
     start = datetime.combine(first, time.min)
-    end = datetime.combine(day + timedelta(days=1), time.min)
+    end = (
+        datetime.combine(day, time.fromisoformat(until))
+        if until
+        else datetime.combine(day + timedelta(days=1), time.min)
+    )
     return {
         symbol: [
             c
@@ -253,7 +276,7 @@ def _cash_flow(fill: dict[str, Any]) -> float:
 def _close_at_last_bar(
     fills: list[dict[str, Any]], last: Any, slippage: PercentageSlippageModel
 ) -> list[dict[str, Any]]:
-    """Book a position still open when the stored day ends early, as tick lab does."""
+    """Close or mark, at *last*'s close, the position *fills* leave open."""
     held = sum(f["qty"] if f["side"] == "BUY" else -f["qty"] for f in fills)
     if not held:
         return []
@@ -263,5 +286,35 @@ def _close_at_last_bar(
     fee = FeeCalculator.equity_intraday(side=side, price=price, quantity=qty).total
     return [{
         "time": last.timestamp, "side": side.value.upper(), "price": float(price),
-        "qty": float(qty), "fee": float(fee), "reason": "eod_exit",
+        "qty": float(qty), "fee": float(fee),
+        "reason": "eod_exit" if last.timestamp.time() >= _DAY_DONE else "open",
     }]
+
+
+def _timeline(
+    fills: list[dict[str, Any]], minutes: list[Any], slippage: PercentageSlippageModel
+) -> list[dict[str, Any]]:
+    """Net P&L and position at each minute's close, an open position priced as closed there."""
+    own = [f for f in fills if f["reason"] != "open"]
+    rows = []
+    for bar in minutes:
+        done = [f for f in own if f["time"] < bar.timestamp + timedelta(minutes=1)]
+        rows.append({
+            "time": bar.timestamp,
+            "pnl": round(
+                sum(_cash_flow(f) for f in done + _close_at_last_bar(done, bar, slippage)), 2
+            ),
+            "position": sum(f["qty"] if f["side"] == "BUY" else -f["qty"] for f in done),
+        })
+    return rows
+
+
+def _total_timeline(timelines: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Sum of the picks; one with no bar in a minute keeps its last value."""
+    by_time = [{row["time"]: row["pnl"] for row in rows} for rows in timelines]
+    latest = [0.0] * len(by_time)
+    total = []
+    for stamp in sorted(set().union(*by_time)):
+        latest = [pnls.get(stamp, last) for pnls, last in zip(by_time, latest, strict=True)]
+        total.append({"time": stamp, "pnl": round(sum(latest), 2)})
+    return total

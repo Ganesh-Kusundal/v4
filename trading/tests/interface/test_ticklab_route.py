@@ -86,13 +86,58 @@ def test_winning_exit_larger_than_the_stocks_capital_is_one_fill(lake):
             assert before and held == 0
 
 
-def test_position_left_by_a_short_day_is_closed_at_its_last_bar(lake):
+def test_position_left_by_a_short_day_is_marked_at_its_last_bar(lake):
     _seed(lake, last_minutes=70)
     pick = run_day(DAY, top_k=1)["picks"][0]
     last = pick["fills"][-1]
-    assert last["reason"] == "eod_exit"
+    assert last["reason"] == "open"
     assert last["time"] == datetime.combine(DAY, time(10, 24))
     assert last["fee"] > 0
+    # Only a mark: the position is still held.
+    held = last["qty"] if last["side"] == "SELL" else -last["qty"]
+    assert pick["timeline"][-1] == {"time": last["time"], "pnl": pick["pnl"], "position": held}
+
+
+@pytest.mark.parametrize(("until", "reason"), [("15:14", "open"), ("15:15", "eod_exit")])
+def test_a_position_at_the_last_bar_is_open_until_the_day_is_done(lake, until, reason):
+    _seed(lake, {"AAA": 1.0})
+    # Prices stand still after 13:30, so nothing flips the position out.
+    path = lake / f"ohlcv/symbol=AAA/year={DAY.year}/month={DAY.month:02d}/data.parquet"
+    frame = pd.read_parquet(path).sort_values("timestamp")
+    flat = frame.timestamp >= datetime.combine(DAY, time(13, 30))
+    ohlc = ["open", "high", "low", "close"]
+    frame.loc[flat, ohlc] = frame.loc[flat, "open"].iloc[0]
+    frame.to_parquet(path, index=False)
+
+    pick = run_day(DAY, top_k=1, until=until)["picks"][0]
+    assert pick["fills"][-1]["reason"] == reason
+    assert (pick["timeline"][-1]["position"] == 0) == (reason == "eod_exit")
+
+
+def test_timeline_covers_every_minute_and_ends_on_the_result(lake):
+    _seed(lake)
+    # BBB has no bar in one minute: the total keeps its last value there.
+    path = lake / f"ohlcv/symbol=BBB/year={DAY.year}/month={DAY.month:02d}/data.parquet"
+    frame = pd.read_parquet(path)
+    hole = datetime.combine(DAY, time(12, 2))
+    frame[frame.timestamp != hole].to_parquet(path, index=False)
+
+    result = run_day(DAY, top_k=2)
+    minutes = [datetime.combine(DAY, time(9, 45)) + timedelta(minutes=i) for i in range(345)]
+    first, second = (p["timeline"] for p in result["picks"])
+    assert [r["time"] for r in result["timeline"]] == [r["time"] for r in first] == minutes
+    assert [r["time"] for r in second] == [m for m in minutes if m != hole]
+    for pick in result["picks"]:
+        assert pick["timeline"][0] == {"time": minutes[0], "pnl": 0, "position": 0}
+        assert pick["timeline"][-1]["pnl"] == pick["pnl"]
+        assert pick["timeline"][-1]["position"] == 0
+        # The entry minute shows the position, already charged for both sides.
+        entry = pick["fills"][0]
+        row = next(r for r in pick["timeline"] if r["time"] == entry["time"])
+        assert abs(row["position"]) == entry["qty"]
+    assert result["timeline"][-1]["pnl"] == result["pnl"]
+    at = minutes.index(hole)
+    assert result["timeline"][at]["pnl"] == round(first[at]["pnl"] + second[at - 1]["pnl"], 2)
 
 
 @pytest.mark.parametrize("tick_exits", [False, True])
@@ -133,6 +178,8 @@ def test_days_and_refusals(lake):
         run_day(date(2026, 9, 21))
     with pytest.raises(DayRunRefusedError, match="scan_time"):
         run_day(DAY, scan_time="10:30", entry_start="10:00")
+    with pytest.raises(DayRunRefusedError, match="first entry at 09:50"):
+        run_day(DAY, until="09:49")
 
 
 def test_a_late_scan_moves_the_first_entry(lake):
@@ -154,6 +201,9 @@ def test_route(lake):
     answer = client.post("/api/ticklab/run", json={"day": DAY.isoformat(), "top_k": 1})
     assert answer.status_code == 200
     first = answer.json()["picks"][0]["fills"][0]
+    minutes = [m["time"] for m in answer.json()["picks"][0]["timeline"]]
+    assert first["time"] in minutes
+    assert minutes == [m["time"] for m in answer.json()["timeline"]]
     # The chart's convention: epoch seconds of the IST wall clock.
     stamp = pd.Timestamp(first["time"], unit="s", tz="UTC").tz_convert("Asia/Kolkata")
     assert stamp.date() == DAY and stamp.strftime("%H:%M") >= "09:50"
@@ -164,8 +214,12 @@ def test_route(lake):
     for extra in ({"stop_pct": 1}, {"target_pct": 1}, {"stop_pct": 0, "target_pct": 1}):
         bad = {"day": DAY.isoformat(), **extra}
         assert client.post("/api/ticklab/run", json=bad).status_code == 422
-    good = {"day": DAY.isoformat(), "stop_pct": 1, "target_pct": 2, "tick_exits": True}
+    good = {"day": DAY.isoformat(), "stop_pct": 1, "target_pct": 2, "tick_exits": True,
+            "until": "12:00"}
     assert client.post("/api/ticklab/run", json=good).status_code == 200
+    for until, status in (("09:00", 400), ("25:00", 422)):
+        bad = {"day": DAY.isoformat(), "until": until}
+        assert client.post("/api/ticklab/run", json=bad).status_code == status
     for scan in ("09:00", "09:34", "12:00"):  # too early for 20 bars, or past the selector
         bad = {"day": DAY.isoformat(), "scan_time": scan}
         assert client.post("/api/ticklab/run", json=bad).status_code == 422
