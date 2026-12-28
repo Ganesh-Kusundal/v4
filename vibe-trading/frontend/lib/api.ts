@@ -734,22 +734,6 @@ export interface ResearchArtifactSaveResult {
   created: boolean;
 }
 
-/* ------------------------------------------------------------------ desk */
-
-export interface ChatOrderProposal {
-  proposal_id: string;
-  expires_at: string;
-  instrument: string;
-  side: "BUY" | "SELL";
-  quantity: number;
-  order_type: "MARKET" | "LIMIT" | "SL" | "SL-M";
-  product: "MIS" | "CNC" | "NRML";
-  price: number | null;
-  trigger_price: number | null;
-  status: string;
-  note: string;
-}
-
 /* ----------------------------------------------------------------- safety */
 
 export type SafetyStatus = {
@@ -1375,13 +1359,6 @@ export const api = {
       instruments,
       max_age_seconds: maxAgeSeconds,
     }),
-
-  /* desk confirm (chat proposal -> core desk proposal confirm) */
-  confirmOrderProposal: async (proposal: ChatOrderProposal | string) => {
-    const proposalId = typeof proposal === "string" ? proposal : proposal.proposal_id;
-    const wire = await postJson<S["DeskConfirmResponse"]>(`/api/desk/proposals/${encodeURIComponent(proposalId)}/confirm`, undefined);
-    return { order_id: wire.order_id, status: wire.status, proposal_id: proposalId, source: "desk" };
-  },
 
   /* chart history (used by sidecar + candle widget). The one place that
      turns the wire bar ({t ms, o, h, l, c, v}) into the chart's bar. */
