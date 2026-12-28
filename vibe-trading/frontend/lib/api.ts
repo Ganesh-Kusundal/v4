@@ -1407,6 +1407,11 @@ export const api = {
     };
   },
 
+  /* Tick Lab: one stored day of same-day picks, traded by the native strategy. */
+  getTickLabDays: async (): Promise<string[]> => (await getJson<S["TickLabDaysResponse"]>("/api/ticklab/days")).days,
+
+  runTickLab: (body: S["TickLabRunRequest"]) => postJson<S["TickLabRunResponse"]>("/api/ticklab/run", body),
+
   /* Backtesting Lab: the strategies a research run accepts, each with its params and server defaults. */
   getBacktestStrategies: async (): Promise<BacktestStrategy[]> => {
     const wire = await getJson<S["StrategiesResponse"]>("/api/analytics/strategies");

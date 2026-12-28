@@ -101,6 +101,10 @@ const OptionsLab = lazyWithRetry(() =>
   import("@/pages/OptionsLab").then((m) => ({ default: m.OptionsLab })),
 );
 
+const TickLab = lazyWithRetry(() =>
+  import("@/pages/TickLab").then((m) => ({ default: m.TickLab })),
+);
+
 const Workspace = lazyWithRetry(() =>
   import("@/pages/Workspace").then((m) => ({ default: m.Workspace })),
 );
@@ -138,6 +142,7 @@ export const router = createBrowserRouter([
           { path: "/reports", element: wrap(Reports) },
           { path: "/research-artifacts", element: wrap(ResearchArtifacts) },
           { path: "/backtesting-lab", element: wrap(BacktestingLab) },
+          { path: "/tick-lab", element: wrap(TickLab) },
           { path: "/intraday-edge", element: wrap(IntradayEdge) },
           { path: "/portfolio", element: wrap(Portfolio) },
           { path: "/settings", element: wrap(Settings) },
