@@ -17,6 +17,7 @@ module-level ``router`` (session-less) exists for schema export/tests.
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 import uuid
 from collections import deque
@@ -43,6 +44,8 @@ from tradex_interfaces.routes.chart import (
     _scanner_decision_instant,
     _window,
 )
+
+logger = logging.getLogger(__name__)
 
 _INVALID_SOURCES = {"synthetic", "unavailable", "unknown", "local_sim"}
 
@@ -76,8 +79,9 @@ def _summarized_result(result: dict[str, Any]) -> dict[str, Any]:
     }
     curve = result.get("equity_curve")
     if curve:
-        last = curve[-1]
-        summary["final_equity"] = last.get("value", last.get("equity"))
+        # Retained (recent) records still carry the curve; summarized (older)
+        # ones only keep this one number read off it.
+        summary["final_equity"] = curve[-1]["value"]
     return summary
 
 
@@ -354,12 +358,20 @@ def create_research_router(session: Any | None = None) -> APIRouter:
             # summarize. An id evicted by the run cap meanwhile just drops
             # out of the trim.
             if isinstance(result, dict):
-                with lock:
-                    curve_retained.append(record["run_id"])
-                    while len(curve_retained) > _COMPLETED_CURVE_RETENTION:
-                        stale = runs.get(curve_retained.popleft())
-                        if stale is not None and isinstance(stale.get("result"), dict):
-                            stale["result"] = _summarized_result(stale["result"])
+                # Final review: a trim/summarize failure must never block this
+                # run's finalization — the fire-and-forget task would swallow
+                # it and leave the record "running" forever.
+                try:
+                    with lock:
+                        curve_retained.append(record["run_id"])
+                        while len(curve_retained) > _COMPLETED_CURVE_RETENTION:
+                            stale = runs.get(curve_retained.popleft())
+                            if stale is not None and isinstance(stale.get("result"), dict):
+                                stale["result"] = _summarized_result(stale["result"])
+                except Exception:
+                    logger.exception(
+                        "curve-retention trim failed for run %s", record["run_id"]
+                    )
             record["status"] = "completed"
         record["finished_at"] = datetime.now(UTC).isoformat()
         record["report_worthy"] = _is_report_worthy(record)
