@@ -7937,6 +7937,51 @@
         "title": "TickLabMinute",
         "type": "object"
       },
+      "TickLabPaperHealth": {
+        "additionalProperties": false,
+        "description": "What the feed did not deliver since live trading began, over all picks.\n\nA minute without a trade counts as missed too. ``last_quote_age_s`` is the\nlongest silence of any pick, null before the first quote; ``stale`` means it is\nover 120 s. ``dropped_quotes`` arrived but were discarded: trading fell behind.",
+        "properties": {
+          "dropped_quotes": {
+            "title": "Dropped Quotes",
+            "type": "integer"
+          },
+          "last_quote_age_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Quote Age S"
+          },
+          "missed_by_symbol": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Missed By Symbol",
+            "type": "object"
+          },
+          "missed_minutes": {
+            "title": "Missed Minutes",
+            "type": "integer"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "missed_minutes",
+          "missed_by_symbol",
+          "last_quote_age_s",
+          "stale",
+          "dropped_quotes"
+        ],
+        "title": "TickLabPaperHealth",
+        "type": "object"
+      },
       "TickLabPaperStartRequest": {
         "additionalProperties": false,
         "description": "``POST /api/ticklab/paper/start`` body; stocks are always picked at 09:45.",
@@ -8028,8 +8073,18 @@
       },
       "TickLabPaperState": {
         "additionalProperties": false,
-        "description": "The paper session on live quotes, kept in memory: a server restart loses it.\n\n``run`` appears once the stocks are picked and warmed up, and grows with the\nday; a position still held is its pick's last fill, marked ``open``. A session\nstarted late begins flat from the current minute. ``started_at`` is in the\nchart's epoch seconds, as in ``run``.",
+        "description": "The paper session on live quotes, kept in memory: a server restart loses it.\n\n``run`` appears once the stocks are picked and warmed up, and grows with the\nday; a position still held is its pick's last fill, marked ``open``. A session\nstarted late begins flat from the current minute. ``started_at`` is in the\nchart's epoch seconds, as in ``run``. ``health`` appears with trading.",
         "properties": {
+          "health": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TickLabPaperHealth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "message": {
             "title": "Message",
             "type": "string"

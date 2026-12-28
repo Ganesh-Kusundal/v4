@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import threading
 from dataclasses import replace
 from datetime import datetime, time, timedelta
 from functools import partial
@@ -159,6 +160,9 @@ def test_a_day_on_live_quotes_equals_the_offline_run(market, params):
     offline = market.offline(**params)
     assert offline["trades"] > 2
     assert state["run"] == offline
+    assert state["message"].endswith("a server restart loses it.")
+    health = state["health"]
+    assert (health["missed_minutes"], health["stale"], health["dropped_quotes"]) == (0, False, 0)
     assert market.broker.wire == set()
     assert market.broker.refused == []
 
@@ -175,6 +179,67 @@ def test_a_late_start_begins_flat_from_the_next_whole_minute(market):
     # Every minute once: stored through 11:00, live from 11:01.
     minutes = [r["time"] for r in run["picks"][0]["timeline"]]
     assert minutes == [at("09:45") + i * MINUTE for i in range(345)]
+
+
+def test_a_feed_gap_is_reported_after_the_quotes_come_back(market):
+    market.go_live("09:45", top_k=2)
+    market.play("09:46", "11:00")
+    assert market.session.state()["health"]["missed_minutes"] == 0
+    market.play("12:31", "15:29")
+    state = market.poll("15:31")
+    assert state["status"] == "finished"
+    health = state["health"]
+    assert health["missed_minutes"] == 180
+    assert set(health["missed_by_symbol"].values()) == {90}
+    assert len(health["missed_by_symbol"]) == 2
+    assert health["stale"] is False and health["last_quote_age_s"] < 60
+    assert state["message"].endswith(
+        "Minutes of bars missed: 180 (minutes without a trade count too), "
+        "so results may differ from a backtest."
+    )
+
+
+def test_a_feed_dead_to_the_close_is_reported_while_running_and_after(market):
+    market.go_live("09:45", top_k=1)
+    market.play("09:46", "11:00")
+    assert market.poll("11:02")["health"]["stale"] is False
+    state = market.poll("11:05")
+    assert state["status"] == "running"
+    assert state["health"]["stale"] is True
+    assert state["health"]["missed_by_symbol"] == {"AAA": 4}
+    assert 240 < state["health"]["last_quote_age_s"] < 310
+    assert "No quotes for AAA in the last 4 min." in state["message"]
+    assert "valued at its last price" in state["message"]
+
+    state = market.poll("15:31")
+    assert state["status"] == "finished"
+    assert state["health"]["stale"] is True
+    assert state["health"]["missed_minutes"] == 269  # 11:01 to 15:29
+    assert "No quotes for AAA in the last 269 min." in state["message"]
+    market.now = at("18:00")
+    assert market.session.state() == state
+
+
+def test_a_feed_that_never_sends_a_quote_is_stale(market):
+    assert market.go_live("11:00", top_k=1)["health"] == {
+        "missed_minutes": 0,
+        "missed_by_symbol": {"AAA": 0},
+        "last_quote_age_s": None,
+        "stale": False,
+        "dropped_quotes": 0,
+    }
+    health = market.poll("11:04")["health"]
+    assert health["stale"] and health["last_quote_age_s"] is None
+    assert health["missed_minutes"] == 3
+
+
+def test_quotes_past_the_queue_limit_are_dropped_and_counted(market, monkeypatch):
+    monkeypatch.setattr("tradex_runtime.ticklab_paper._QUEUE_SIZE", 3)
+    market.go_live("11:00", top_k=1)
+    market.play("11:01", "11:01")  # four quotes before the next poll
+    state = market.session.state()
+    assert state["health"]["dropped_quotes"] == 1
+    assert "Quotes dropped because trading fell behind: 1." in state["message"]
 
 
 def test_an_open_position_is_marked_open_while_the_day_runs(market):
@@ -237,6 +302,21 @@ def test_a_failed_lake_read_is_tried_again_a_few_times(market, monkeypatch):
     states = [market.poll(f"11:01:{second:02d}") for second in range(0, 30, 5)]
     assert [s["status"] for s in states[-2:]] == ["waiting_for_bars", "error"]
     assert states[-1]["message"] == "OSError: torn file"
+
+
+def test_failed_reads_count_again_from_zero_after_a_good_one(market, monkeypatch):
+    reads = []
+
+    def every_other_read_fails(*_args):
+        reads.append(1)
+        return _torn_read() if len(reads) % 2 else (0, 3)
+
+    monkeypatch.setattr("tradex_runtime.ticklab_paper.scan_coverage", every_other_read_fails)
+    market.now = at("09:45")
+    market.session.start(top_k=1)
+    for minute in range(46, 60):
+        assert market.poll(f"09:{minute}")["status"] == "waiting_for_bars"
+    assert len(reads) == 14  # seven failures, none of them in a row
 
 
 def _torn_read(*_args):
@@ -310,6 +390,25 @@ def test_its_own_thread_runs_it_and_stop_ends_the_thread(market):
     assert session.state()["status"] == "stopped"
 
 
+def test_a_start_during_a_stop_keeps_its_own_subscription(market):
+    market.now = at("09:00")
+    session = market.session
+    session.start(top_k=1)
+    detach, starts = session._detach, []
+
+    def detach_with_a_start_waiting():
+        starts.append(threading.Thread(target=session.start, daemon=True))
+        starts[0].start()
+        starts[0].join(0.2)
+        assert starts[0].is_alive()  # held back until this stop() is done
+        detach()
+
+    session._detach = detach_with_a_start_waiting
+    session.stop()
+    starts[0].join(5)
+    assert session.state()["status"] == "waiting_for_scan"
+
+
 @pytest.fixture
 def client(market, monkeypatch):
     """The routes over *market*'s feed, on its clock, inside the served app's lifespan."""
@@ -336,7 +435,7 @@ def test_routes_start_report_and_stop(client, market):
     answer = client.post(f"{paper}/start", json=body)
     assert answer.status_code == 200
     assert answer.json()["params"].items() >= body.items()
-    assert answer.json()["run"] is None
+    assert answer.json()["run"] is None and answer.json()["health"] is None
     assert client.post(f"{paper}/start", json=body).status_code == 409
 
     market.session = client.app.state.ticklab_paper
@@ -346,6 +445,7 @@ def test_routes_start_report_and_stop(client, market):
     market.poll("15:31")
     state = client.get(paper).json()
     assert state["status"] == "finished"
+    assert state["health"]["missed_by_symbol"] == {"AAA": 0}
     pick = state["run"]["picks"][0]
     # The chart's convention: epoch seconds of the IST wall clock.
     assert pick["timeline"][-1]["time"] == int(at("15:29").replace(tzinfo=IST).timestamp())
@@ -376,9 +476,12 @@ def test_route_refuses_without_a_live_feed_and_bad_settings(client):
         assert answer.status_code == 409 and "no live market feed" in answer.json()["detail"]
 
 
-def test_server_shutdown_stops_the_session(client, market):
+def test_server_shutdown_stops_the_live_session_first(client, market):
     client.post("/api/ticklab/paper/start", json={})
     session = client.app.state.ticklab_paper
+    seen = []
+    client.app.state.session.stop = lambda: seen.append(session.state()["status"])
     client.__exit__(None, None, None)
+    assert seen == ["waiting_for_scan"]
     assert session.state()["status"] == "stopped"
     client.__enter__()

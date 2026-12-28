@@ -1388,13 +1388,28 @@ class TickLabRunResponse(_Strict):
     timeline: list[TickLabMinute]
 
 
+class TickLabPaperHealth(_Strict):
+    """What the feed did not deliver since live trading began, over all picks.
+
+    A minute without a trade counts as missed too. ``last_quote_age_s`` is the
+    longest silence of any pick, null before the first quote; ``stale`` means it is
+    over 120 s. ``dropped_quotes`` arrived but were discarded: trading fell behind.
+    """
+
+    missed_minutes: int
+    missed_by_symbol: dict[str, int]
+    last_quote_age_s: float | None
+    stale: bool
+    dropped_quotes: int
+
+
 class TickLabPaperState(_Strict):
     """The paper session on live quotes, kept in memory: a server restart loses it.
 
     ``run`` appears once the stocks are picked and warmed up, and grows with the
     day; a position still held is its pick's last fill, marked ``open``. A session
     started late begins flat from the current minute. ``started_at`` is in the
-    chart's epoch seconds, as in ``run``.
+    chart's epoch seconds, as in ``run``. ``health`` appears with trading.
     """
 
     status: Literal[
@@ -1403,6 +1418,7 @@ class TickLabPaperState(_Strict):
     message: str
     started_at: int | None
     params: TickLabPaperStartRequest | None
+    health: TickLabPaperHealth | None = Field(default=None, json_schema_extra=_not_required)
     run: TickLabRunResponse | None
 
 

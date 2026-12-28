@@ -12,17 +12,21 @@ Hand-over from stored to live bars: the feed is subscribed during some minute P,
 which the feed therefore saw only in part. The session waits for the stored bars
 of P, warms up through P, and drops every quote of P or earlier. So each minute
 comes from one source, whole, and the first order can come in P+1.
+
+Minutes the feed did not deliver are not filled in from the lake: ``health`` and
+the message in :meth:`TickLabPaperSession.state` report them.
 """
 
 from __future__ import annotations
 
 import logging
 import threading
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from queue import Empty, SimpleQueue
+from queue import Empty, Full, Queue
 from typing import Any
 
 from tradex_domain import Timeframe
@@ -61,6 +65,9 @@ _HANDOVER_WAIT = timedelta(minutes=3)
 _READ_RETRY = timedelta(seconds=5)
 _READ_TRIES = 6
 _MINUTE = timedelta(minutes=1)
+_STALE = timedelta(seconds=120)
+#: Many minutes of quotes for a few stocks; past it, quotes are dropped and counted.
+_QUEUE_SIZE = 50_000
 _CLIENT = "ticklab-paper"
 _ACTIVE = ("waiting_for_scan", "waiting_for_bars", "running")
 _IN_MEMORY = "Kept in memory only: a server restart loses it."
@@ -103,6 +110,9 @@ class TickLabPaperSession:
         # Guards every field below, and with them the pipeline and its unlocked
         # bus. Never held during a lake read or a feed call.
         self._lock = threading.RLock()
+        # Held by start() and stop() throughout, so an old stop() cannot detach a
+        # new session. The session's own thread never takes it.
+        self._control = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._status = "idle"
@@ -113,8 +123,12 @@ class TickLabPaperSession:
         self._params = params
         self._started_at = started_at
         self._retry_at: datetime | None = None
-        self._failed_reads = 0
-        self._quotes: SimpleQueue[Quote] = SimpleQueue()
+        self._ended_at: datetime | None = None
+        self._failed_reads: Counter[Callable[..., Any]] = Counter()
+        self._quotes: Queue[Quote] = Queue(_QUEUE_SIZE)
+        self._dropped = 0
+        self._arrived: dict[str, datetime] = {}
+        self._last_print: dict[str, datetime] = {}
         self._subscription: Any = None
         self._subscribed: tuple[Any, ...] = ()
         self._candidates: dict[str, Any] = {}
@@ -151,7 +165,7 @@ class TickLabPaperSession:
             "max_trades": max_trades, "entry_start": entry_start,
         }
         first_entry_time(entry_start, SCAN_TIME)
-        with self._lock:
+        with self._control, self._lock:
             now = self._now()
             if self._status in _ACTIVE:
                 raise PaperRefusedError("a paper session is already running")
@@ -174,22 +188,26 @@ class TickLabPaperSession:
 
     def stop(self) -> None:
         """Stop trading and leave the feed; the last state stays readable. Idempotent."""
-        self._stop.set()
-        self._end("stopped", f"Stopped at {self._now():%H:%M}. {_IN_MEMORY}")
-        thread = self._thread
-        if thread is not None:
-            thread.join(timeout=10)
-        self._detach()
+        with self._control:
+            self._stop.set()
+            self._end("stopped", f"Stopped at {self._now():%H:%M}. {_IN_MEMORY}")
+            thread = self._thread
+            if thread is not None:
+                thread.join(timeout=10)
+            self._detach()
 
     def state(self) -> dict[str, Any]:
         """Status and, once stocks are picked and warmed up, the result so far.
 
-        ``run`` has :func:`run_day`'s shape, with times in naive IST.
+        ``run`` has :func:`run_day`'s shape, with times in naive IST. ``health`` says
+        what the feed did not deliver; both stand still once the session ends.
         """
         with self._lock:
+            health, warnings = self._health()
             return {
                 "status": self._status,
-                "message": self._message,
+                "message": " ".join([self._message, *warnings]),
+                "health": health,
                 "started_at": self._started_at,
                 "params": dict(self._params) or None,
                 "run": self._summary(),
@@ -229,14 +247,17 @@ class TickLabPaperSession:
 
     def _read(self, read: Callable[..., Any], *args: Any) -> Any:
         try:
-            return read(*args)
+            result = read(*args)
         except Exception as exc:
-            self._failed_reads += 1
-            if self._failed_reads >= _READ_TRIES:
+            self._failed_reads[read] += 1
+            if self._failed_reads[read] >= _READ_TRIES:
                 raise
             log.warning("tick lab paper: lake read failed, trying again", exc_info=True)
             self._retry_at = self._now() + _READ_RETRY
             raise _ReadAgainError from exc
+        # Per read: the coverage check before a failing scan must not reset the scan's.
+        del self._failed_reads[read]
+        return result
 
     def _pick(self) -> None:
         now, root = self._now(), datalake_root()
@@ -259,11 +280,14 @@ class TickLabPaperSession:
             return
         instruments = tuple(Equity.of("NSE", s) for s in symbols)
         wanted = {i.instrument_id for i in instruments}
-        quotes = self._quotes
 
         def queue(quote: Quote) -> None:
             if quote.instrument.instrument_id in wanted:
-                quotes.put(quote)
+                self._arrived[quote.instrument.symbol] = self._now()
+                try:
+                    self._quotes.put_nowait(quote)
+                except Full:
+                    self._dropped += 1
 
         with self._lock:
             if self._status not in _ACTIVE:
@@ -350,6 +374,7 @@ class TickLabPaperSession:
             return
         # The pipeline runs on the lake's clock, naive IST.
         quote = replace(quote, timestamp=stamp)
+        self._last_print[quote.instrument.symbol] = stamp
         self._candle_bus.publish(quote)
         self._deliver_closed()
         self._pipeline.bus.publish(quote)
@@ -393,6 +418,7 @@ class TickLabPaperSession:
         with self._lock:
             if self._status in _ACTIVE:
                 self._say(status, message)
+                self._ended_at = self._now()
                 if self._pipeline is not None:
                     self._pipeline.close()
 
@@ -407,6 +433,47 @@ class TickLabPaperSession:
                 self._registry.unsubscribe(instruments, client=_CLIENT)
             except Exception:  # noqa: BLE001 - the session is over either way
                 log.warning("tick lab paper: feed unsubscribe failed", exc_info=True)
+
+    def _health(self) -> tuple[dict[str, Any] | None, list[str]]:
+        """What the feed did not deliver, and the sentences that say so."""
+        if self._pipeline is None:
+            return None, []
+        live_from = self._warm_through + _MINUTE
+        until = min(self._ended_at or self._now(), self._at(MARKET_CLOSE))
+        elapsed = max(0, (until - live_from) // _MINUTE)
+        missed: dict[str, int] = {}
+        ages: dict[str, float] = {}
+        for symbol in self._symbols or ():
+            have = {c.timestamp for c in self._bars[symbol]}
+            if symbol in self._last_print:  # that minute's bar closes at the next print
+                have.add(self._last_print[symbol].replace(second=0, microsecond=0))
+            # shortcut: a minute nobody traded counts too; telling them apart needs a
+            # lake read per call, and the lake's live bars can have the same gaps.
+            missed[symbol] = sum(live_from + i * _MINUTE not in have for i in range(elapsed))
+            last = self._arrived.get(symbol, live_from)
+            ages[symbol] = max(0.0, (until - last).total_seconds())
+        silent = {s: age for s, age in ages.items() if age > _STALE.total_seconds()}
+        total = sum(missed.values())
+        warnings = [
+            f"No quotes for {s} in the last {age / 60:.0f} min." for s, age in silent.items()
+        ]
+        if silent:
+            warnings.append("A position still held there is valued at its last price.")
+        if total:
+            warnings.append(
+                f"Minutes of bars missed: {total} (minutes without a trade count too), "
+                "so results may differ from a backtest."
+            )
+        if self._dropped:
+            warnings.append(f"Quotes dropped because trading fell behind: {self._dropped}.")
+        health = {
+            "missed_minutes": total,
+            "missed_by_symbol": missed,
+            "last_quote_age_s": max(ages.values()) if self._arrived else None,
+            "stale": bool(silent),
+            "dropped_quotes": self._dropped,
+        }
+        return health, warnings
 
     def _summary(self) -> dict[str, Any] | None:
         if self._symbols is None or (self._symbols and self._pipeline is None):

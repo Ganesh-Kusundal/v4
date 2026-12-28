@@ -5236,6 +5236,28 @@ export interface components {
             time: number;
         };
         /**
+         * TickLabPaperHealth
+         * @description What the feed did not deliver since live trading began, over all picks.
+         *
+         *     A minute without a trade counts as missed too. ``last_quote_age_s`` is the
+         *     longest silence of any pick, null before the first quote; ``stale`` means it is
+         *     over 120 s. ``dropped_quotes`` arrived but were discarded: trading fell behind.
+         */
+        TickLabPaperHealth: {
+            /** Dropped Quotes */
+            dropped_quotes: number;
+            /** Last Quote Age S */
+            last_quote_age_s: number | null;
+            /** Missed By Symbol */
+            missed_by_symbol: {
+                [key: string]: number;
+            };
+            /** Missed Minutes */
+            missed_minutes: number;
+            /** Stale */
+            stale: boolean;
+        };
+        /**
          * TickLabPaperStartRequest
          * @description ``POST /api/ticklab/paper/start`` body; stocks are always picked at 09:45.
          */
@@ -5278,9 +5300,10 @@ export interface components {
          *     ``run`` appears once the stocks are picked and warmed up, and grows with the
          *     day; a position still held is its pick's last fill, marked ``open``. A session
          *     started late begins flat from the current minute. ``started_at`` is in the
-         *     chart's epoch seconds, as in ``run``.
+         *     chart's epoch seconds, as in ``run``. ``health`` appears with trading.
          */
         TickLabPaperState: {
+            health?: components["schemas"]["TickLabPaperHealth"] | null;
             /** Message */
             message: string;
             params: components["schemas"]["TickLabPaperStartRequest"] | null;
