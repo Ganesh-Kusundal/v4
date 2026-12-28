@@ -748,12 +748,14 @@ def create_app(
     from tradex_interfaces.routes.market_overview import (
         create_market_overview_router,
     )
+    from tradex_interfaces.routes.nse import router as nse_router
     from tradex_interfaces.routes.options import router as options_router
     from tradex_interfaces.routes.research import create_research_router
 
     app.include_router(create_research_router(session))
     app.include_router(options_router)
     app.include_router(artifacts_router)
+    app.include_router(nse_router)
 
     # Desk: construct from the already-booted session (one journal/engine/
     # broker). Candidate source is not yet wired by runtime (W4B assembly

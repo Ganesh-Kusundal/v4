@@ -22,6 +22,7 @@ import {
   type SectorPerformanceItem,
   type YahooQuoteSummary,
 } from "@/lib/api";
+import { formatSignedPct } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 import { IndexSparkline } from "@/components/dashboard/IndexSparkline";
 import {
@@ -34,6 +35,7 @@ import {
 } from "@/components/dashboard/SectorPerformanceChart";
 import { VolatilityRegimeChart } from "@/components/dashboard/VolatilityRegimeChart";
 import { GlobalMarketNewsSection } from "@/components/dashboard/GlobalMarketNewsSection";
+import { NseMarketSummary } from "@/components/dashboard/NseMarketSummary";
 import { formatInr } from "@/lib/intradayEdge";
 import { useLiveQuotes } from "@/hooks/useLiveQuotes";
 import {
@@ -123,12 +125,6 @@ function formatPrice(value: number, unit?: string, symbol?: string): string {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });
-}
-
-function formatSignedPct(value: number | null, decimals = 2): string {
-  if (value == null || !Number.isFinite(value)) return "—";
-  const sign = value > 0 ? "+" : "";
-  return `${sign}${value.toFixed(decimals)}%`;
 }
 
 /** Green is good news and red is bad: a rising VIX is more fear, so it reads red. */
@@ -1033,15 +1029,17 @@ export function Dashboard() {
         </div>
       </section>
 
-      {/* Row 3.5: Pre-Market Macro Prep (Crude Oil & DXY 30-Day Volatility History) */}
-      <section aria-label="Pre-Market Macro Prep" className="rounded-lg border border-border/70 bg-card p-4 space-y-3">
+      {/* Row 3.5: NSE's own figures (India) or the pre-market macro note (Global) */}
+      <section aria-label={isGlobalView ? "Pre-Market Macro Prep" : "NSE Market Summary"} className="rounded-lg border border-border/70 bg-card p-4 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border/60 pb-3">
           <div>
             <h2 className="text-sm font-semibold text-foreground">
-              Pre-Market Macro Prep
+              {isGlobalView ? "Pre-Market Macro Prep" : "NSE Market Summary"}
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Track 30-day Crude Oil &amp; US Dollar Index volatility alongside Indian macro benchmarks before NSE market open
+              {isGlobalView
+                ? "Track 30-day Crude Oil & US Dollar Index volatility alongside Indian macro benchmarks before NSE market open"
+                : "Opening gap, breadth, 52-week highs and lows, sectors, USD/INR futures and Nifty P/E, straight from NSE"}
             </p>
           </div>
           <Link
@@ -1052,6 +1050,7 @@ export function Dashboard() {
             <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </div>
+        {!isGlobalView && <NseMarketSummary />}
       </section>
 
       {/* Row 3.75: Global Market News (Indian Outlets & Major Global Wires) */}

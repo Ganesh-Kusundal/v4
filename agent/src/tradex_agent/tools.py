@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from urllib.parse import urlencode
 
 from tradex_analytics import ValidationReportError, round_trips_from_fills
 from tradex_domain.utils import q2
@@ -861,6 +862,14 @@ def _ist_text(epoch: Any) -> Any:
     except (TypeError, ValueError, OverflowError):
         return epoch
     return stamp.replace(tzinfo=None).isoformat()
+
+
+def get_nse_market(
+    *, view: str = "summary", symbol: str | None = None, index: str | None = None
+) -> dict[str, Any]:
+    """MCP tool: one of NSE's own market views, as the NSE route serves it."""
+    query = urlencode({k: v for k, v in {"symbol": symbol, "index": index}.items() if v})
+    return dict(_api("GET", f"/api/market/nse/{view}" + (f"?{query}" if query else "")))
 
 
 def list_indicators() -> dict[str, Any]:

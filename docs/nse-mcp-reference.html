@@ -208,7 +208,7 @@ summary{cursor:pointer;min-height:44px;display:inline-flex;align-items:center;co
   <div id="setup" hidden>
     <p class="note" id="setup-why"></p>
     <dl class="pairs">
-      <div><dt>On your computer</dt><dd>Run <code>python3 docs/nse_mcp_live.py</code> in the project folder, then open <code>http://127.0.0.1:8795</code>. Browsers cannot call NSE's servers directly, so this small helper passes the questions on.</dd></div>
+      <div><dt>On your computer</dt><dd>Run <code>.venv/bin/python docs/nse_mcp_live.py</code> in the project folder, then open <code>http://127.0.0.1:8795</code>. Browsers cannot call NSE's servers directly, so this small helper passes the questions on.</dd></div>
       <div><dt>In Claude</dt><dd>Add both addresses under <a href="#connect" style="color:#fff">Connecting</a> as custom connectors, named exactly <code>cm-market</code> and <code>nse-bhavcopy</code>. Then reload this page and allow it to use them.</dd></div>
     </dl>
     <p style="margin-top:18px"><button type="button" id="retry">Try again</button></p>

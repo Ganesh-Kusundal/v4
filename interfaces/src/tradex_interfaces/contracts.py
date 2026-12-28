@@ -976,6 +976,18 @@ class IndianHeatmapResponse(VersionedResponse):
     sectors: list[dict[str, Any]]
 
 
+NseView = Literal["summary", "opening", "closing", "indices", "valuation", "corporate-actions"]
+
+
+class NseMarketResponse(VersionedResponse):
+    """One answer from NSE's MCP servers; ``data`` is NSE's own, passed on unchanged."""
+
+    source: Literal["NSE"]
+    view: NseView
+    fetched_at: str
+    data: dict[str, Any]
+
+
 # ---------------------------------------------------------------------------
 # Research artifacts (W4A T8): revisions over the agent entity store.
 # ---------------------------------------------------------------------------
@@ -1554,6 +1566,7 @@ __all__ = [
     "WorkspaceSummary",
     "MarketOverviewResponse",
     "IndianHeatmapResponse",
+    "NseMarketResponse",
     "ResearchArtifactCreate",
     "ResearchArtifactRevision",
     "ResearchArtifactListResponse",

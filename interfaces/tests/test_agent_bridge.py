@@ -26,7 +26,7 @@ def test_local_and_backend_tools_partition_allowlist() -> None:
     assert LOCAL_TOOLS | BACKEND_TOOLS == frozenset(ALLOWED_TOOL_NAMES)
     assert LOCAL_TOOLS & BACKEND_TOOLS == frozenset()
     assert len(LOCAL_TOOLS) == 11
-    assert len(BACKEND_TOOLS) == 18
+    assert len(BACKEND_TOOLS) == 19
 
 
 def test_bridge_runs_datalake_tool_locally_without_backend(monkeypatch) -> None:

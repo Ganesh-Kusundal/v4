@@ -337,3 +337,52 @@ def test_get_broker_status_calls_system_status_route(monkeypatch) -> None:
     assert called == [("GET", "/api/system/status")]
     payload = json.loads(body["result"]["content"][0]["text"])
     assert payload["status"] == "ok"
+
+
+def _call_nse(arguments: dict) -> dict:
+    return server.handle_request(
+        {
+            "jsonrpc": "2.0",
+            "id": 104,
+            "method": "tools/call",
+            "params": {"name": "get_nse_market", "arguments": arguments},
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("arguments", "path"),
+    [
+        ({}, "/api/market/nse/summary"),
+        (
+            {"view": "corporate-actions", "symbol": "M&M"},
+            "/api/market/nse/corporate-actions?symbol=M%26M",
+        ),
+        (
+            {"view": "valuation", "index": "Nifty Bank"},
+            "/api/market/nse/valuation?index=Nifty+Bank",
+        ),
+    ],
+)
+def test_get_nse_market_asks_the_nse_route(monkeypatch, arguments, path) -> None:
+    from tradex_agent import tools
+
+    called: list[tuple[str, str]] = []
+
+    def fake_api(method: str, path: str, *, body=None):
+        called.append((method, path))
+        return {"source": "NSE", "data": {}}
+
+    monkeypatch.setattr(tools, "_api", fake_api)
+    assert _call_nse(arguments)["result"].get("isError") is None
+    assert called == [("GET", path)]
+
+
+def test_get_nse_market_refuses_a_path_in_place_of_a_view(monkeypatch) -> None:
+    from tradex_agent import tools
+
+    called: list[str] = []
+    monkeypatch.setattr(tools, "_api", lambda method, path, **k: called.append(path))
+    result = _call_nse({"view": "../../orders"})["result"]
+    assert result["isError"] and "view" in result["content"][0]["text"]
+    assert called == []

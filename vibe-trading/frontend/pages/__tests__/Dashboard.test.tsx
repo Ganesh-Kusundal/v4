@@ -1,4 +1,5 @@
 import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Dashboard } from "@/pages/Dashboard";
@@ -11,6 +12,7 @@ vi.mock("@/lib/echarts", () => ({
 }));
 vi.mock("@/hooks/useLiveQuotes", () => ({ useLiveQuotes: () => ({ quotes: {}, status: "live" }) }));
 vi.mock("@/components/dashboard/GlobalMarketNewsSection", () => ({ GlobalMarketNewsSection: () => null }));
+vi.mock("@/components/dashboard/NseMarketSummary", () => ({ NseMarketSummary: () => <p>NSE card</p> }));
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
   return {
@@ -92,6 +94,13 @@ describe("Dashboard numbers", () => {
     await act(async () => finish({ status: "ok", snapshot }));
     expect(screen.getByText("RELIANCE")).toBeInTheDocument();
     expect(screen.getByText(/Paper account/)).toBeInTheDocument();
+  });
+
+  it("shows NSE's figures for India and not for the global view", async () => {
+    show();
+    expect(screen.getByText("NSE card")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /^Global/ }));
+    expect(screen.queryByText("NSE card")).not.toBeInTheDocument();
   });
 
   it("says the portfolio is unavailable when the read fails", async () => {

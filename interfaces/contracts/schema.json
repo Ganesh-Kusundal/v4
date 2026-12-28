@@ -4962,6 +4962,50 @@
         "title": "ModelsOut",
         "type": "object"
       },
+      "NseMarketResponse": {
+        "description": "One answer from NSE's MCP servers; ``data`` is NSE's own, passed on unchanged.",
+        "properties": {
+          "data": {
+            "additionalProperties": true,
+            "title": "Data",
+            "type": "object"
+          },
+          "fetched_at": {
+            "title": "Fetched At",
+            "type": "string"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "source": {
+            "const": "NSE",
+            "title": "Source",
+            "type": "string"
+          },
+          "view": {
+            "enum": [
+              "summary",
+              "opening",
+              "closing",
+              "indices",
+              "valuation",
+              "corporate-actions"
+            ],
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "view",
+          "fetched_at",
+          "data"
+        ],
+        "title": "NseMarketResponse",
+        "type": "object"
+      },
       "OptionChainResponse": {
         "description": "Option chain envelope \u2014 payload shape varies by broker/exchange.",
         "properties": {
@@ -12389,6 +12433,88 @@
           }
         },
         "summary": "News"
+      }
+    },
+    "/api/market/nse/{view}": {
+      "get": {
+        "operationId": "nse_market_api_market_nse__view__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "view",
+            "required": true,
+            "schema": {
+              "enum": [
+                "summary",
+                "opening",
+                "closing",
+                "indices",
+                "valuation",
+                "corporate-actions"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Stock, for corporate-actions.",
+            "in": "query",
+            "name": "symbol",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9&-]{1,20}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Stock, for corporate-actions.",
+              "title": "Symbol"
+            }
+          },
+          {
+            "description": "NSE index, for valuation.",
+            "in": "query",
+            "name": "index",
+            "required": false,
+            "schema": {
+              "default": "Nifty 50",
+              "description": "NSE index, for valuation.",
+              "pattern": "^[A-Za-z0-9 &.:/-]{1,60}$",
+              "title": "Index",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NseMarketResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Nse Market",
+        "tags": [
+          "market"
+        ]
       }
     },
     "/api/market/option-chain/{underlying}": {

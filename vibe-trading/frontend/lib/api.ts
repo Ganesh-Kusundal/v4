@@ -44,6 +44,7 @@ type S = Schemas;
 
 export type InstrumentMatch = S["SearchResultItem"];
 export type StockFacts = S["LakeIntradayScreenerRow"];
+export type NseMarket = S["NseMarketResponse"];
 
 /* ------------------------------------------------------------------ views */
 
@@ -944,6 +945,10 @@ export const api = {
       `/api/market/overview${qs({ range, market })}`,
       { signal },
     ),
+
+  /** NSE's own figures, asked by the backend. NSE's terms: for information, never polled. */
+  getNseMarket: (view: NseMarket["view"], signal?: AbortSignal) =>
+    getJson<NseMarket>(`/api/market/nse/${view}`, { signal }),
 
   getYahooQuote: async (symbol: string, market: MarketScope = "GLOBAL", signal?: AbortSignal) => {
     const [exchange, sym] = symbol.includes(":") ? symbol.split(":", 2) : [market === "IN" ? "NSE" : "NASDAQ", symbol];

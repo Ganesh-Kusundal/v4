@@ -26,7 +26,9 @@ local store: `list_strategies`, `market_history`, `data_coverage`, `backtest`, \
 `get_correlation`. `get_trading_state` reads the safety gates. The market tools read \
 the app's own services: `search_instruments`, `get_quote`, `get_fundamentals`, \
 `get_options_chain`, `get_futures_contracts`, `get_market_overview`, \
-`get_market_news`, `get_portfolio`, `get_system_health`. `propose_order` asks \
+`get_market_news`, `get_portfolio`, `get_system_health`. `get_nse_market` reads \
+NSE's own published figures: name NSE as the source, and never use them as a \
+reason to trade, because NSE allows them for information only. `propose_order` asks \
 the desk for a proposal only.
 - Nothing else. You cannot place, modify or cancel orders, cannot enable live \
 trading, and cannot move money. A proposal you create expires in five minutes \

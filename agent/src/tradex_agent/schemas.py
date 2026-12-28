@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import re
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from tradex_domain.enums import ExchangeId
@@ -50,6 +50,7 @@ ALLOWED_TOOL_NAMES: tuple[str, ...] = (
     "get_market_depth",
     "get_market_news",
     "get_market_overview",
+    "get_nse_market",
     "get_options_chain",
     "get_portfolio",
     "get_quote",
@@ -458,6 +459,14 @@ class NoArgs(_ToolArgs):
     pass
 
 
+class GetNseMarketArgs(_ToolArgs):
+    view: Literal["summary", "opening", "closing", "indices", "valuation", "corporate-actions"] = (
+        "summary"
+    )
+    symbol: str | None = None
+    index: str | None = None
+
+
 class ComputeIndicatorArgs(_ToolArgs):
     symbol: str
     indicator: str
@@ -549,6 +558,7 @@ TOOL_ARG_MODELS: dict[str, type[_ToolArgs]] = {
     "get_market_depth": GetMarketDepthArgs,
     "get_market_news": GetMarketNewsArgs,
     "get_market_overview": GetMarketOverviewArgs,
+    "get_nse_market": GetNseMarketArgs,
     "get_options_chain": GetOptionsChainArgs,
     "get_portfolio": GetPortfolioArgs,
     "get_quote": GetQuoteArgs,
@@ -842,6 +852,43 @@ TOOL_SPECS: list[dict[str, Any]] = [
                     "type": "string",
                     "default": "IN",
                     "description": "IN for Indian benchmarks, GLOBAL otherwise.",
+                },
+            },
+        },
+    },
+    {
+        "name": "get_nse_market",
+        "description": (
+            "NSE's own market figures, straight from the exchange. summary: index "
+            "levels, sectors, stocks up and down, new 52-week highs and lows, most "
+            "active stocks. opening: the opening gap and USD/INR futures. closing: the "
+            "session's result. indices: live index levels. valuation: an index's P/E, "
+            "P/B and dividend yield with their range. corporate-actions: one stock's "
+            "dividends, splits and bonuses with ex-dates (needs symbol). For "
+            "information only, never as a reason to trade."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "view": {
+                    "type": "string",
+                    "enum": [
+                        "summary",
+                        "opening",
+                        "closing",
+                        "indices",
+                        "valuation",
+                        "corporate-actions",
+                    ],
+                    "default": "summary",
+                },
+                "symbol": {
+                    "type": "string",
+                    "description": "NSE symbol, for corporate-actions.",
+                },
+                "index": {
+                    "type": "string",
+                    "description": "NSE index name for valuation, e.g. Nifty Bank.",
                 },
             },
         },

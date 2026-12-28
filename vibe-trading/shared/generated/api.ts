@@ -1291,6 +1291,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/market/nse/{view}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Nse Market */
+        get: operations["nse_market_api_market_nse__view__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/market/option-chain/{underlying}": {
         parameters: {
             query?: never;
@@ -4080,6 +4097,33 @@ export interface components {
             models: components["schemas"]["ModelEntry"][];
             /** Provider */
             provider: string;
+        };
+        /**
+         * NseMarketResponse
+         * @description One answer from NSE's MCP servers; ``data`` is NSE's own, passed on unchanged.
+         */
+        NseMarketResponse: {
+            /** Data */
+            data: {
+                [key: string]: unknown;
+            };
+            /** Fetched At */
+            fetched_at: string;
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+            /**
+             * Source
+             * @constant
+             */
+            source: "NSE";
+            /**
+             * View
+             * @enum {string}
+             */
+            view: "summary" | "opening" | "closing" | "indices" | "valuation" | "corporate-actions";
         };
         /**
          * OptionChainResponse
@@ -7889,6 +7933,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CompatNewsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    nse_market_api_market_nse__view__get: {
+        parameters: {
+            query?: {
+                /** @description Stock, for corporate-actions. */
+                symbol?: string | null;
+                /** @description NSE index, for valuation. */
+                index?: string;
+            };
+            header?: never;
+            path: {
+                view: "summary" | "opening" | "closing" | "indices" | "valuation" | "corporate-actions";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NseMarketResponse"];
                 };
             };
             /** @description Validation Error */

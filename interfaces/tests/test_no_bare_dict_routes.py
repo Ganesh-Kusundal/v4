@@ -43,6 +43,7 @@ ROUTE_FILES = [
     "lake_simulator.py",
     "market_data.py",
     "market_overview.py",
+    "nse.py",
     "options.py",
     "orders.py",
     "portfolio.py",
