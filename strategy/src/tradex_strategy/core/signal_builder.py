@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 from tradex_domain import OrderSide, Signal
@@ -17,8 +18,8 @@ def build_signal(
     timestamp: Any = None,
     *,
     strength: float = 1.0,
-    stop: float | None = None,
-    target: float | None = None,
+    stop: Decimal | float | None = None,
+    target: Decimal | float | None = None,
     metadata: dict[str, Any] | None = None,
     reduce_only: bool = False,
 ) -> Signal:

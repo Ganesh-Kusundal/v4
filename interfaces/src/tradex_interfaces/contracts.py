@@ -18,7 +18,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 from tradex_domain.constants import API_SCHEMA_VERSION
 
 
@@ -1291,10 +1291,24 @@ class TickLabRunRequest(_Strict):
     max_trades: int | None = Field(default=None, ge=1, le=50)
     flip: bool = False
     slippage_bps: float = Field(default=5.0, ge=0, le=100)
+    stop_pct: float | None = Field(default=None, ge=0.1, le=20)
+    target_pct: float | None = Field(default=None, ge=0.1, le=50)
+    # The type generator marks a field with a default as required to send; this one is not.
+    tick_exits: bool = Field(default=False, json_schema_extra=lambda s: s.pop("default", None))
+
+    @model_validator(mode="after")
+    def _stop_and_target_together(self) -> TickLabRunRequest:
+        if (self.stop_pct is None) != (self.target_pct is None):
+            raise ValueError("stop_pct and target_pct must be given together")
+        return self
 
 
 class TickLabFill(_Strict):
-    """One fill; ``time`` is the chart's epoch seconds of the bar it filled on."""
+    """One fill; ``time`` is the chart's epoch seconds of the bar it filled on.
+
+    With ``tick_exits`` it is the tick inside that bar. ``reason`` is the
+    strategy's, or ``stop`` / ``target`` for a protective exit.
+    """
 
     time: int
     side: Literal["BUY", "SELL"]

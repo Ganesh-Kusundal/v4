@@ -7868,7 +7868,7 @@
       },
       "TickLabFill": {
         "additionalProperties": false,
-        "description": "One fill; ``time`` is the chart's epoch seconds of the bar it filled on.",
+        "description": "One fill; ``time`` is the chart's epoch seconds of the bar it filled on.\n\nWith ``tick_exits`` it is the tick inside that bar. ``reason`` is the\nstrategy's, or ``stop`` / ``target`` for a protective exit.",
         "properties": {
           "fee": {
             "title": "Fee",
@@ -8096,6 +8096,36 @@
             "minimum": 0.0,
             "title": "Slippage Bps",
             "type": "number"
+          },
+          "stop_pct": {
+            "anyOf": [
+              {
+                "maximum": 20.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Pct"
+          },
+          "target_pct": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Pct"
+          },
+          "tick_exits": {
+            "title": "Tick Exits",
+            "type": "boolean"
           },
           "top_k": {
             "default": 3,
