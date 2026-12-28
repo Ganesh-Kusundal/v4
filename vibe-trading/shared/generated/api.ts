@@ -1905,6 +1905,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ticklab/paper": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ticklab Paper
+         * @description The paper session's state; ``idle`` until one is started.
+         */
+        get: operations["ticklab_paper_api_ticklab_paper_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ticklab/paper/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ticklab Paper Start
+         * @description Trade today's picks on live quotes and simulated fills; no order leaves the server.
+         */
+        post: operations["ticklab_paper_start_api_ticklab_paper_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ticklab/paper/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ticklab Paper Stop
+         * @description Stop the paper session, if any; its last state stays readable.
+         */
+        post: operations["ticklab_paper_stop_api_ticklab_paper_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ticklab/run": {
         parameters: {
             query?: never;
@@ -5174,6 +5234,64 @@ export interface components {
             pnl: number;
             /** Time */
             time: number;
+        };
+        /**
+         * TickLabPaperStartRequest
+         * @description ``POST /api/ticklab/paper/start`` body; stocks are always picked at 09:45.
+         */
+        TickLabPaperStartRequest: {
+            /**
+             * Capital
+             * @default 1000000
+             */
+            capital: number;
+            /** Entry Start */
+            entry_start?: string | null;
+            /**
+             * Flip
+             * @default false
+             */
+            flip: boolean;
+            /** Max Trades */
+            max_trades?: number | null;
+            /**
+             * Slippage Bps
+             * @default 5
+             */
+            slippage_bps: number;
+            /** Stop Pct */
+            stop_pct?: number | null;
+            /** Target Pct */
+            target_pct?: number | null;
+            /** Tick Exits */
+            tick_exits?: boolean;
+            /**
+             * Top K
+             * @default 3
+             */
+            top_k: number;
+        };
+        /**
+         * TickLabPaperState
+         * @description The paper session on live quotes, kept in memory: a server restart loses it.
+         *
+         *     ``run`` appears once the stocks are picked and warmed up, and grows with the
+         *     day; a position still held is its pick's last fill, marked ``open``. A session
+         *     started late begins flat from the current minute. ``started_at`` is in the
+         *     chart's epoch seconds, as in ``run``.
+         */
+        TickLabPaperState: {
+            /** Message */
+            message: string;
+            params: components["schemas"]["TickLabPaperStartRequest"] | null;
+            run: components["schemas"]["TickLabRunResponse"] | null;
+            /** Started At */
+            started_at: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "idle" | "waiting_for_scan" | "waiting_for_bars" | "running" | "finished" | "stopped" | "error";
         };
         /**
          * TickLabPick
@@ -8903,6 +9021,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TickLabDaysResponse"];
+                };
+            };
+        };
+    };
+    ticklab_paper_api_ticklab_paper_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TickLabPaperState"];
+                };
+            };
+        };
+    };
+    ticklab_paper_start_api_ticklab_paper_start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TickLabPaperStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TickLabPaperState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ticklab_paper_stop_api_ticklab_paper_stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TickLabPaperState"];
                 };
             };
         };

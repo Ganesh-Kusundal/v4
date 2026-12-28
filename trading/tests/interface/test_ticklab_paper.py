@@ -5,13 +5,20 @@ from __future__ import annotations
 import shutil
 from dataclasses import replace
 from datetime import datetime, time, timedelta
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from tradex_brokers import PaperBroker
 from tradex_domain import Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.market_calendar import IST
+from tradex_interfaces.fastapi_app import _lifespan
+from tradex_interfaces.routes.ticklab import router
 from tradex_market_data.feed.service import FeedRegistry, MarketFeed
 from tradex_market_data.window_loader import MarketWindowLoader
 from tradex_reactive.thread_safe_bus import ThreadSafeReactiveBus
@@ -301,3 +308,77 @@ def test_its_own_thread_runs_it_and_stop_ends_the_thread(market):
     session.stop()
     assert not thread.is_alive()
     assert session.state()["status"] == "stopped"
+
+
+@pytest.fixture
+def client(market, monkeypatch):
+    """The routes over *market*'s feed, on its clock, inside the served app's lifespan."""
+    monkeypatch.setattr(
+        "tradex_runtime.ticklab_paper.TickLabPaperSession",
+        partial(TickLabPaperSession, now=lambda: market.now, poll_seconds=None),
+    )
+    app = FastAPI(lifespan=_lifespan)
+    app.include_router(router)
+    app.state.session = SimpleNamespace(bus=market.bus, broker=market.broker)
+    app.state.feed_registry = market.registry
+    with TestClient(app) as client:
+        yield client
+
+
+def test_routes_start_report_and_stop(client, market):
+    paper = "/api/ticklab/paper"
+    assert client.get(paper).json()["status"] == "idle"
+    assert client.post(f"{paper}/stop").json()["status"] == "idle"
+
+    market.now = at("11:00:20")
+    market.store("11:00")
+    body = {"top_k": 1, "capital": 200_000, "tick_exits": True}
+    answer = client.post(f"{paper}/start", json=body)
+    assert answer.status_code == 200
+    assert answer.json()["params"].items() >= body.items()
+    assert answer.json()["run"] is None
+    assert client.post(f"{paper}/start", json=body).status_code == 409
+
+    market.session = client.app.state.ticklab_paper
+    market.session.poll()
+    market.poll("11:01:05")
+    market.play("11:01", "15:29")
+    market.poll("15:31")
+    state = client.get(paper).json()
+    assert state["status"] == "finished"
+    pick = state["run"]["picks"][0]
+    # The chart's convention: epoch seconds of the IST wall clock.
+    assert pick["timeline"][-1]["time"] == int(at("15:29").replace(tzinfo=IST).timestamp())
+    assert state["started_at"] == int(at("11:00:20").replace(tzinfo=IST).timestamp())
+    assert pick["fills"]
+    assert client.post(f"{paper}/stop").json() == state
+
+
+@pytest.mark.parametrize(
+    ("now", "detail"),
+    [("2026-10-10T10:00", "not a trading day"), (f"{DAY}T15:15", "too late")],
+)
+def test_route_refuses_a_day_or_time_that_cannot_trade(client, market, now, detail):
+    market.now = datetime.fromisoformat(now)
+    answer = client.post("/api/ticklab/paper/start", json={})
+    assert answer.status_code == 409 and detail in answer.json()["detail"]
+
+
+def test_route_refuses_without_a_live_feed_and_bad_settings(client):
+    start = "/api/ticklab/paper/start"
+    assert client.post(start, json={"entry_start": "09:30"}).status_code == 400
+    for bad in ({"stop_pct": 1}, {"scan_time": "10:00"}, {"day": DAY.isoformat()}):
+        assert client.post(start, json=bad).status_code == 422
+    client.app.state.session.broker = PaperBroker()
+    without_data = client.post(start, json={})
+    client.app.state.feed_registry = None
+    for answer in (without_data, client.post(start, json={})):
+        assert answer.status_code == 409 and "no live market feed" in answer.json()["detail"]
+
+
+def test_server_shutdown_stops_the_session(client, market):
+    client.post("/api/ticklab/paper/start", json={})
+    session = client.app.state.ticklab_paper
+    client.__exit__(None, None, None)
+    assert session.state()["status"] == "stopped"
+    client.__enter__()
