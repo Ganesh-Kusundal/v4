@@ -302,11 +302,12 @@
           <div class="row"><label for="scTarget">Target ticks</label><input type="number" id="scTarget" value="6" min="1"></div>
           <div class="row"><label for="scStop">Stop ticks</label><input type="number" id="scStop" value="4" min="1"></div>
           <div class="row"><label for="scHold">Max hold s</label><input type="number" id="scHold" value="120" min="1"></div>
-          <div class="row"><label for="scLots">Lots</label><input type="number" id="scLots" value="1" min="1" max="50"></div>
+          <div class="row"><label for="scLots" title="The most to trade. Each entry takes only what the book offers, up to this.">Max lots</label><input type="number" id="scLots" value="1" min="1"></div>
           <div class="row"><label for="scLotSize">Lot size</label><input type="number" id="scLotSize" value="1" min="1"></div>
           <div class="row"><label for="scCost">Cost per trade (₹)</label><input type="number" id="scCost" value="0" min="0" step="any"></div>
           <div class="row"><button class="btn primary" id="scBtn" style="flex:1" disabled>Start</button></div>
           <div class="sc-err" id="scError" role="alert"></div>
+          <div class="sc-note" id="scLiq"></div>
           <div class="sc-note" id="scStatus">Connect to an instrument first.</div>
           <div id="scResult" style="display:none">
             <div class="row"><label>Position</label><span class="val" id="scPos">—</span></div>
@@ -1108,7 +1109,7 @@ function clearAllData(){
   heatmap.requestUpdate();
 }
 
-const flow = { instrument: null, timer: null, sinceT: 0, sinceTrade: 0, busy: false, scalper: null };
+const flow = { instrument: null, timer: null, sinceT: 0, sinceTrade: 0, busy: false, scalper: null, ladder: null };
 
 async function flowCall(path, body){
   const res = await fetch('/api/orderflow/' + path, body === undefined ? {} : {
@@ -1214,6 +1215,7 @@ function processLiveData(snap){
   for(const row of snap.profile) tradeVolByPrice.set(row[0].toFixed(2), row[1] + row[2]);
   liveMsgCount++;
   if(bars.length) trimHistory(bars[bars.length-1].time);
+  flow.ladder = snap.ladder;
   stepScalper(snap);
   applySeriesData();
   updateUI();
@@ -1230,6 +1232,9 @@ const priceDigits = () => Math.max(2, -Math.floor(Math.log10(TICK)));
 const SC_COOLDOWN_S = 30, SC_MAX_TRADES = 20, SC_MIN_IMBALANCE = 0.2;
 // A wider spread than this eats most of the stop at the moment of entry.
 const SC_MAX_SPREAD_TICKS = 2;
+// An entry takes only what the book shows within this many ticks of the best price.
+const SC_MAX_SLIP_TICKS = 2;
+
 
 function toggleScalper(){
   const err = document.getElementById('scError');
@@ -1247,31 +1252,57 @@ function toggleScalper(){
       err.textContent = 'Every value must be 1 or more (cost may be 0).';
       return;
     }
-    flow.scalper = {running: true, params, position: null, bid: null, ask: null, trades: [],
+    flow.scalper = {running: true, params, position: null, bid: null, ask: null, ladder: {bids: [], asks: []}, trades: [],
       stats: {trades: 0, wins: 0, losses: 0, points: 0, pnl: 0, last_signal: 'waiting for the next quote'}};
   }
   applySeriesData();
   renderScalper();
 }
 
-/* Points the open position would make if closed now, in whole ticks so prices do not drift. */
-function scalperGain(s){
-  const p = s.position;
-  const ticks = Math.round((p.side === 'long' ? s.bid - p.entry : p.entry - s.ask) / TICK);
-  return ticks * TICK;
+const round4 = x => Math.round(x * 1e4) / 1e4;
+
+/* Walk one side of the book, best price first: how much of `want` fills, and at what average price.
+   `slipTicks` null means every level shown. */
+function bookFill(levels, want, slipTicks){
+  let qty = 0, cost = 0;
+  for(const [price, size] of levels){
+    if(qty >= want) break;
+    if(slipTicks !== null && Math.abs(price - levels[0][0]) > slipTicks * TICK + 1e-9) break;
+    const take = Math.min(size, want - qty);
+    qty += take; cost += take * price;
+  }
+  return {qty, avg: qty ? cost / qty : null};
 }
 
+/* What an entry could take right now on each side, up to `max`. */
+function scalperLiquidity(ladder, max){
+  return {buy: bookFill(ladder.asks, max, SC_MAX_SLIP_TICKS).qty, sell: bookFill(ladder.bids, max, SC_MAX_SLIP_TICKS).qty};
+}
+
+/* Points per lot if the open position closed now at the best price: the trigger for stop and target. */
+function scalperGain(s){
+  const p = s.position;
+  return round4(p.side === 'long' ? s.bid - p.entry : p.entry - s.ask);
+}
+
+/* Closing sells into the bids (or buys from the asks) level by level. What the book cannot
+   take fills at the worst level shown: a guess, and an optimistic one in a thin market. */
 function closeScalperTrade(s, now, reason){
   const p = s.position;
   if(!p || s.bid === null) return;
-  const points = scalperGain(s);
-  const pnl = points * s.params.lots * s.params.lot_size - s.params.cost_per_trade;
-  s.trades.push({seq: s.trades.length + 1, side: p.side, entry_t: p.entry_t, entry: p.entry,
-    exit_t: now, exit: p.side === 'long' ? s.bid : s.ask, reason, points, pnl});
-  s.stats.trades++; s.stats.points += points; s.stats.pnl += pnl;
+  const levels = p.side === 'long' ? s.ladder.bids : s.ladder.asks;
+  const best = p.side === 'long' ? s.bid : s.ask;
+  const fill = bookFill(levels, p.qty, null);
+  const worst = levels.length ? levels[levels.length - 1][0] : best;
+  const exit = round4(((fill.avg ?? 0) * fill.qty + worst * (p.qty - fill.qty)) / p.qty);
+  const points = round4(p.side === 'long' ? exit - p.entry : p.entry - exit);
+  const pnl = points * p.qty * s.params.lot_size - s.params.cost_per_trade;
+  s.trades.push({seq: s.trades.length + 1, side: p.side, qty: p.qty, entry_t: p.entry_t, entry: p.entry,
+    exit_t: now, exit, reason, points, pnl, thin: fill.qty < p.qty});
+  s.stats.trades++; s.stats.points = round4(s.stats.points + points); s.stats.pnl += pnl;
   if(pnl > 0) s.stats.wins++; else if(pnl < 0) s.stats.losses++;
   s.position = null;
-  s.stats.last_signal = `closed the ${p.side}: ${reason}`;
+  s.stats.last_signal = `closed the ${p.side}: ${reason}` + (fill.qty < p.qty ? ' (book too thin for the full exit)' : '');
 }
 
 function stepScalper(snap){
@@ -1283,7 +1314,7 @@ function stepScalper(snap){
     return;
   }
   const now = Date.now()/1000, P = s.params;
-  s.bid = c.best_bid; s.ask = c.best_ask;
+  s.bid = c.best_bid; s.ask = c.best_ask; s.ladder = snap.ladder;
   if(s.position){
     const gain = scalperGain(s);
     s.position.unrealized = gain;
@@ -1313,9 +1344,11 @@ function stepScalper(snap){
     return say(`${but} book imbalance is ${signed(imbalance, 2)}, needs ${signed(sign * SC_MIN_IMBALANCE, 2)}`);
   if(sign * c.last <= sign * c.vwap)
     return say(`${but} price ${c.last} is not ${sign > 0 ? 'above' : 'below'} VWAP ${c.vwap}`);
-  s.position = {side, entry: side === 'long' ? s.ask : s.bid, entry_t: now, unrealized: 0};
+  const fill = bookFill(side === 'long' ? snap.ladder.asks : snap.ladder.bids, P.lots, SC_MAX_SLIP_TICKS);
+  if(!fill.qty) return say(`${but} the book has nothing to ${side === 'long' ? 'buy' : 'sell'}`);
+  s.position = {side, qty: fill.qty, entry: round4(fill.avg), entry_t: now, unrealized: 0};
   s.position.unrealized = scalperGain(s);
-  say(`entered ${side}: delta, book imbalance and VWAP agree`);
+  say(`entered ${side} ${fill.qty} of ${P.lots} wanted: that is all the book offered within ${SC_MAX_SLIP_TICKS} ticks`);
 }
 
 function renderScalper(){
@@ -1331,11 +1364,14 @@ function renderScalper(){
   btn.className = running ? 'btn danger' : 'btn primary';
   set('scStatus', connected ? (s ? s.stats.last_signal : 'Not started.')
     : (s ? 'Disconnected: the scalper has ended. Last result:' : 'Connect to an instrument first.'));
+  const max = Number(document.getElementById('scLots').value) || 0;
+  const liq = connected && flow.ladder && max > 0 ? scalperLiquidity(flow.ladder, max) : null;
+  set('scLiq', liq ? `Book now: can buy ${liq.buy}, can sell ${liq.sell} of ${max} (within ${SC_MAX_SLIP_TICKS} ticks)` : '');
   document.getElementById('scResult').style.display = s ? '' : 'none';
   if(!s) return;
 
   const digits = priceDigits(), p = connected ? s.position : null;
-  set('scPos', p ? `${p.side.toUpperCase()} ${p.entry.toFixed(digits)} · ${signed(p.unrealized, digits)}` : 'None',
+  set('scPos', p ? `${p.side.toUpperCase()} ${p.qty} @ ${p.entry.toFixed(digits)} · ${signed(p.unrealized, digits)}` : 'None',
     p ? upDown(p.unrealized) : '');
   set('scCount', s.stats.trades);
   set('scWL', `${s.stats.wins} / ${s.stats.losses}`);
@@ -1352,10 +1388,10 @@ function renderScalper(){
     const row = document.createElement('div');
     row.className = 'pt';
     row.append(
-      cell(`${new Date(t.exit_t*1000).toLocaleTimeString('en-IN',{hour12:false})} ${t.side.toUpperCase()}`,
+      cell(`${new Date(t.exit_t*1000).toLocaleTimeString('en-IN',{hour12:false})} ${t.side.toUpperCase()} ${t.qty}`,
         t.side === 'long' ? 'sc-up' : 'sc-dn'),
       cell(`${t.entry.toFixed(digits)} → ${t.exit.toFixed(digits)}`),
-      cell(`${t.reason} · ${signed(t.points, digits)} pts`),
+      cell(`${t.reason}${t.thin ? ' (thin)' : ''} · ${signed(t.points, digits)} pts`),
       cell(`₹${signed(t.pnl, 2)}`, upDown(t.pnl)));
     return row;
   }));
