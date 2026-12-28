@@ -44,6 +44,7 @@ from tradex_brokers.common.endpoints import (
 from tradex_brokers.common.order_status import map_order_status
 from tradex_brokers.common.provider_client import ProviderHttpClient
 from tradex_brokers.common.provider_common import (
+    _venue_error_text,
     as_decimal,
     as_price,
     first_mapping,
@@ -233,7 +234,12 @@ class UpstoxApiClient(OrdersMixin, PortfolioMixin, MarketDataMixin, AlertsMixin,
             ids = row.get("order_ids", row.get("orderIds"))
             raw = ids[0] if isinstance(ids, list) and ids else None
         if raw is None:
-            raise ValueError(f"{provider} extension response missing order id")
+            # A rejected mutation answers 200 with the venue's reason and no
+            # order id — surface the reason instead of a bare "missing" (S3).
+            venue_text = _venue_error_text(body)
+            if venue_text:
+                raise ValueError(f"{provider} order response missing order id: {venue_text}")
+            raise ValueError(f"{provider} order response missing order id")
         return OrderId(value=str(raw))
 
     def _order_from_row(self, row: Mapping[str, Any], fallback_id: OrderId | None = None) -> Order:

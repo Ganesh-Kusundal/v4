@@ -43,6 +43,7 @@ from tradex_brokers.common.endpoints import DHAN_REST_BASE_URL
 from tradex_brokers.common.order_status import map_order_status
 from tradex_brokers.common.provider_client import ProviderHttpClient
 from tradex_brokers.common.provider_common import (
+    _venue_error_text,
     as_decimal,
     as_price,
     first_mapping,
@@ -258,7 +259,12 @@ class DhanApiClient(OrdersMixin, PortfolioMixin, MarketDataMixin, AdminMixin):
             ids = row.get("orderIds", row.get("order_ids"))
             raw = ids[0] if isinstance(ids, list) and ids else None
         if raw is None:
-            raise ValueError(f"{provider} extension response missing order id")
+            # A rejected mutation answers 200 with the venue's reason and no
+            # order id — surface the reason instead of a bare "missing" (S3).
+            venue_text = _venue_error_text(body)
+            if venue_text:
+                raise ValueError(f"{provider} order response missing order id: {venue_text}")
+            raise ValueError(f"{provider} order response missing order id")
         return OrderId(value=str(raw))
 
     @staticmethod
