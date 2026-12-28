@@ -80,7 +80,7 @@ it("reruns every minute and streams the charts while today's session is open", a
   await screen.findByRole("option", { name: today });
   fireEvent.click(screen.getByRole("button", { name: "Run" }));
 
-  await screen.findByText(/run repeats every minute/);
+  await screen.findByText(/reruns every minute/);
   expect(poll.enabled).toBe(true);
   expect(streamMock.subscribeBars).toHaveBeenCalledWith([{ instrument: "NSE:CGCL", interval: "1m" }]);
   await act(async () => { await poll.fn?.(); });
