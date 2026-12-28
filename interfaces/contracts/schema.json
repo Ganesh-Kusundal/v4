@@ -5546,6 +5546,426 @@
         "title": "OptionsPayoffResponse",
         "type": "object"
       },
+      "OrderFlowColumn": {
+        "additionalProperties": false,
+        "description": "One second; ``bids`` and ``asks`` are ``[price, size]`` rows, best first.\n\nThe book is the one at the end of that second. Prices are null before the first\nquote. ``vwap`` and ``cvd`` count from the start of the watch.",
+        "properties": {
+          "asks": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Asks",
+            "type": "array"
+          },
+          "best_ask": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Ask"
+          },
+          "best_bid": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Bid"
+          },
+          "bids": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Bids",
+            "type": "array"
+          },
+          "cvd": {
+            "title": "Cvd",
+            "type": "number"
+          },
+          "last": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last"
+          },
+          "t": {
+            "title": "T",
+            "type": "integer"
+          },
+          "vol": {
+            "title": "Vol",
+            "type": "number"
+          },
+          "vwap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vwap"
+          }
+        },
+        "required": [
+          "t",
+          "last",
+          "best_bid",
+          "best_ask",
+          "vwap",
+          "cvd",
+          "vol",
+          "bids",
+          "asks"
+        ],
+        "title": "OrderFlowColumn",
+        "type": "object"
+      },
+      "OrderFlowLadder": {
+        "additionalProperties": false,
+        "description": "The book now, as ``[price, size]`` rows, best first.",
+        "properties": {
+          "asks": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Asks",
+            "type": "array"
+          },
+          "bids": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Bids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bids",
+          "asks"
+        ],
+        "title": "OrderFlowLadder",
+        "type": "object"
+      },
+      "OrderFlowSnapshot": {
+        "additionalProperties": false,
+        "description": "``GET /api/orderflow/{instrument}`` body; every ``t`` is in epoch seconds.\n\n``columns`` start at ``since_t``, so the second still forming is sent again;\n``trades`` are those after ``since_trade``. ``profile`` rows are\n``[price, buy size, sell size]`` since the start of the watch, lowest price\nfirst, and ``poc`` is the price that traded most. A new watch starts ``seq`` at 1.",
+        "properties": {
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/OrderFlowColumn"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "demo": {
+            "title": "Demo",
+            "type": "boolean"
+          },
+          "depth_levels": {
+            "title": "Depth Levels",
+            "type": "integer"
+          },
+          "instrument": {
+            "title": "Instrument",
+            "type": "string"
+          },
+          "ladder": {
+            "$ref": "#/components/schemas/OrderFlowLadder"
+          },
+          "last_quote_age_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Quote Age S"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "poc": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poc"
+          },
+          "profile": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Profile",
+            "type": "array"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/OrderFlowStats"
+          },
+          "status": {
+            "enum": [
+              "waiting",
+              "live",
+              "stale"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tick_size": {
+            "title": "Tick Size",
+            "type": "number"
+          },
+          "trades": {
+            "items": {
+              "$ref": "#/components/schemas/OrderFlowTrade"
+            },
+            "title": "Trades",
+            "type": "array"
+          },
+          "walls": {
+            "items": {
+              "$ref": "#/components/schemas/OrderFlowWall"
+            },
+            "title": "Walls",
+            "type": "array"
+          }
+        },
+        "required": [
+          "instrument",
+          "demo",
+          "status",
+          "message",
+          "tick_size",
+          "depth_levels",
+          "last_quote_age_s",
+          "columns",
+          "trades",
+          "ladder",
+          "profile",
+          "poc",
+          "walls",
+          "stats"
+        ],
+        "title": "OrderFlowSnapshot",
+        "type": "object"
+      },
+      "OrderFlowStats": {
+        "additionalProperties": false,
+        "description": "Over the last 60 seconds.",
+        "properties": {
+          "avg_trade": {
+            "title": "Avg Trade",
+            "type": "number"
+          },
+          "buy_60s": {
+            "title": "Buy 60S",
+            "type": "number"
+          },
+          "delta_60s": {
+            "title": "Delta 60S",
+            "type": "number"
+          },
+          "sell_60s": {
+            "title": "Sell 60S",
+            "type": "number"
+          },
+          "trades_per_s": {
+            "title": "Trades Per S",
+            "type": "number"
+          }
+        },
+        "required": [
+          "trades_per_s",
+          "avg_trade",
+          "buy_60s",
+          "sell_60s",
+          "delta_60s"
+        ],
+        "title": "OrderFlowStats",
+        "type": "object"
+      },
+      "OrderFlowTrade": {
+        "additionalProperties": false,
+        "description": "A trade inferred from the growth of the day's volume between two quotes.",
+        "properties": {
+          "price": {
+            "title": "Price",
+            "type": "number"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "side": {
+            "enum": [
+              "buy",
+              "sell"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "number"
+          },
+          "t": {
+            "title": "T",
+            "type": "number"
+          }
+        },
+        "required": [
+          "seq",
+          "t",
+          "price",
+          "size",
+          "side"
+        ],
+        "title": "OrderFlowTrade",
+        "type": "object"
+      },
+      "OrderFlowUnwatchRequest": {
+        "additionalProperties": false,
+        "description": "``POST /api/orderflow/unwatch`` body, e.g. ``{\"instrument\": \"NSE:RELIANCE\"}``.",
+        "properties": {
+          "instrument": {
+            "maxLength": 64,
+            "title": "Instrument",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrument"
+        ],
+        "title": "OrderFlowUnwatchRequest",
+        "type": "object"
+      },
+      "OrderFlowWall": {
+        "additionalProperties": false,
+        "description": "A resting level far larger than the others, ``age_s`` seconds old.",
+        "properties": {
+          "age_s": {
+            "title": "Age S",
+            "type": "number"
+          },
+          "price": {
+            "title": "Price",
+            "type": "number"
+          },
+          "side": {
+            "enum": [
+              "bid",
+              "ask"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "number"
+          }
+        },
+        "required": [
+          "price",
+          "side",
+          "size",
+          "age_s"
+        ],
+        "title": "OrderFlowWall",
+        "type": "object"
+      },
+      "OrderFlowWatchRequest": {
+        "additionalProperties": false,
+        "description": "``POST /api/orderflow/watch`` body; ``demo`` is a made-up market, at any hour.",
+        "properties": {
+          "demo": {
+            "title": "Demo",
+            "type": "boolean"
+          },
+          "instrument": {
+            "maxLength": 64,
+            "title": "Instrument",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrument"
+        ],
+        "title": "OrderFlowWatchRequest",
+        "type": "object"
+      },
+      "OrderFlowWatchResponse": {
+        "additionalProperties": false,
+        "description": "Everything watched after a watch or unwatch; at most three at once.",
+        "properties": {
+          "watching": {
+            "items": {
+              "$ref": "#/components/schemas/OrderFlowWatched"
+            },
+            "title": "Watching",
+            "type": "array"
+          }
+        },
+        "required": [
+          "watching"
+        ],
+        "title": "OrderFlowWatchResponse",
+        "type": "object"
+      },
+      "OrderFlowWatched": {
+        "additionalProperties": false,
+        "properties": {
+          "demo": {
+            "title": "Demo",
+            "type": "boolean"
+          },
+          "instrument": {
+            "title": "Instrument",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrument",
+          "demo"
+        ],
+        "title": "OrderFlowWatched",
+        "type": "object"
+      },
       "OrderResponse": {
         "properties": {
           "message": {
@@ -13084,6 +13504,153 @@
         "summary": "Volatility Surface Diagnostics",
         "tags": [
           "options"
+        ]
+      }
+    },
+    "/api/orderflow/unwatch": {
+      "post": {
+        "description": "Stop watching; fine when it was not watched.",
+        "operationId": "orderflow_unwatch_api_orderflow_unwatch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderFlowUnwatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderFlowWatchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Orderflow Unwatch",
+        "tags": [
+          "orderflow"
+        ]
+      }
+    },
+    "/api/orderflow/watch": {
+      "post": {
+        "description": "Start watching on the live feed, or on a made-up market with ``demo``.",
+        "operationId": "orderflow_watch_api_orderflow_watch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderFlowWatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderFlowWatchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Orderflow Watch",
+        "tags": [
+          "orderflow"
+        ]
+      }
+    },
+    "/api/orderflow/{instrument}": {
+      "get": {
+        "description": "The whole window, or with the cursors only what is new.",
+        "operationId": "orderflow_snapshot_api_orderflow__instrument__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instrument",
+            "required": true,
+            "schema": {
+              "title": "Instrument",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since_t",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Since T",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since_trade",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Since Trade",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderFlowSnapshot"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Orderflow Snapshot",
+        "tags": [
+          "orderflow"
         ]
       }
     },

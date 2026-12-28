@@ -1424,6 +1424,12 @@ export const api = {
   startTickLabPaper: (body: S["TickLabPaperStartRequest"]) => postJson<S["TickLabPaperState"]>("/api/ticklab/paper/start", body),
   stopTickLabPaper: () => postJson<S["TickLabPaperState"]>("/api/ticklab/paper/stop", {}),
 
+  /* Order Flow: book heatmap and inferred trades of a watched instrument. */
+  watchOrderFlow: (body: S["OrderFlowWatchRequest"]) => postJson<S["OrderFlowWatchResponse"]>("/api/orderflow/watch", body),
+  unwatchOrderFlow: (instrument: string) => postJson<S["OrderFlowWatchResponse"]>("/api/orderflow/unwatch", { instrument }),
+  getOrderFlow: (instrument: string, params: { since_t: number; since_trade: number }) =>
+    getJson<S["OrderFlowSnapshot"]>(`/api/orderflow/${encodeURIComponent(instrument)}${qs({ since_t: params.since_t, since_trade: params.since_trade })}`),
+
   /* Backtesting Lab: the strategies a research run accepts, each with its params and server defaults. */
   getBacktestStrategies: async (): Promise<BacktestStrategy[]> => {
     const wire = await getJson<S["StrategiesResponse"]>("/api/analytics/strategies");

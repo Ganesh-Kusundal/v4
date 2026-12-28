@@ -27,6 +27,21 @@ def data_broker(session: Any) -> Any:
     return own or session.broker
 
 
+def live_feed_registry(request: Request) -> Any:
+    """The feed registry live quotes arrive through, or ``HTTPException(409)``."""
+    from tradex_brokers import PaperBroker
+
+    registry = getattr(request.app.state, "feed_registry", None)
+    # A paper server without --data has a feed too, but no quotes ever arrive on it.
+    if registry is None or isinstance(data_broker(request.app.state.session), PaperBroker):
+        raise HTTPException(
+            status_code=409,
+            detail="this server has no live market feed; "
+            "serve with --data dhan or --data upstox",
+        )
+    return registry
+
+
 def get_session(request: Request) -> Any | None:
     """Return ``app.state.session`` for the current request.
 

@@ -105,6 +105,10 @@ const TickLab = lazyWithRetry(() =>
   import("@/pages/TickLab").then((m) => ({ default: m.TickLab })),
 );
 
+const OrderFlow = lazyWithRetry(() =>
+  import("@/pages/OrderFlow").then((m) => ({ default: m.OrderFlow })),
+);
+
 const Workspace = lazyWithRetry(() =>
   import("@/pages/Workspace").then((m) => ({ default: m.Workspace })),
 );
@@ -143,6 +147,7 @@ export const router = createBrowserRouter([
           { path: "/research-artifacts", element: wrap(ResearchArtifacts) },
           { path: "/backtesting-lab", element: wrap(BacktestingLab) },
           { path: "/tick-lab", element: wrap(TickLab) },
+          { path: "/order-flow", element: wrap(OrderFlow) },
           { path: "/intraday-edge", element: wrap(IntradayEdge) },
           { path: "/portfolio", element: wrap(Portfolio) },
           { path: "/settings", element: wrap(Settings) },

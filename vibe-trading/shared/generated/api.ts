@@ -1541,6 +1541,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/orderflow/unwatch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Orderflow Unwatch
+         * @description Stop watching; fine when it was not watched.
+         */
+        post: operations["orderflow_unwatch_api_orderflow_unwatch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orderflow/watch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Orderflow Watch
+         * @description Start watching on the live feed, or on a made-up market with ``demo``.
+         */
+        post: operations["orderflow_watch_api_orderflow_watch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orderflow/{instrument}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Orderflow Snapshot
+         * @description The whole window, or with the cursors only what is new.
+         */
+        get: operations["orderflow_snapshot_api_orderflow__instrument__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/orders": {
         parameters: {
             query?: never;
@@ -4326,6 +4386,168 @@ export interface components {
             } | null;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * OrderFlowColumn
+         * @description One second; ``bids`` and ``asks`` are ``[price, size]`` rows, best first.
+         *
+         *     The book is the one at the end of that second. Prices are null before the first
+         *     quote. ``vwap`` and ``cvd`` count from the start of the watch.
+         */
+        OrderFlowColumn: {
+            /** Asks */
+            asks: number[][];
+            /** Best Ask */
+            best_ask: number | null;
+            /** Best Bid */
+            best_bid: number | null;
+            /** Bids */
+            bids: number[][];
+            /** Cvd */
+            cvd: number;
+            /** Last */
+            last: number | null;
+            /** T */
+            t: number;
+            /** Vol */
+            vol: number;
+            /** Vwap */
+            vwap: number | null;
+        };
+        /**
+         * OrderFlowLadder
+         * @description The book now, as ``[price, size]`` rows, best first.
+         */
+        OrderFlowLadder: {
+            /** Asks */
+            asks: number[][];
+            /** Bids */
+            bids: number[][];
+        };
+        /**
+         * OrderFlowSnapshot
+         * @description ``GET /api/orderflow/{instrument}`` body; every ``t`` is in epoch seconds.
+         *
+         *     ``columns`` start at ``since_t``, so the second still forming is sent again;
+         *     ``trades`` are those after ``since_trade``. ``profile`` rows are
+         *     ``[price, buy size, sell size]`` since the start of the watch, lowest price
+         *     first, and ``poc`` is the price that traded most. A new watch starts ``seq`` at 1.
+         */
+        OrderFlowSnapshot: {
+            /** Columns */
+            columns: components["schemas"]["OrderFlowColumn"][];
+            /** Demo */
+            demo: boolean;
+            /** Depth Levels */
+            depth_levels: number;
+            /** Instrument */
+            instrument: string;
+            ladder: components["schemas"]["OrderFlowLadder"];
+            /** Last Quote Age S */
+            last_quote_age_s: number | null;
+            /** Message */
+            message: string;
+            /** Poc */
+            poc: number | null;
+            /** Profile */
+            profile: number[][];
+            stats: components["schemas"]["OrderFlowStats"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "waiting" | "live" | "stale";
+            /** Tick Size */
+            tick_size: number;
+            /** Trades */
+            trades: components["schemas"]["OrderFlowTrade"][];
+            /** Walls */
+            walls: components["schemas"]["OrderFlowWall"][];
+        };
+        /**
+         * OrderFlowStats
+         * @description Over the last 60 seconds.
+         */
+        OrderFlowStats: {
+            /** Avg Trade */
+            avg_trade: number;
+            /** Buy 60S */
+            buy_60s: number;
+            /** Delta 60S */
+            delta_60s: number;
+            /** Sell 60S */
+            sell_60s: number;
+            /** Trades Per S */
+            trades_per_s: number;
+        };
+        /**
+         * OrderFlowTrade
+         * @description A trade inferred from the growth of the day's volume between two quotes.
+         */
+        OrderFlowTrade: {
+            /** Price */
+            price: number;
+            /** Seq */
+            seq: number;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "buy" | "sell";
+            /** Size */
+            size: number;
+            /** T */
+            t: number;
+        };
+        /**
+         * OrderFlowUnwatchRequest
+         * @description ``POST /api/orderflow/unwatch`` body, e.g. ``{"instrument": "NSE:RELIANCE"}``.
+         */
+        OrderFlowUnwatchRequest: {
+            /** Instrument */
+            instrument: string;
+        };
+        /**
+         * OrderFlowWall
+         * @description A resting level far larger than the others, ``age_s`` seconds old.
+         */
+        OrderFlowWall: {
+            /** Age S */
+            age_s: number;
+            /** Price */
+            price: number;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "bid" | "ask";
+            /** Size */
+            size: number;
+        };
+        /**
+         * OrderFlowWatchRequest
+         * @description ``POST /api/orderflow/watch`` body; ``demo`` is a made-up market, at any hour.
+         */
+        OrderFlowWatchRequest: {
+            /** Demo */
+            demo?: boolean;
+            /** Instrument */
+            instrument: string;
+        };
+        /**
+         * OrderFlowWatchResponse
+         * @description Everything watched after a watch or unwatch; at most three at once.
+         */
+        OrderFlowWatchResponse: {
+            /** Watching */
+            watching: components["schemas"]["OrderFlowWatched"][];
+        };
+        /** OrderFlowWatched */
+        OrderFlowWatched: {
+            /** Demo */
+            demo: boolean;
+            /** Instrument */
+            instrument: string;
         };
         /** OrderResponse */
         OrderResponse: {
@@ -8352,6 +8574,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VolSurfaceDiagnosticsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    orderflow_unwatch_api_orderflow_unwatch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderFlowUnwatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderFlowWatchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    orderflow_watch_api_orderflow_watch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderFlowWatchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderFlowWatchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    orderflow_snapshot_api_orderflow__instrument__get: {
+        parameters: {
+            query?: {
+                since_t?: number;
+                since_trade?: number;
+            };
+            header?: never;
+            path: {
+                instrument: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderFlowSnapshot"];
                 };
             };
             /** @description Validation Error */
