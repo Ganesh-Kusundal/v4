@@ -1,13 +1,19 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { CandlestickChart } from "@/components/charts/CandlestickChart";
+import { isNseMarketHours, useSmartPolling } from "@/hooks/useSmartPolling";
 import { api, type PriceBar } from "@/lib/api";
 import type { Schemas } from "@/lib/client";
 import { formatIstTime, formatMetricVal } from "@/lib/formatters";
+import { barKey, reduceBars, type BarsState } from "@/lib/reducers";
+import { getStreamClient } from "@/lib/stream";
 import { cn } from "@/lib/utils";
 
 type Run = Schemas["TickLabRunResponse"];
 type Pick = Schemas["TickLabPick"];
+type RunBody = Parameters<typeof api.runTickLab>[0];
+
+const istToday = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
 
 const INPUT = "rounded-md border bg-background px-3 py-2 text-sm";
 const money = (v: number) => formatMetricVal("net_profit", v);
@@ -24,6 +30,20 @@ export function TickLab() {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<Run | null>(null);
+  // What the result on screen was run with; the live rerun repeats it, not the edited form.
+  const [body, setBody] = useState<RunBody | null>(null);
+  const [tick, setTick] = useState(0);
+  const live = body !== null && body.day === istToday() && isNseMarketHours();
+
+  useSmartPolling(async () => {
+    if (!body) return;
+    try {
+      setResult(await api.runTickLab(body));
+      setTick((n) => n + 1);
+    } catch {
+      // Keep the last result; the next minute tries again.
+    }
+  }, 60_000, { enabled: live });
   const message = (e: unknown) => (e instanceof Error ? e.message : t("tickLab.requestFailed"));
 
   useEffect(() => {
@@ -38,10 +58,13 @@ export function TickLab() {
     setRunning(true);
     setError(null);
     setResult(null);
+    setBody(null);
+    const next: RunBody = {
+      day, top_k: Number(topK), capital: Number(capital), slippage_bps: Number(slippage), flip, scan_time: "09:45",
+    };
     try {
-      setResult(await api.runTickLab({
-        day, top_k: Number(topK), capital: Number(capital), slippage_bps: Number(slippage), flip, scan_time: "09:45",
-      }));
+      setResult(await api.runTickLab(next));
+      setBody(next);
     } catch (e) {
       setError(message(e));
     } finally {
@@ -81,6 +104,7 @@ export function TickLab() {
 
       {result && (
         <>
+          {live && <p role="status" className="text-sm font-medium text-success">{t("tickLab.live")}</p>}
           <section aria-label={t("tickLab.summary")} className="rounded-xl border bg-card p-4 shadow-sm">
             <Stats items={[
               [t("tickLab.trades"), result.trades],
@@ -90,7 +114,7 @@ export function TickLab() {
             ]} />
           </section>
           {result.picks.length === 0 && <p className="text-sm text-muted-foreground">{t("tickLab.noPicks")}</p>}
-          {result.picks.map((pick) => <PickCard key={`${result.day}-${pick.symbol}`} day={result.day} pick={pick} />)}
+          {result.picks.map((pick) => <PickCard key={`${result.day}-${pick.symbol}`} day={result.day} pick={pick} live={live} tick={tick} />)}
         </>
       )}
     </div>
@@ -110,7 +134,7 @@ function Stats({ items }: { items: [string, ReactNode, string?][] }) {
   );
 }
 
-function PickCard({ day, pick }: { day: string; pick: Pick }) {
+function PickCard({ day, pick, live, tick }: { day: string; pick: Pick; live: boolean; tick: number }) {
   const { t } = useTranslation();
   return (
     <section aria-label={pick.symbol} className="space-y-3 rounded-xl border bg-card p-4 shadow-sm">
@@ -124,7 +148,7 @@ function PickCard({ day, pick }: { day: string; pick: Pick }) {
         [t("tickLab.scanPrice"), pick.scan_price.toFixed(2)],
         [t("tickLab.pnl"), money(pick.pnl), signed(pick.pnl)],
       ]} />
-      <PickChart day={day} pick={pick} />
+      <PickChart day={day} pick={pick} live={live} tick={tick} />
       {pick.fills.length === 0
         ? <p className="text-sm text-muted-foreground">{t("tickLab.noFills")}</p>
         : <Table
@@ -168,7 +192,7 @@ function Table({ label, head, rows }: { label: string; head: string[]; rows: Rea
 }
 
 /** The pick's 1m session with its fills marked. */
-function PickChart({ day, pick }: { day: string; pick: Pick }) {
+function PickChart({ day, pick, live, tick }: { day: string; pick: Pick; live: boolean; tick: number }) {
   const { t } = useTranslation();
   const [bars, setBars] = useState<PriceBar[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -180,14 +204,34 @@ function PickChart({ day, pick }: { day: string; pick: Pick }) {
       .then((res) => setBars(res.bars.map((b) => ({ ...b, time: String(b.time) }))))
       .catch((e) => { if (!ctrl.signal.aborted) setError(e instanceof Error ? e.message : String(e)); });
     return () => ctrl.abort();
-  }, [day, pick.instrument]);
+  }, [day, pick.instrument, tick]); // each live rerun also reloads the completed bars
+
+  // The forming 1m bar, straight from the stream, as the other live charts do.
+  const [forming, setForming] = useState<BarsState>({});
+  useEffect(() => {
+    if (!live) return;
+    const client = getStreamClient();
+    const sub = [{ instrument: pick.instrument, interval: "1m" }];
+    const off = client.on((envelope) => setForming((prev) => reduceBars(prev, envelope)));
+    client.subscribeBars(sub);
+    return () => { off(); client.unsubscribeBars(sub); };
+  }, [live, pick.instrument]);
+
+  const shown = useMemo(() => {
+    const bar = live ? forming[barKey(pick.instrument, "1m")] : undefined;
+    if (!bars || !bar) return bars;
+    const last = bars.at(-1);
+    if (last && Number(last.time) > Number(bar.time)) return bars; // history is already past it
+    const next: PriceBar = { time: String(bar.time), open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume };
+    return last && Number(last.time) === Number(bar.time) ? [...bars.slice(0, -1), next] : [...bars, next];
+  }, [bars, forming, live, pick.instrument]);
 
   if (error) return <p role="alert" className="text-sm text-danger">{t("tickLab.chartFailed", { message: error })}</p>;
-  if (!bars) return <p className="text-sm text-muted-foreground">{t("tickLab.chartLoading")}</p>;
-  if (bars.length === 0) return <p className="text-sm text-muted-foreground">{t("tickLab.noBars")}</p>;
+  if (!shown) return <p className="text-sm text-muted-foreground">{t("tickLab.chartLoading")}</p>;
+  if (shown.length === 0) return <p className="text-sm text-muted-foreground">{t("tickLab.noBars")}</p>;
   return (
     <CandlestickChart
-      data={bars}
+      data={shown}
       markers={pick.fills.map((f) => ({ time: String(f.time), side: f.side, price: f.price }))}
       height={360}
       hideRangeSelector

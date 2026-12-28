@@ -1,9 +1,19 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import i18n from "@/i18n";
 import { TickLab } from "../TickLab";
 
 const apiMock = vi.hoisted(() => ({ getTickLabDays: vi.fn(), runTickLab: vi.fn(), getChartHistory: vi.fn() }));
 vi.mock("@/lib/api", () => ({ api: apiMock }));
+const poll = vi.hoisted(() => ({ open: false, fn: null as null | (() => Promise<void> | void), enabled: false }));
+vi.mock("@/hooks/useSmartPolling", () => ({
+  isNseMarketHours: () => poll.open,
+  useSmartPolling: (fn: () => Promise<void> | void, _ms: number, opts: { enabled?: boolean }) => {
+    poll.fn = fn;
+    poll.enabled = Boolean(opts.enabled);
+  },
+}));
+const streamMock = vi.hoisted(() => ({ on: vi.fn(), subscribeBars: vi.fn(), unsubscribeBars: vi.fn() }));
+vi.mock("@/lib/stream", () => ({ getStreamClient: () => streamMock }));
 vi.mock("@/components/charts/CandlestickChart", () => ({
   CandlestickChart: ({ markers }: { markers: unknown[] }) => <div data-testid="chart">{markers.length}</div>,
 }));
@@ -13,6 +23,8 @@ const at = (hhmm: string) => Date.parse(`2026-12-24T${hhmm}:00+05:30`) / 1000;
 beforeAll(async () => { await i18n.changeLanguage("en"); });
 beforeEach(() => {
   vi.resetAllMocks();
+  poll.open = false;
+  streamMock.on.mockReturnValue(() => {});
   apiMock.getTickLabDays.mockResolvedValue(["2026-12-23", "2026-12-24"]);
   apiMock.getChartHistory.mockResolvedValue({ source: "datalake", bars: [{ time: at("09:45"), open: 1, high: 1, low: 1, close: 1, volume: 1 }] });
 });
@@ -51,4 +63,35 @@ it("shows the server's refusal", async () => {
   apiMock.runTickLab.mockRejectedValue(new Error("day is not stored"));
   await run();
   expect(await screen.findByRole("alert")).toHaveTextContent("day is not stored");
+});
+
+it("reruns every minute and streams the charts while today's session is open", async () => {
+  const today = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+  poll.open = true;
+  apiMock.getTickLabDays.mockResolvedValue([today]);
+  apiMock.runTickLab.mockResolvedValue({
+    day: today, trades: 0, fees: 0, pnl: 0, pnl_pct: 0,
+    picks: [{
+      rank: 1, symbol: "CGCL", instrument: "NSE:CGCL", score: 4.2, pre_ret_pct: 2.1, or_width_pct: 2, gap_pct: 0.5,
+      scan_price: 200, trades: 0, fees: 0, pnl: 0, fills: [], rejected: [],
+    }],
+  });
+  render(<TickLab />);
+  await screen.findByRole("option", { name: today });
+  fireEvent.click(screen.getByRole("button", { name: "Run" }));
+
+  await screen.findByText(/run repeats every minute/);
+  expect(poll.enabled).toBe(true);
+  expect(streamMock.subscribeBars).toHaveBeenCalledWith([{ instrument: "NSE:CGCL", interval: "1m" }]);
+  await act(async () => { await poll.fn?.(); });
+  expect(apiMock.runTickLab).toHaveBeenCalledTimes(2);
+  expect(apiMock.getChartHistory).toHaveBeenCalledTimes(2);
+});
+
+it("does not rerun a past day", async () => {
+  poll.open = true;
+  apiMock.runTickLab.mockResolvedValue({ day: "2026-12-24", trades: 0, fees: 0, pnl: 0, pnl_pct: 0, picks: [] });
+  await run();
+  await screen.findByRole("region", { name: "Run summary" });
+  expect(poll.enabled).toBe(false);
 });
