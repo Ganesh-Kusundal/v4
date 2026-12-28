@@ -9,7 +9,11 @@ request-context coupling — so the rename drops the leading underscore.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
+
+from tradex_domain.errors import SDKError
+from tradex_domain.instruments import Future
 
 from tradex_interfaces.routes.deps import data_broker, session_own
 
@@ -82,6 +86,25 @@ def serialize_option_chain(chain: Any) -> dict:
     return {"underlying": str(chain.underlying.instrument_id), "expiries": expiries}
 
 
+def _underlying_price(session: Any, underlying: Any) -> Any:
+    """Last price of *underlying*, or None when the broker has none.
+
+    Commodities and currencies have no price of their own, so their nearest
+    future stands in, as it does in Dhan's own chain request.
+    """
+    broker = data_broker(session)
+    exchange = underlying.exchange.value
+    try:
+        if exchange not in {"NSE", "BSE", "NFO", "BFO", "IDX"} and not isinstance(
+            underlying, Future
+        ):
+            underlying = broker.future_chain(underlying)[0]
+        price = broker.ltp(underlying)
+    except (SDKError, OSError, LookupError, ValueError, RuntimeError):
+        return None  # live enrichment is best-effort
+    return price if price.value > 0 else None  # brokers report a missing price as 0
+
+
 def enrich_chain_live(session: Any, chain: Any, max_strikes: int = 11) -> dict:
     """Attach real-time LTP / OI / volume / greeks to the nearest expiry's strikes.
 
@@ -100,12 +123,20 @@ def enrich_chain_live(session: Any, chain: Any, max_strikes: int = 11) -> dict:
     underlying_exchange = str(getattr(chain.underlying.exchange, "value", "")).upper()
     batch_supported = underlying_exchange in {"NFO", "BFO", "IDX"}
     target = min(expiries, key=lambda exp: exp.expiry_date)
-    reference = target.reference_price.value if target.reference_price is not None else None
-    if reference is not None:
-        ordered = sorted(target.pairs, key=lambda p: abs(p.strike.value - reference))
+    if target.reference_price is None:
+        # A chain built from the contract list carries no price.
+        price = _underlying_price(session, chain.underlying)
+        expiries = [
+            replace(exp, reference_price=exp.reference_price or price) for exp in expiries
+        ]
+        target = min(expiries, key=lambda exp: exp.expiry_date)
+    if target.reference_price is not None:
+        reference = target.reference_price.value
+        chosen = sorted(target.pairs, key=lambda p: abs(p.strike.value - reference))[:max_strikes]
     else:
-        ordered = list(target.pairs)
-    chosen = ordered[:max_strikes]
+        # The middle of the list is a better guess than its far edge.
+        start = max(0, (len(target.pairs) - max_strikes) // 2)
+        chosen = target.pairs[start : start + max_strikes]
     instruments = [inst for p in chosen for inst in (p.call, p.put)]
     quotes: dict[Any, Any] = {}
     if batch_supported:

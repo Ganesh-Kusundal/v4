@@ -573,6 +573,121 @@ def test_option_chain_live_nfo_attaches_greeks_and_oi():
             break
 
 
+def _make_unpriced_chain_session(exchange, symbol, strikes, ltp):
+    """The contract-list fallback chain: every strike, no reference price."""
+    from datetime import date
+    from decimal import Decimal
+
+    from tradex_domain.instruments import Equity, Future, Option
+    from tradex_domain.market import Quote
+    from tradex_domain.options import Expiry, OptionChain, OptionPair
+    from tradex_domain.value_objects import Price
+    from tradex_domain.wire import InstrumentRegistry
+
+    underlying = Equity.of(exchange, symbol)
+    leg_exchange = "NFO" if exchange == "IDX" else exchange
+    expiry = date(2026, 12, 29)
+    pairs = tuple(
+        OptionPair(
+            call=Option.of(leg_exchange, symbol, expiry, strike, "CE"),
+            put=Option.of(leg_exchange, symbol, expiry, strike, "PE"),
+            strike=Price(value=Decimal(strike)),
+        )
+        for strike in strikes
+    )
+    reg = InstrumentRegistry()
+    reg.register(underlying.instrument_id, {"key": f"{exchange}:{symbol}"})
+    session = MagicMock()
+    session._broker = session.broker
+    session.broker.registry = reg
+    session.broker.get_option_chain.return_value = OptionChain(
+        underlying=underlying,
+        _expiries=(Expiry(underlying=underlying, expiry_date=expiry, pairs=pairs),),
+    )
+    session.broker.future_chain.return_value = [
+        Future.of(exchange, symbol, date(2027, 2, 5)),
+        Future.of(exchange, symbol, date(2027, 4, 5)),
+    ]
+    session.broker.ltp.side_effect = ltp
+    session.broker.quote_batch.side_effect = lambda instruments: {
+        inst.instrument_id: Quote(instrument=inst, ltp=Price(value=Decimal("10")))
+        for inst in instruments
+    }
+    return session
+
+
+def _live_expiry(session, underlying):
+    """The first expiry of the live chain, and the strikes that got a live price."""
+    client = TestClient(create_app(session=session))
+    r = client.get(f"/api/market/option-chain/{underlying}?live=true")
+    assert r.status_code == 200
+    exp = r.json()["expiries"][0]
+    return exp, [int(p["strike"]) for p in exp["pairs"] if p["call_live"] and p["put_live"]]
+
+
+def test_option_chain_live_centres_on_the_underlying_price_when_the_chain_has_none():
+    """The fallback chain has no price of its own; the window must not be the lowest strikes."""
+    from decimal import Decimal
+
+    from tradex_domain.value_objects import Price
+
+    session = _make_unpriced_chain_session(
+        "IDX", "NIFTY", range(20000, 30050, 50), lambda _inst: Price(value=Decimal("25280.4"))
+    )
+
+    exp, priced = _live_expiry(session, "IDX:NIFTY")
+
+    assert priced == list(range(25050, 25600, 50))
+    assert exp["reference_price"] == "25280.4"
+    assert exp["atm_strike"] == "25300"
+
+
+def test_option_chain_live_centres_mcx_on_the_nearest_future():
+    """A commodity has no price of its own; its nearest future does."""
+    from decimal import Decimal
+
+    from tradex_domain.value_objects import Price
+
+    def ltp(inst):
+        if str(inst.instrument_id) == "MCX:GOLD":
+            raise LookupError("no such instrument")
+        near = str(inst.instrument_id) == "MCX:GOLD:20270205:FUT"
+        return Price(value=Decimal("140200" if near else "500"))
+
+    session = _make_unpriced_chain_session("MCX", "GOLD", range(100000, 200000, 1000), ltp)
+
+    exp, priced = _live_expiry(session, "MCX:GOLD")
+
+    assert priced == list(range(135000, 146000, 1000))
+    assert exp["reference_price"] == "140200"
+    assert exp["atm_strike"] == "140000"
+
+
+@pytest.mark.parametrize("answer", ["zero", "error", "no_future"])
+def test_option_chain_live_without_any_price_uses_the_middle_strikes(answer):
+    """Brokers report a missing price as 0, which would select the lowest strikes."""
+    from decimal import Decimal
+
+    from tradex_domain.errors import BrokerUnavailableError
+    from tradex_domain.value_objects import Price
+
+    def ltp(_inst):
+        if answer == "error":
+            raise BrokerUnavailableError("quotes are down")
+        return Price(value=Decimal("0"))
+
+    exchange, symbol = ("MCX", "GOLD") if answer == "no_future" else ("IDX", "NIFTY")
+    session = _make_unpriced_chain_session(exchange, symbol, range(20000, 30050, 50), ltp)
+    session.broker.future_chain.return_value = []
+
+    exp, priced = _live_expiry(session, f"{exchange}:{symbol}")
+
+    assert priced == list(range(24750, 25300, 50))
+    # A guess about where to look is not a price: none is reported.
+    assert exp["reference_price"] is None
+    assert exp["atm_strike"] is None
+
+
 # ---------------------------------------------------------------------------
 # POST /orders — wired to session.trade.submit()
 # ---------------------------------------------------------------------------
