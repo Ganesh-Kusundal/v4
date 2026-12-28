@@ -15,9 +15,13 @@ type RunBody = Parameters<typeof api.runTickLab>[0];
 
 const istToday = () => new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
 
-const INPUT = "rounded-md border bg-background px-3 py-2 text-sm";
+const INPUT = "h-9 rounded-md border bg-background px-2.5 text-sm";
+const CARD = "rounded-xl border bg-card shadow-sm";
+const TH = "px-3 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-muted-foreground";
+const TD = "px-3 py-2 font-mono text-xs tabular-nums";
 const money = (v: number) => formatMetricVal("net_profit", v);
 const signed = (v: number) => (v > 0 ? "text-success" : v < 0 ? "text-danger" : undefined);
+const pct = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
 
 export function TickLab() {
   const { t } = useTranslation();
@@ -30,10 +34,12 @@ export function TickLab() {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<Run | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
   // What the result on screen was run with; the live rerun repeats it, not the edited form.
   const [body, setBody] = useState<RunBody | null>(null);
   const [tick, setTick] = useState(0);
   const live = body !== null && body.day === istToday() && isNseMarketHours();
+  const message = (e: unknown) => (e instanceof Error ? e.message : t("tickLab.requestFailed"));
 
   useSmartPolling(async () => {
     if (!body) return;
@@ -44,7 +50,6 @@ export function TickLab() {
       // Keep the last result; the next minute tries again.
     }
   }, 60_000, { enabled: live });
-  const message = (e: unknown) => (e instanceof Error ? e.message : t("tickLab.requestFailed"));
 
   useEffect(() => {
     api.getTickLabDays()
@@ -73,27 +78,39 @@ export function TickLab() {
   };
 
   const field = (label: string, control: ReactNode) => (
-    <label className="flex flex-col gap-1.5 text-sm font-medium">{label}{control}</label>
+    <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">{label}{control}</label>
   );
+  const pick = result?.picks.find((p) => p.symbol === selected) ?? result?.picks[0];
 
   return (
-    <div className="mx-auto max-w-6xl space-y-5 p-4 sm:p-6">
-      <h1 className="text-2xl font-semibold">{t("tickLab.title")}</h1>
+    <div className="mx-auto max-w-7xl space-y-4 p-4 sm:p-6">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold">{t("tickLab.title")}</h1>
+          <p className="text-sm text-muted-foreground">{t("tickLab.subtitle")}</p>
+        </div>
+        {live && (
+          <span role="status" className="inline-flex items-center gap-2 rounded-full border border-success/40 bg-success/10 px-3 py-1 text-xs font-medium text-success">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-success" aria-hidden="true" />
+            {t("tickLab.live")}
+          </span>
+        )}
+      </header>
 
-      <form onSubmit={run} className="flex flex-wrap items-end gap-4 rounded-lg border p-4">
+      <form onSubmit={run} className={cn(CARD, "flex flex-wrap items-end gap-3 p-3")}>
         {field(t("tickLab.day"), (
           <select className={INPUT} value={day} onChange={(e) => setDay(e.target.value)} required>
             {[...(days ?? [])].reverse().map((d) => <option key={d} value={d}>{d}</option>)}
           </select>
         ))}
-        {field(t("tickLab.topK"), <input className={INPUT} type="number" min={1} max={15} required value={topK} onChange={(e) => setTopK(e.target.value)} />)}
-        {field(t("tickLab.capital"), <input className={INPUT} type="number" min={1} step="any" required value={capital} onChange={(e) => setCapital(e.target.value)} />)}
-        {field(t("tickLab.slippage"), <input className={INPUT} type="number" min={0} max={100} step="any" required value={slippage} onChange={(e) => setSlippage(e.target.value)} />)}
-        <label className="flex items-center gap-2 py-2 text-sm font-medium">
+        {field(t("tickLab.topK"), <input className={cn(INPUT, "w-24")} type="number" min={1} max={15} required value={topK} onChange={(e) => setTopK(e.target.value)} />)}
+        {field(t("tickLab.capital"), <input className={cn(INPUT, "w-36")} type="number" min={1} step="any" required value={capital} onChange={(e) => setCapital(e.target.value)} />)}
+        {field(t("tickLab.slippage"), <input className={cn(INPUT, "w-24")} type="number" min={0} max={100} step="any" required value={slippage} onChange={(e) => setSlippage(e.target.value)} />)}
+        <label className="flex h-9 items-center gap-2 text-sm">
           <input type="checkbox" className="h-4 w-4" checked={flip} onChange={(e) => setFlip(e.target.checked)} />
           {t("tickLab.flip")}
         </label>
-        <button type="submit" disabled={running || !day} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
+        <button type="submit" disabled={running || !day} className="ml-auto h-9 rounded-md bg-primary px-5 text-sm font-medium text-primary-foreground disabled:opacity-50">
           {running ? t("tickLab.running") : t("tickLab.run")}
         </button>
       </form>
@@ -101,88 +118,130 @@ export function TickLab() {
       {days === null && <p role="status" className="text-sm text-muted-foreground">{t("tickLab.loadingDays")}</p>}
       {days?.length === 0 && !error && <p className="text-sm text-muted-foreground">{t("tickLab.noDays")}</p>}
       {error && <div role="alert" className="rounded-lg border border-danger/30 bg-danger/5 p-4 text-sm text-danger">{error}</div>}
+      {!result && !error && !running && days !== null && days.length > 0 && (
+        <div className={cn(CARD, "p-10 text-center text-sm text-muted-foreground")}>{t("tickLab.empty")}</div>
+      )}
 
       {result && (
         <>
-          {live && <p role="status" className="text-sm font-medium text-success">{t("tickLab.live")}</p>}
-          <section aria-label={t("tickLab.summary")} className="rounded-xl border bg-card p-4 shadow-sm">
-            <Stats items={[
-              [t("tickLab.trades"), result.trades],
-              [t("tickLab.fees"), money(result.fees)],
-              [t("tickLab.pnl"), money(result.pnl), signed(result.pnl)],
-              [t("tickLab.pnlPct"), `${result.pnl_pct.toFixed(3)}%`, signed(result.pnl)],
-            ]} />
+          <section aria-label={t("tickLab.summary")} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <Tile label={t("tickLab.pnl")} value={money(result.pnl)} className={signed(result.pnl)} />
+            <Tile label={t("tickLab.pnlPct")} value={`${result.pnl_pct.toFixed(3)}%`} className={signed(result.pnl)} />
+            <Tile label={t("tickLab.trades")} value={result.trades} />
+            <Tile label={t("tickLab.fees")} value={money(result.fees)} />
+            <Tile label={t("tickLab.capitalPerStock")} value={money(result.capital_per_stock)} />
+            <Tile label={t("tickLab.candidates")} value={result.candidates} />
           </section>
-          {result.picks.length === 0 && <p className="text-sm text-muted-foreground">{t("tickLab.noPicks")}</p>}
-          {result.picks.map((pick) => <PickCard key={`${result.day}-${pick.symbol}`} day={result.day} pick={pick} live={live} tick={tick} />)}
+
+          {result.picks.length === 0
+            ? <p className="text-sm text-muted-foreground">{t("tickLab.noPicks")}</p>
+            : (
+              <div className={cn(CARD, "overflow-x-auto")}>
+                <table aria-label={t("tickLab.picks")} className="w-full whitespace-nowrap">
+                  <thead>
+                    <tr className="border-b">
+                      {[t("tickLab.rank"), t("tickLab.symbol"), t("tickLab.score"), t("tickLab.preRet"), t("tickLab.orWidth"), t("tickLab.gap"), t("tickLab.scanPrice"), t("tickLab.trades"), t("tickLab.pnl")]
+                        .map((h) => <th key={h} className={TH}>{h}</th>)}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result.picks.map((p) => (
+                      <tr
+                        key={p.symbol}
+                        onClick={() => setSelected(p.symbol)}
+                        className={cn("cursor-pointer border-b last:border-0 hover:bg-muted/40", p === pick && "bg-primary/10")}
+                      >
+                        <td className={TD}>{p.rank}</td>
+                        <td className={TD}>
+                          <button type="button" aria-pressed={p === pick} onClick={() => setSelected(p.symbol)} className="font-sans text-sm font-semibold">
+                            {p.symbol}
+                          </button>
+                        </td>
+                        <td className={TD}>{p.score.toFixed(2)}</td>
+                        <td className={cn(TD, signed(p.pre_ret_pct))}>{pct(p.pre_ret_pct)}</td>
+                        <td className={TD}>{p.or_width_pct.toFixed(2)}%</td>
+                        <td className={cn(TD, signed(p.gap_pct))}>{pct(p.gap_pct)}</td>
+                        <td className={TD}>{p.scan_price.toFixed(2)}</td>
+                        <td className={TD}>{p.trades}</td>
+                        <td className={cn(TD, "font-semibold", signed(p.pnl))}>{money(p.pnl)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+          {pick && <PickDetail key={`${result.day}-${pick.symbol}`} day={result.day} pick={pick} live={live} tick={tick} />}
         </>
       )}
     </div>
   );
 }
 
-function Stats({ items }: { items: [string, ReactNode, string?][] }) {
+function Tile({ label, value, className }: { label: string; value: ReactNode; className?: string }) {
   return (
-    <dl className="flex flex-wrap gap-x-8 gap-y-2">
-      {items.map(([label, value, className]) => (
-        <div key={label}>
-          <dt className="text-xs text-muted-foreground">{label}</dt>
-          <dd className={cn("font-mono tabular-nums", className)}>{value}</dd>
-        </div>
-      ))}
-    </dl>
+    <div className={cn(CARD, "p-3")}>
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className={cn("mt-1 font-mono text-lg font-semibold tabular-nums", className)}>{value}</div>
+    </div>
   );
 }
 
-function PickCard({ day, pick, live, tick }: { day: string; pick: Pick; live: boolean; tick: number }) {
+/** The selected pick: its chart beside its fills. */
+function PickDetail({ day, pick, live, tick }: { day: string; pick: Pick; live: boolean; tick: number }) {
   const { t } = useTranslation();
   return (
-    <section aria-label={pick.symbol} className="space-y-3 rounded-xl border bg-card p-4 shadow-sm">
-      <h2 className="text-lg font-semibold">{pick.symbol}</h2>
-      <Stats items={[
-        [t("tickLab.rank"), pick.rank],
-        [t("tickLab.score"), pick.score.toFixed(2)],
-        [t("tickLab.preRet"), pick.pre_ret_pct.toFixed(2)],
-        [t("tickLab.orWidth"), pick.or_width_pct.toFixed(2)],
-        [t("tickLab.gap"), pick.gap_pct.toFixed(2)],
-        [t("tickLab.scanPrice"), pick.scan_price.toFixed(2)],
-        [t("tickLab.pnl"), money(pick.pnl), signed(pick.pnl)],
-      ]} />
-      <PickChart day={day} pick={pick} live={live} tick={tick} />
-      {pick.fills.length === 0
-        ? <p className="text-sm text-muted-foreground">{t("tickLab.noFills")}</p>
-        : <Table
-            label={t("tickLab.fills", { symbol: pick.symbol })}
-            head={[t("tickLab.time"), t("tickLab.side"), t("tickLab.price"), t("tickLab.qty"), t("tickLab.fee"), t("tickLab.reason")]}
-            rows={pick.fills.map((f) => [formatIstTime(f.time), f.side, f.price.toFixed(2), f.qty, money(f.fee), f.reason ?? "—"])}
-          />}
-      {pick.rejected.length > 0 && (
-        <>
-          <h3 className="text-sm font-medium text-warning">{t("tickLab.rejected", { symbol: pick.symbol })}</h3>
-          <Table
-            label={t("tickLab.rejected", { symbol: pick.symbol })}
-            head={[t("tickLab.time"), t("tickLab.side"), t("tickLab.qty"), t("tickLab.reason")]}
-            rows={pick.rejected.map((r) => [formatIstTime(r.time), r.side, r.qty, r.reason ?? "—"])}
-          />
-        </>
-      )}
+    <section aria-label={pick.symbol} className="grid gap-4 lg:grid-cols-3">
+      <div className={cn(CARD, "p-3 lg:col-span-2")}>
+        <div className="mb-2 flex items-baseline justify-between gap-3">
+          <h2 className="text-lg font-semibold">{pick.symbol}</h2>
+          <span className={cn("font-mono text-sm font-semibold tabular-nums", signed(pick.pnl))}>{money(pick.pnl)}</span>
+        </div>
+        <PickChart day={day} pick={pick} live={live} tick={tick} />
+      </div>
+      <div className={cn(CARD, "space-y-3 p-3")}>
+        <h3 className="text-sm font-semibold">{t("tickLab.fills", { symbol: pick.symbol })}</h3>
+        {pick.fills.length === 0
+          ? <p className="text-sm text-muted-foreground">{t("tickLab.noFills")}</p>
+          : <Table
+              label={t("tickLab.fills", { symbol: pick.symbol })}
+              head={[t("tickLab.time"), t("tickLab.side"), t("tickLab.price"), t("tickLab.qty"), t("tickLab.fee"), t("tickLab.reason")]}
+              rows={pick.fills.map((f) => [formatIstTime(f.time), <Side key="s" side={f.side} />, f.price.toFixed(2), f.qty, money(f.fee), (f.reason ?? "—").replace("_", " ")])}
+            />}
+        {pick.rejected.length > 0 && (
+          <>
+            <h3 className="text-sm font-semibold text-warning">{t("tickLab.rejected", { symbol: pick.symbol })}</h3>
+            <Table
+              label={t("tickLab.rejected", { symbol: pick.symbol })}
+              head={[t("tickLab.time"), t("tickLab.side"), t("tickLab.qty"), t("tickLab.reason")]}
+              rows={pick.rejected.map((r) => [formatIstTime(r.time), <Side key="s" side={r.side} />, r.qty, r.reason ?? "—"])}
+            />
+          </>
+        )}
+      </div>
     </section>
+  );
+}
+
+function Side({ side }: { side: string }) {
+  return (
+    <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-semibold", side === "BUY" ? "bg-success/15 text-success" : "bg-danger/15 text-danger")}>
+      {side}
+    </span>
   );
 }
 
 function Table({ label, head, rows }: { label: string; head: string[]; rows: ReactNode[][] }) {
   return (
     <div className="overflow-x-auto">
-      <table aria-label={label} className="w-full whitespace-nowrap text-sm">
+      <table aria-label={label} className="w-full whitespace-nowrap">
         <thead>
-          <tr className="border-b text-left text-[11px] uppercase tracking-wide text-muted-foreground [&_th]:font-medium">
-            {head.map((h) => <th key={h} className="py-2 pr-4">{h}</th>)}
-          </tr>
+          <tr className="border-b">{head.map((h) => <th key={h} className={cn(TH, "px-2")}>{h}</th>)}</tr>
         </thead>
         <tbody>
           {rows.map((row, i) => (
             <tr key={i} className="border-b last:border-0">
-              {row.map((cell, j) => <td key={j} className="py-2 pr-4 font-mono text-xs tabular-nums">{cell}</td>)}
+              {row.map((cell, j) => <td key={j} className={cn(TD, "px-2")}>{cell}</td>)}
             </tr>
           ))}
         </tbody>
@@ -233,7 +292,7 @@ function PickChart({ day, pick, live, tick }: { day: string; pick: Pick; live: b
     <CandlestickChart
       data={shown}
       markers={pick.fills.map((f) => ({ time: String(f.time), side: f.side, price: f.price }))}
-      height={360}
+      height={440}
       hideRangeSelector
       serverIndicatorsOnly
     />
