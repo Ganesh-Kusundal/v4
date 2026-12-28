@@ -54,10 +54,15 @@ def _entry_fill(side=OrderSide.BUY, price=1010.0):
     )
 
 
+def _d(v: float | None) -> Decimal | None:
+    return None if v is None else Decimal(str(v))
+
+
 def _armed(stop: float, target: float | None, trailing: float | None = None):
     engine = _Engine()
     model = _model(engine)
-    model.register_bracket(_entry_fill(), stop, target, trailing)
+    # The model's levels are Decimal (b3b36b9d); a float is refused by Price.
+    model.register_bracket(_entry_fill(), _d(stop), _d(target), _d(trailing))
     return engine, model
 
 
