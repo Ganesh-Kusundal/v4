@@ -608,7 +608,8 @@ class ReactiveStrategyEngine:
             # against its counter — the global _bar_count would let other
             # instruments' bars (or extra handlers) release the order early.
             inst_bar_count = self._bar_count_by_instrument.get(inst_id, 0)
-            due, waiting = [], []
+            due: list[dict[str, Any]] = []
+            waiting: list[dict[str, Any]] = []
             for p in pending_for_inst:
                 held = p.get("release_at_bar", 0) > inst_bar_count or (
                     trigger is not None and p.get("event") is trigger

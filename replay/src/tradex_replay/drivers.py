@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from itertools import groupby
+from itertools import chain, groupby
 from typing import Any
 
 from tradex_analytics.reports import (
@@ -110,9 +110,9 @@ def _tick_tape(pipeline: Pipeline, events: Sequence[Any]) -> Iterator[Any]:
     ):
         items = list(group)
         if minute is not None:
-            yield from sorted(
-                (tick for bar in items for tick in generator.iter_ticks(bar)),
-                key=lambda tick: tick.timestamp,
+            # Every bar has the same four offsets, so a zip is time order.
+            yield from chain.from_iterable(
+                zip(*(generator.iter_ticks(bar) for bar in items), strict=True)
             )
         yield from items
 

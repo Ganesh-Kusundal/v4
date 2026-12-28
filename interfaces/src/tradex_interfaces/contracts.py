@@ -1280,6 +1280,11 @@ _CLOCK = r"^([01]\d|2[0-3]):[0-5]\d$"
 _SCAN_CLOCK = r"^(09:(3[5-9]|[45]\d)|10:[0-5]\d|11:([0-2]\d|30))$"
 
 
+def _not_required(schema: dict[str, Any]) -> None:
+    """Drop the default: the type generator makes a field that has one required."""
+    schema.pop("default", None)
+
+
 class TickLabRunRequest(_Strict):
     """``POST /api/ticklab/run`` body: one stored day of picks and trades."""
 
@@ -1293,8 +1298,7 @@ class TickLabRunRequest(_Strict):
     slippage_bps: float = Field(default=5.0, ge=0, le=100)
     stop_pct: float | None = Field(default=None, ge=0.1, le=20)
     target_pct: float | None = Field(default=None, ge=0.1, le=50)
-    # The type generator marks a field with a default as required to send; this one is not.
-    tick_exits: bool = Field(default=False, json_schema_extra=lambda s: s.pop("default", None))
+    tick_exits: bool = Field(default=False, json_schema_extra=_not_required)
 
     @model_validator(mode="after")
     def _stop_and_target_together(self) -> TickLabRunRequest:

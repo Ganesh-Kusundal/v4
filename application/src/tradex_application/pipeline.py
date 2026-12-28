@@ -454,15 +454,16 @@ class Pipeline:
         Every mode reaches this through the bus: a backtest steps modelled
         quotes, paper and live publish the feed's.
         """
-        if self.strategy_engine.in_warmup or quote.timestamp is None:
+        stamp = quote.timestamp
+        if self.strategy_engine.in_warmup or stamp is None:
             return
-        if self.bus.defer_after_drain(lambda: self._run_tick(quote)) is not True:
-            self._run_tick(quote)
+        if self.bus.defer_after_drain(lambda: self._run_tick(quote, stamp)) is not True:
+            self._run_tick(quote, stamp)
 
-    def _run_tick(self, quote: Quote) -> None:
+    def _run_tick(self, quote: Quote, stamp: datetime) -> None:
         """Fill waiting entries, then check stops and targets, at one tick."""
         inst = quote.instrument.instrument_id
-        at = to_ist_naive(quote.timestamp)
+        at = to_ist_naive(stamp)
         if at < self._last_tick_at.get(inst, at):
             return  # a late print must not trigger a stop at a past price
         self._last_tick_at[inst] = at
@@ -471,14 +472,14 @@ class Pipeline:
             timeframe=Timeframe.M1,
             ohlc=OHLC(open=quote.ltp, high=quote.ltp, low=quote.ltp, close=quote.ltp),
             volume=Quantity(value=Decimal("0")),
-            timestamp=quote.timestamp,
+            timestamp=stamp,
         )
         try:
             # The tick that closes a bar is also the first tick after it, so the
             # strategy must see that bar before this tick fills anything.
             self._drain_candles()
-            self._set_clock(quote.timestamp)
-            self._apply_ca_for(quote.timestamp)
+            self._set_clock(stamp)
+            self._apply_ca_for(stamp)
             if self._use_bridge:
                 self._flush_bridge_pending(tick)
             self.strategy_engine.flush_pending(tick, trigger=quote)
