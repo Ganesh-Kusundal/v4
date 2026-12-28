@@ -268,10 +268,14 @@ class PaperBroker(BaseBroker):
         self._instruments: dict[str, Instrument] = {}
         self._orders: dict[str, Order] = {}
         #: instrument key (``str(InstrumentId)``) -> pending (non-terminal)
-        #: order-id strings.  Mirrors ``_orders`` by construction (every write
-        #: goes through ``_store_order``) so the quote/depth fill scans walk
-        #: only this instrument's ids, never the whole book (audit S5).
-        self._pending_by_instrument: dict[str, set[str]] = {}
+        #: order-id strings, insertion-ordered (``dict[order_id, None]``: a
+        #: set would iterate in hash order, run-dependent for string keys,
+        #: and ``_try_fill_against_book`` consumes book liquidity and is
+        #: cash-gated — so scan order decides which resting order fills).
+        #: Mirrors ``_orders`` by construction (every write goes through
+        #: ``_store_order``) so the quote/depth fill scans walk only this
+        #: instrument's ids, in submission order, never the whole book (S5).
+        self._pending_by_instrument: dict[str, dict[str, None]] = {}
         self._positions: dict[str, Position] = {}
         self._state_lock = threading.RLock()
         self._cache: TradingCacheProtocol = _PaperCache()
@@ -459,22 +463,40 @@ class PaperBroker(BaseBroker):
             self._index_pending(str(order.instrument.instrument_id), order.order_id.value)
 
     def _index_pending(self, instrument_key: str, order_id: str) -> None:
-        """Add ``order_id`` to *instrument_key*'s pending set (S5 index)."""
-        self._pending_by_instrument.setdefault(instrument_key, set()).add(order_id)
+        """Append ``order_id`` to *instrument_key*'s pending index (S5).
+
+        ``dict[order_id, None]`` keeps insertion (submission) order where a
+        ``set`` would iterate in hash order: the fill scans consume book
+        liquidity and are cash-gated, so scan order decides which resting
+        order fills and which is left partial or refused.  Replays and
+        symmetry tests reproduce identical inputs, so that order must not
+        vary run to run.
+        """
+        self._pending_by_instrument.setdefault(instrument_key, {})[order_id] = None
 
     def _unindex_order(self, order_id: str) -> None:
-        """Drop ``order_id`` from every instrument's pending set (S5 index)."""
-        for ids in self._pending_by_instrument.values():
-            ids.discard(order_id)
+        """Drop ``order_id`` from every instrument's pending index (S5).
+
+        An instrument whose last pending id leaves has its key deleted too,
+        so the index equals "currently pending" exactly instead of
+        accumulating empty per-instrument skeletons.
+        """
+        for instrument_key, ids in list(self._pending_by_instrument.items()):
+            ids.pop(order_id, None)
+            if not ids:
+                del self._pending_by_instrument[instrument_key]
 
     def _pending_orders_for(self, instrument: Instrument) -> list[Order]:
         """Resting orders for *instrument*, read from the S5 pending index.
 
         Replaces the old full-book scans in ``set_depth`` and
         ``_set_quote_locked`` (which walked every stored order on every quote
-        tick): only this instrument's pending ids are looked up.  The status
-        re-check keeps the scan's exact old filter (ACK / PARTIALLY_FILLED)
-        so a stale id can never be treated as fillable.
+        tick): only this instrument's pending ids are looked up.  The index
+        is insertion-ordered, so the scan walks ids in submission order —
+        the determinism the old ``self._orders.values()`` walk gave for
+        free.  The status re-check keeps the scan's exact old filter
+        (ACK / PARTIALLY_FILLED) so a stale id can never be treated as
+        fillable.
         """
         orders: list[Order] = []
         for order_id in self._pending_by_instrument.get(str(instrument.instrument_id), ()):
