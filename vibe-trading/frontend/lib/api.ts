@@ -772,7 +772,6 @@ export interface ResearchArtifactSaveResult {
 
 export interface ChatOrderProposal {
   proposal_id: string;
-  confirmation_token: string;
   expires_at: string;
   instrument: string;
   side: "BUY" | "SELL";
