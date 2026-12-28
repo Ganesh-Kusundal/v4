@@ -212,4 +212,8 @@ async def safety_report(session: Any | None = Depends(get_session)) -> SafetyWir
     itself a safety fact."""
     from tradex_interfaces.safety import build_safety_report
 
-    return SafetyWireResponse.model_validate(build_safety_report(session).to_wire())
+    # The build replays the whole event store (and may read the venue): the
+    # same class of blocking call the sibling commands above wrap in
+    # to_thread — keep it off the event loop (S7).
+    report = await asyncio.to_thread(build_safety_report, session)
+    return SafetyWireResponse.model_validate(report.to_wire())
