@@ -4,7 +4,8 @@
 <meta charset="UTF-8" />
 <title>OrderFlowMap · Bookmap-style Visualizer</title>
 <!-- OrderFlowMap (MIT, see LICENSE) by OrderFlowMap Contributors, https://github.com/Azhagesan-dev/OrderFlowMap.
-     Changed here: live data comes from the TradeX backend (/api/orderflow), and the chart library is served locally. -->
+     Changed here: live data comes from the TradeX backend (/api/orderflow), the chart library is served locally,
+     and Live mode has a paper scalper that runs in this page only. -->
 <script src="./lightweight-charts.js"></script>
 <style>
   :root{
@@ -196,6 +197,15 @@
     margin-top:3px;line-height:1}
   .stat-card .v.up{color:#7fdcd0}.stat-card .v.dn{color:#ff8a87}
 
+  /* ============ PAPER SCALPER ============ */
+  .sc-note{color:var(--muted);font-size:10px;line-height:1.5;margin:4px 0}
+  .sc-err{color:#ff8a87;font-size:10px;line-height:1.5}
+  .sc-up{color:#7fdcd0 !important}.sc-dn{color:#ff8a87 !important}
+  #scTrades{max-height:180px;margin-top:6px}
+  #scTrades .pt{display:grid;grid-template-columns:1fr auto;gap:0 6px;padding:3px 7px;
+    border-bottom:1px solid #11161f;line-height:1.5;font-size:10px}
+  #scTrades .pt > div:nth-child(even){text-align:right}
+
   /* ============ FOOTER ============ */
   footer{display:flex;align-items:center;gap:14px;padding:0 14px;background:#0a0f17;
     border-top:1px solid var(--border);color:var(--muted);font-size:10px;
@@ -277,6 +287,33 @@
             <label>History</label>
             <input type="number" id="histLimit" value="600" min="60" max="7200" style="width:62px;background:#0a0f17;border:1px solid #263246;color:var(--text);padding:3px 5px;border-radius:3px;font-size:11px">
             <span style="color:var(--muted);font-size:10px">sec</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- PAPER SCALPER (Live mode only) -->
+      <div class="group" id="scalperGroup" style="display:none">
+        <h4>Paper Scalper</h4>
+        <div class="group-body">
+          <div class="sc-note"><b style="color:var(--warn)">Paper only. No orders are sent.</b> The rules run in this page; closing it ends the test.</div>
+          <div class="row"><label for="scTarget">Target ticks</label><input type="number" id="scTarget" value="6" min="1"></div>
+          <div class="row"><label for="scStop">Stop ticks</label><input type="number" id="scStop" value="4" min="1"></div>
+          <div class="row"><label for="scHold">Max hold s</label><input type="number" id="scHold" value="120" min="1"></div>
+          <div class="row"><label for="scLots">Lots</label><input type="number" id="scLots" value="1" min="1" max="50"></div>
+          <div class="row"><label for="scLotSize">Lot size</label><input type="number" id="scLotSize" value="1" min="1"></div>
+          <div class="row"><label for="scCost">Cost per trade (₹)</label><input type="number" id="scCost" value="0" min="0" step="any"></div>
+          <div class="row"><button class="btn primary" id="scBtn" style="flex:1" disabled>Start</button></div>
+          <div class="sc-err" id="scError" role="alert"></div>
+          <div class="sc-note" id="scStatus">Connect to an instrument first.</div>
+          <div id="scResult" style="display:none">
+            <div class="row"><label>Position</label><span class="val" id="scPos">—</span></div>
+            <div class="stats-grid">
+              <div class="stat-card"><div class="l">Trades</div><div class="v" id="scCount">0</div></div>
+              <div class="stat-card"><div class="l">Won / lost</div><div class="v" id="scWL">0 / 0</div></div>
+              <div class="stat-card"><div class="l">Points</div><div class="v" id="scPoints">0</div></div>
+              <div class="stat-card"><div class="l">P&amp;L ₹</div><div class="v" id="scPnl">0</div></div>
+            </div>
+            <div class="tape" id="scTrades"></div>
           </div>
         </div>
       </div>
@@ -1001,12 +1038,13 @@ function clearAllData(){
   bars.length = 0; depth.length = 0; trades.length = 0; cvdBars.length = 0;
   cvd = 0; tradeVolByPrice.clear();
   liveMsgCount = 0;
+  flow.scalper = null; renderScalper();
   midSeries.setData([]); bidSeries.setData([]); askSeries.setData([]); vwapSeries.setData([]);
   cvdSeries.setData([]); markers.setMarkers([]);
   heatmap.requestUpdate();
 }
 
-const flow = { instrument: null, timer: null, sinceT: 0, sinceTrade: 0, busy: false };
+const flow = { instrument: null, timer: null, sinceT: 0, sinceTrade: 0, busy: false, scalper: null };
 
 async function flowCall(path, body){
   const res = await fetch('/api/orderflow/' + path, body === undefined ? {} : {
@@ -1046,6 +1084,7 @@ async function connectLive(){
   flow.instrument = instrument; flow.sinceT = 0; flow.sinceTrade = 0;
   connLog('Watching ✓','ok');
   setConnectBtn(true);
+  renderScalper();
   await pollFlow();
   chart.timeScale().fitContent();
   flow.timer = setInterval(pollFlow, 1000);
@@ -1059,6 +1098,7 @@ function disconnectLive(){
   }
   setConnStatus('off','Disconnected');
   setConnectBtn(false);
+  renderScalper();
 }
 
 function setConnectBtn(connected){
@@ -1110,8 +1150,164 @@ function processLiveData(snap){
   for(const row of snap.profile) tradeVolByPrice.set(row[0].toFixed(2), row[1] + row[2]);
   liveMsgCount++;
   if(bars.length) trimHistory(bars[bars.length-1].time);
+  stepScalper(snap);
   applySeriesData();
   updateUI();
+  renderScalper();
+}
+
+/* ==================== PAPER SCALPER ==================== */
+const signed = (x, digits) => (x > 0 ? '+' : '') + x.toFixed(digits);
+const upDown = x => x > 0 ? 'sc-up' : (x < 0 ? 'sc-dn' : '');
+const priceDigits = () => Math.max(2, -Math.floor(Math.log10(TICK)));
+
+/* The rules run in this page only, to test them: nothing here calls the server or a broker.
+   One position at a time, filled at the bid or ask just seen, so every trade pays the spread. */
+const SC_COOLDOWN_S = 30, SC_MAX_TRADES = 20, SC_MIN_IMBALANCE = 0.2;
+
+function toggleScalper(){
+  const err = document.getElementById('scError');
+  err.textContent = '';
+  if(!flow.instrument) return;
+  if(flow.scalper && flow.scalper.running){
+    closeScalperTrade(flow.scalper, Date.now()/1000, 'stopped');
+    flow.scalper.running = false;
+    flow.scalper.stats.last_signal = 'stopped';
+  } else {
+    const num = id => Number(document.getElementById(id).value);
+    const params = {target_ticks: num('scTarget'), stop_ticks: num('scStop'), max_hold_s: num('scHold'),
+      lots: num('scLots'), lot_size: num('scLotSize'), cost_per_trade: num('scCost')};
+    if(Object.entries(params).some(([k, v]) => !Number.isFinite(v) || v < (k === 'cost_per_trade' ? 0 : 1))){
+      err.textContent = 'Every value must be 1 or more (cost may be 0).';
+      return;
+    }
+    flow.scalper = {running: true, params, position: null, bid: null, ask: null, trades: [],
+      stats: {trades: 0, wins: 0, losses: 0, points: 0, pnl: 0, last_signal: 'waiting for the next quote'}};
+  }
+  applySeriesData();
+  renderScalper();
+}
+
+/* Points the open position would make if closed now, in whole ticks so prices do not drift. */
+function scalperGain(s){
+  const p = s.position;
+  const ticks = Math.round((p.side === 'long' ? s.bid - p.entry : p.entry - s.ask) / TICK);
+  return ticks * TICK;
+}
+
+function closeScalperTrade(s, now, reason){
+  const p = s.position;
+  if(!p || s.bid === null) return;
+  const points = scalperGain(s);
+  const pnl = points * s.params.lots * s.params.lot_size - s.params.cost_per_trade;
+  s.trades.push({seq: s.trades.length + 1, side: p.side, entry_t: p.entry_t, entry: p.entry,
+    exit_t: now, exit: p.side === 'long' ? s.bid : s.ask, reason, points, pnl});
+  s.stats.trades++; s.stats.points += points; s.stats.pnl += pnl;
+  if(pnl > 0) s.stats.wins++; else if(pnl < 0) s.stats.losses++;
+  s.position = null;
+  s.stats.last_signal = `closed the ${p.side}: ${reason}`;
+}
+
+function stepScalper(snap){
+  const s = flow.scalper;
+  if(!s || !s.running) return;
+  const c = snap.columns[snap.columns.length - 1];
+  if(!c || c.last === null || c.best_bid === null || c.best_ask === null || c.vwap === null){
+    if(!s.position) s.stats.last_signal = 'waiting: no bid, ask or VWAP yet';
+    return;
+  }
+  const now = Date.now()/1000, P = s.params;
+  s.bid = c.best_bid; s.ask = c.best_ask;
+  if(s.position){
+    const gain = scalperGain(s);
+    s.position.unrealized = gain;
+    if(gain <= -P.stop_ticks * TICK) closeScalperTrade(s, now, 'stop');        // stop before target
+    else if(gain >= P.target_ticks * TICK) closeScalperTrade(s, now, 'target');
+    else if(now - s.position.entry_t >= P.max_hold_s) closeScalperTrade(s, now, 'time');
+    else s.stats.last_signal = `in a ${s.position.side}: waiting for target, stop or time`;
+    return;
+  }
+  const lastTrade = s.trades[s.trades.length - 1];
+  const sum = levels => levels.reduce((total, level) => total + level[1], 0);
+  const bidQ = sum(snap.ladder.bids), askQ = sum(snap.ladder.asks);
+  const imbalance = bidQ + askQ ? (bidQ - askQ) / (bidQ + askQ) : 0;
+  const delta = snap.stats.delta_60s;
+  const sign = delta > 0 ? 1 : -1, side = delta > 0 ? 'long' : 'short';
+  const say = text => { s.stats.last_signal = text; };
+  if(s.trades.length >= SC_MAX_TRADES) return say(`done: the limit of ${SC_MAX_TRADES} trades is reached`);
+  if(lastTrade && lastTrade.exit_t + SC_COOLDOWN_S > now)
+    return say(`waiting: cooldown, ${Math.ceil(lastTrade.exit_t + SC_COOLDOWN_S - now)}s left`);
+  if(s.bid >= s.ask) return say('waiting: the bid is not below the ask');
+  if(!delta) return say('waiting: delta 60s is zero');
+  const but = `waiting: delta 60s is ${delta > 0 ? 'positive' : 'negative'} (${side}) but`;
+  if(sign * imbalance < SC_MIN_IMBALANCE)
+    return say(`${but} book imbalance is ${signed(imbalance, 2)}, needs ${signed(sign * SC_MIN_IMBALANCE, 2)}`);
+  if(sign * c.last <= sign * c.vwap)
+    return say(`${but} price ${c.last} is not ${sign > 0 ? 'above' : 'below'} VWAP ${c.vwap}`);
+  s.position = {side, entry: side === 'long' ? s.ask : s.bid, entry_t: now, unrealized: 0};
+  s.position.unrealized = scalperGain(s);
+  say(`entered ${side}: delta, book imbalance and VWAP agree`);
+}
+
+function renderScalper(){
+  const s = flow.scalper, connected = !!flow.instrument, running = connected && !!s && s.running;
+  const set = (id, text, cls) => {
+    const el = document.getElementById(id);
+    el.textContent = text;
+    if(cls !== undefined){ el.classList.remove('sc-up','sc-dn'); if(cls) el.classList.add(cls); }
+  };
+  const btn = document.getElementById('scBtn');
+  btn.disabled = !connected;
+  btn.textContent = running ? 'Stop' : 'Start';
+  btn.className = running ? 'btn danger' : 'btn primary';
+  set('scStatus', connected ? (s ? s.stats.last_signal : 'Not started.')
+    : (s ? 'Disconnected: the scalper has ended. Last result:' : 'Connect to an instrument first.'));
+  document.getElementById('scResult').style.display = s ? '' : 'none';
+  if(!s) return;
+
+  const digits = priceDigits(), p = connected ? s.position : null;
+  set('scPos', p ? `${p.side.toUpperCase()} ${p.entry.toFixed(digits)} · ${signed(p.unrealized, digits)}` : 'None',
+    p ? upDown(p.unrealized) : '');
+  set('scCount', s.stats.trades);
+  set('scWL', `${s.stats.wins} / ${s.stats.losses}`);
+  set('scPoints', signed(s.stats.points, digits), upDown(s.stats.points));
+  set('scPnl', signed(s.stats.pnl, 2), upDown(s.stats.pnl));
+
+  const cell = (text, cls) => {
+    const el = document.createElement('div');
+    el.textContent = text;
+    if(cls) el.className = cls;
+    return el;
+  };
+  document.getElementById('scTrades').replaceChildren(...s.trades.slice().reverse().map(t => {
+    const row = document.createElement('div');
+    row.className = 'pt';
+    row.append(
+      cell(`${new Date(t.exit_t*1000).toLocaleTimeString('en-IN',{hour12:false})} ${t.side.toUpperCase()}`,
+        t.side === 'long' ? 'sc-up' : 'sc-dn'),
+      cell(`${t.entry.toFixed(digits)} → ${t.exit.toFixed(digits)}`),
+      cell(`${t.reason} · ${signed(t.points, digits)} pts`),
+      cell(`₹${signed(t.pnl, 2)}`, upDown(t.pnl)));
+    return row;
+  }));
+}
+
+/* Arrows where paper trades opened, circles where they closed; only on bars still on screen. */
+function scalperMarkers(){
+  const s = flow.scalper;
+  if(!s) return [];
+  const onScreen = new Set(bars.map(b => b.time)), mks = [];
+  const add = (t, marker) => { const time = Math.floor(t); if(onScreen.has(time)) mks.push({time, ...marker}); };
+  const entry = t => add(t.entry_t, t.side === 'long'
+    ? {position:'belowBar', color:'#26a69a', shape:'arrowUp', text:'PAPER L'}
+    : {position:'aboveBar', color:'#ef5350', shape:'arrowDown', text:'PAPER S'});
+  for(const t of s.trades){
+    entry(t);
+    add(t.exit_t, {position: t.side === 'long' ? 'aboveBar' : 'belowBar', shape:'circle', size:0.6,
+      color: t.points > 0 ? '#3acf6f' : '#f5c542', text: signed(t.points, priceDigits())});
+  }
+  if(s.position) entry(s.position);
+  return mks;
 }
 
 /* ==================== MODE SWITCHING ==================== */
@@ -1126,6 +1322,7 @@ function switchMode(mode){
   document.getElementById('modeLiveBtn').classList.toggle('active', isLive);
   document.getElementById('livePanel').style.display = isLive ? 'block' : 'none';
   document.getElementById('simPanel').style.display = isLive ? 'none' : 'block';
+  document.getElementById('scalperGroup').style.display = isLive ? '' : 'none';
   document.getElementById('modeBadge').className = 'mode-badge ' + (isLive?'live':'sim');
   document.getElementById('modeBadge').textContent = isLive ? 'LIVE' : 'SIM';
   document.getElementById('footMode').textContent = isLive ? 'LIVE' : 'SIM';
@@ -1192,9 +1389,10 @@ function applySeriesData(){
   vwapSeries.setData(ui.showVWAP? vwapData : []);
   cvdSeries.setData(ui.showCVD? cvdBars : []);
 
+  const mks = scalperMarkers();
   if(ui.showLargeMarkers){
     const recent = trades.filter(t=>t.qty>=ui.largeQty).slice(-80);
-    const seen = new Set(); const mks=[];
+    const seen = new Set();
     for(const t of recent){
       if(seen.has(t.time)) continue; seen.add(t.time);
       mks.push({ time:t.time,
@@ -1203,8 +1401,8 @@ function applySeriesData(){
         shape: t.side==='B'?'arrowUp':'arrowDown',
         text: String(t.qty)});
     }
-    markers.setMarkers(mks);
-  } else markers.setMarkers([]);
+  }
+  markers.setMarkers(mks.sort((a,b) => a.time - b.time));
 
   heatmap.requestUpdate();
 }
@@ -1470,6 +1668,8 @@ document.getElementById('connectBtn').addEventListener('click', ()=>{
     connectLive();
   }
 });
+
+document.getElementById('scBtn').addEventListener('click', toggleScalper);
 
 // Collapsible groups
 document.querySelectorAll('.group h4').forEach(h=>h.addEventListener('click',()=>h.parentElement.classList.toggle('collapsed')));
