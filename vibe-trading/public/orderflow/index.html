@@ -112,6 +112,9 @@
   /* ============ CENTER CHART ============ */
   .center{position:relative;background:#080b10;min-width:0;display:flex;flex-direction:column}
   #chart{flex:1;min-height:0;position:relative}
+  #rangeWrap{height:170px;flex:none;position:relative;border-top:1px solid #1c2533}
+  #rangeChart{position:absolute;inset:0}
+  .range-ttl{position:absolute;left:8px;top:5px;z-index:3;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);pointer-events:none}
   .legend{position:absolute;top:10px;left:12px;background:rgba(8,11,16,.8);
     border:1px solid var(--border);padding:7px 10px;border-radius:5px;
     backdrop-filter:blur(6px);font-size:11px;z-index:5;line-height:1.7;pointer-events:none}
@@ -363,6 +366,8 @@
           <div class="row"><label class="toggle"><input type="checkbox" id="showVWAP" checked> Session VWAP</label></div>
           <div class="row"><label class="toggle"><input type="checkbox" id="showVP" checked> Volume profile</label></div>
           <div class="row"><label class="toggle"><input type="checkbox" id="showCVD" checked> CVD pane</label></div>
+          <div class="row"><label class="toggle"><input type="checkbox" id="showRange" checked> Range bars</label>
+            <input type="number" id="rangeTicks" value="4" min="1" max="500" title="Range of one bar, in ticks" style="width:52px;background:#0a0f17;border:1px solid #263246;color:var(--text);padding:3px 5px;border-radius:3px;font-size:11px"></div>
           <div class="row"><label class="toggle"><input type="checkbox" id="showLargeMarkers" checked> Large-trade arrows</label></div>
           <div class="row"><label class="toggle"><input type="checkbox" id="showWalls" checked> Detect liquidity walls</label></div>
           <div class="row"><label class="toggle"><input type="checkbox" id="showSweepFlash" checked> Sweep flash alerts</label></div>
@@ -410,6 +415,10 @@
         </div>
         <div class="crosshair-info" id="xinfo"></div>
         <div class="alert-banner" id="alertBanner"></div>
+      </div>
+      <div id="rangeWrap">
+        <div class="range-ttl" id="rangeTtl">Range bars</div>
+        <div id="rangeChart"></div>
       </div>
     </div>
 
@@ -473,7 +482,7 @@
    ===================================================================== */
 
 const LWC = LightweightCharts;
-const { createChart, LineSeries, BaselineSeries, createSeriesMarkers, CrosshairMode } = LWC;
+const { createChart, LineSeries, BaselineSeries, CandlestickSeries, createSeriesMarkers, CrosshairMode } = LWC;
 
 /* ==================== CONFIG ==================== */
 let TICK         = 0.10;
@@ -498,7 +507,7 @@ const ui = {
   hmIntensity:1.2, hmGamma:0.65, rowH:5, showHM:true, cmap:'bookmap', hmMin:0,
   showBubbles:true, bubMin:2, bubMax:26, bubScale:'sqrt', largeQty:500,
   hollowSmall:true, minTrade:0,
-  showBBA:true, showVWAP:true, showVP:true, showCVD:true,
+  showBBA:true, showVWAP:true, showVP:true, showCVD:true, showRange:true, rangeTicks:4,
   showLargeMarkers:true, showWalls:true, showSweepFlash:true,
 };
 
@@ -593,6 +602,61 @@ chart.priceScale('cvd').applyOptions({
 chart.panes()[1].setHeight(110);
 
 const markers = createSeriesMarkers(midSeries, []);
+
+/* ==================== RANGE BARS ==================== */
+/* Its own chart: range bars are not spaced by time, so bar N sits at "time" N
+   and the axis label looks up when that bar really began. */
+let rangeBars = [], rangeTick = 0;
+const rangeClock = i => {
+  const bar = rangeBars[i - 1];
+  return bar ? new Date(bar.t * 1000).toLocaleTimeString('en-IN', {hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false}) : '';
+};
+const rangeChart = createChart(document.getElementById('rangeChart'), {
+  layout:{ background:{type:'solid', color:'#080b10'}, textColor:'#aab3c1' },
+  grid:{ vertLines:{color:'rgba(35,45,60,.3)'}, horzLines:{color:'rgba(35,45,60,.3)'} },
+  rightPriceScale:{ borderColor:'#1c2533', scaleMargins:{top:0.15, bottom:0.1} },
+  timeScale:{ borderColor:'#1c2533', rightOffset:3, barSpacing:9, tickMarkFormatter: rangeClock },
+  localization:{ timeFormatter: rangeClock },
+  autoSize:true,
+});
+const rangeSeries = rangeChart.addSeries(CandlestickSeries, {
+  upColor:'#26a69a', downColor:'#ef5350', wickUpColor:'#26a69a', wickDownColor:'#ef5350', borderVisible:false,
+});
+
+/* A bar closes once price has moved `ticks` ticks from its far end; the next opens there.
+   Built from the last price of each second, so a fast move can close several bars at once. */
+function buildRangeBars(ticks){
+  const R = ticks * TICK, out = [];
+  let cur = null;
+  const open = (t, p) => ({t, open:p, high:p, low:p, close:p});
+  for(const b of bars){
+    const p = b.mid;
+    if(!cur){ cur = open(b.time, p); continue; }
+    for(;;){
+      if(p > cur.low + R){ cur.high = cur.close = cur.low + R; }
+      else if(p < cur.high - R){ cur.low = cur.close = cur.high - R; }
+      else break;
+      out.push(cur);
+      cur = open(b.time, cur.close);
+    }
+    cur.high = Math.max(cur.high, p); cur.low = Math.min(cur.low, p); cur.close = p;
+  }
+  if(cur) out.push(cur);
+  return out;
+}
+
+function renderRangeBars(){
+  document.getElementById('rangeWrap').style.display = ui.showRange ? '' : 'none';
+  if(!ui.showRange) return;
+  const ticks = Math.max(1, Math.round(ui.rangeTicks) || 1);
+  if(rangeTick !== TICK){
+    rangeTick = TICK;
+    rangeSeries.applyOptions({priceFormat:{type:'price', precision:Math.max(0, -Math.floor(Math.log10(TICK))), minMove:TICK}});
+  }
+  rangeBars = buildRangeBars(ticks);
+  rangeSeries.setData(rangeBars.map((b, i) => ({time:i + 1, open:b.open, high:b.high, low:b.low, close:b.close})));
+  document.getElementById('rangeTtl').textContent = `Range bars · ${ticks} ticks · ${rangeBars.length} bars`;
+}
 
 /* ==================== HEATMAP PRIMITIVE ==================== */
 class HeatmapRenderer{
@@ -1408,6 +1472,7 @@ function applySeriesData(){
     }
   }
   markers.setMarkers(mks.sort((a,b) => a.time - b.time));
+  renderRangeBars();
 
   heatmap.requestUpdate();
 }
@@ -1625,6 +1690,8 @@ bindCheck('showBBA','showBBA');
 bindCheck('showVWAP','showVWAP');
 bindCheck('showVP','showVP');
 bindCheck('showCVD','showCVD');
+bindCheck('showRange','showRange');
+bindNumber('rangeTicks','rangeTicks');
 bindCheck('showLargeMarkers','showLargeMarkers');
 bindCheck('showWalls','showWalls');
 bindCheck('showSweepFlash','showSweepFlash');
