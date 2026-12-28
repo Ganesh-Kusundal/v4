@@ -882,6 +882,12 @@ class FeedService:
                         self._ensure_depth(depth)
                     except (SDKError, OSError, ValueError, RuntimeError):
                         log.warning("depth did not move to %s", name, exc_info=True)
+                # The abandoned socket keeps reconnecting; left hooked, each
+                # reopen marks this healthy feed as recovering again.
+                try:
+                    old.set_reconnect_hook(None)
+                except (SDKError, OSError, ValueError, RuntimeError, AttributeError):
+                    log.warning("old feed reconnect hook not cleared", exc_info=True)
                 new.set_reconnect_hook(self._reconnect_cb)
                 log.warning("live feed silent on its broker; moved to %s", name)
                 return True

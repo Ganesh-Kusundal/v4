@@ -373,3 +373,25 @@ def test_lake_writer_rewrite_parquet_goes_through_writer(tmp_path) -> None:
     out = pd.read_parquet(target)
     assert len(out) == 1
     assert not list(target.parent.glob(".tmp-*"))
+
+
+def test_backfill_does_not_hold_the_lake_lock_while_it_fetches(tmp_path, monkeypatch) -> None:
+    """A lock held across the fetches stalls the live per-minute flush."""
+    import fcntl
+
+    seen: list[bool] = []
+
+    def _fake_backfill(*_args, **_kwargs):
+        with open(tmp_path / ".lake.lock", "w") as other:
+            try:
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                seen.append(True)
+            except BlockingIOError:
+                seen.append(False)
+
+    monkeypatch.setattr("tradex_market_data.backfill.run_backfill", _fake_backfill)
+    LakeWriter(root=tmp_path).backfill(
+        brokers={}, instruments=[], start=datetime(2026, 8, 3), end=datetime(2026, 8, 4)
+    )
+    assert seen == [True]
+

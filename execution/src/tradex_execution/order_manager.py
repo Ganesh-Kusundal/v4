@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from contextlib import nullcontext
 from dataclasses import replace
 
 from tradex_domain.enums import OrderStatus
@@ -23,28 +24,42 @@ class OrderManager:
     def on_order_created(self, order: Order) -> None:
         """Cache a newly created order (status NEW)."""
         log.info("Order %s: NEW (created)", order.order_id)
-        existing = self._cache.get_order(order.order_id.value)
-        if (
-            existing is not None
-            and existing.filled_quantity.value > order.filled_quantity.value
-        ):
-            # An inbound fill landed before submit cached its ACK snapshot
-            # (fast venue, slow local path). Never regress filled state:
-            # the fill is real execution history, the ACK snapshot is stale.
-            merged = replace(
-                order,
-                status=existing.status,
-                filled_quantity=existing.filled_quantity,
-            )
-            log.info(
-                "Order %s: created-cache kept inbound fill (filled=%s, status=%s)",
-                order.order_id,
-                existing.filled_quantity.value,
-                existing.status,
-            )
-            self._cache.update_order(merged)
-            return
-        self._cache.update_order(order)
+        # Read and write under the order lock: a fill landing between the two
+        # would otherwise be overwritten by this stale ACK snapshot.
+        order_lock = getattr(self._cache, "order_lock", None)
+        with order_lock(order.order_id) if callable(order_lock) else nullcontext():
+            existing = self._cache.get_order(order.order_id.value)
+            if (
+                existing is not None
+                and existing.filled_quantity.value > order.filled_quantity.value
+            ):
+                # An inbound fill landed before submit cached its ACK snapshot
+                # (fast venue, slow local path). Never regress filled state:
+                # the fill is real execution history, the ACK snapshot is stale.
+                status = existing.status
+                if (
+                    status is OrderStatus.FILLED
+                    and existing.filled_quantity.value < order.quantity.value
+                ):
+                    # The placeholder for an unknown order is FILLED at the
+                    # fill's own size. Against the real quantity it is a
+                    # partial: FILLED here made the live remainder impossible
+                    # to cancel, by hand or by the kill switch.
+                    status = OrderStatus.PARTIALLY_FILLED
+                merged = replace(
+                    order,
+                    status=status,
+                    filled_quantity=existing.filled_quantity,
+                )
+                log.info(
+                    "Order %s: created-cache kept inbound fill (filled=%s, status=%s)",
+                    order.order_id,
+                    existing.filled_quantity.value,
+                    status,
+                )
+                self._cache.update_order(merged)
+                return
+            self._cache.update_order(order)
 
     def on_order_ack(self, order: Order) -> None:
         """Transition order to ACK and update cache."""

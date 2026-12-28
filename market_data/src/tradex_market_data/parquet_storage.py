@@ -135,9 +135,14 @@ _TIMESTAMP_COLUMN = "timestamp"
 #: ``ArrowInvalid`` is the one AC-15 names, and it is what a truncated, empty
 #: or garbage-bodied file raises; the other Arrow decode errors are the shapes
 #: a file written by a different/broken writer produces instead, and all of
-#: them have the same consequence for the lake. ``OSError`` covers
-#: ``ArrowIOError`` (pyarrow's I/O errors subclass it) and a file that vanished
-#: between the ``exists()`` check and the read.
+#: them have the same consequence for the lake.
+#:
+#: Bare ``OSError`` is NOT listed (same rule as ``fundamentals/store.py``): it
+#: also covers ``EMFILE``/``EIO``/``EACCES``, and quarantining on those moved a
+#: healthy month out of the lake, after which the same upsert rewrote the
+#: partition with only the incoming rows. The read site sorts ``OSError`` out:
+#: a vanished file is "no file", an errno-less one is a decoder complaint and
+#: quarantines, and a real OS fault propagates.
 #:
 #: ``ArrowMemoryError`` is deliberately absent: it IS an ``ArrowException``,
 #: but quarantining a healthy file because the box was short on RAM would
@@ -147,7 +152,6 @@ _CORRUPT_FILE_ERRORS: tuple[type[BaseException], ...] = (
     pa.ArrowNotImplementedError,
     pa.ArrowTypeError,
     pa.ArrowSerializationError,
-    OSError,
 )
 
 #: The quarantine counter. This exact name is the one
@@ -517,7 +521,14 @@ class ParquetStorage:
                 # reads it covered before.
                 return pq.ParquetFile(parquet_file).read(columns=columns)
             return self._read_filtered(parquet_file, filter, columns=columns)
+        except FileNotFoundError:
+            return None  # vanished between the exists() check and the read
         except _CORRUPT_FILE_ERRORS as exc:
+            self.quarantine(parquet_file, exc)
+            return None
+        except OSError as exc:
+            if exc.errno is not None:
+                raise  # a transient OS fault: the file is not guilty
             self.quarantine(parquet_file, exc)
             return None
 

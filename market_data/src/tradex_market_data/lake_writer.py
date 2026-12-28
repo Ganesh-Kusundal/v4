@@ -228,8 +228,8 @@ class LakeWriter:
             from tradex_market_data.fundamentals.providers import build_providers
 
             providers = build_providers()
-        with lake_lock(self._root):
-            return SyncFundamentalsService(self.fundamentals_store, providers).sync(ids)
+        # No outer lake_lock, as in ``backfill``: the store locks per upsert.
+        return SyncFundamentalsService(self.fundamentals_store, providers).sync(ids)
 
     # --------------------------------------------------------------- T3 ops
 
@@ -451,13 +451,15 @@ class LakeWriter:
         """Backfill history from ``brokers`` (was backfill_parquet.py)."""
         from tradex_market_data.backfill import run_backfill
 
-        with lake_lock(self._root):
-            return run_backfill(
-                self.store, brokers, list(instruments),
-                start=start, end=end, timeframe=timeframe,
-                batch_size=batch_size, max_workers=max_workers,
-                skip_existing=skip_existing, min_gap_stamps=min_gap_stamps,
-            )
+        # No outer lake_lock: ``store.upsert`` takes it per write. Holding it
+        # across the network fetches made the live per-minute flush wait for
+        # the whole backfill and drop bars once its queue filled.
+        return run_backfill(
+            self.store, brokers, list(instruments),
+            start=start, end=end, timeframe=timeframe,
+            batch_size=batch_size, max_workers=max_workers,
+            skip_existing=skip_existing, min_gap_stamps=min_gap_stamps,
+        )
 
     def stats(self) -> dict[str, Any]:
         """Read-only coverage report over this lake (was datalake_stats.py)."""

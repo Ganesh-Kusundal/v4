@@ -82,3 +82,29 @@ def test_on_order_filled_partial_fill_uses_transition_to() -> None:
     assert updated is not None
     assert updated.status == OrderStatus.PARTIALLY_FILLED
     assert updated.filled_quantity.value == Decimal("3")
+
+
+def test_an_early_partial_fill_does_not_leave_the_order_filled() -> None:
+    """A fill that beats the ACK caches a FILLED placeholder at the fill's size.
+
+    Merged into the real order it must read as a partial: a FILLED order is
+    skipped by cancel and by the kill switch, with the remainder still live.
+    """
+    from dataclasses import replace
+
+    cache = TradingCache()
+    manager = OrderManager(cache)
+    placeholder = replace(
+        _make_order(OrderStatus.FILLED),
+        quantity=Quantity(value=Decimal("4")),
+        filled_quantity=Quantity(value=Decimal("4")),
+    )
+    cache.update_order(placeholder)
+
+    manager.on_order_created(_make_order(OrderStatus.ACK))  # the real order: 10
+
+    merged = manager.get_order(OrderId(value="test-1"))
+    assert merged is not None
+    assert (merged.quantity.value, merged.filled_quantity.value) == (Decimal("10"), Decimal("4"))
+    assert merged.status is OrderStatus.PARTIALLY_FILLED
+

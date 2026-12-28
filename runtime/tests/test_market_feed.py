@@ -1101,6 +1101,9 @@ class TestStreamFailover:
             _reliance().instrument_id, _tcs().instrument_id,
         ]
         assert a.unsubscribed and b.reconnect_hook is not None
+        # The abandoned socket keeps reconnecting: its hook must be gone, or
+        # each reopen marks the healthy feed as recovering again.
+        assert a.reconnect_hook is None
         seen: list[Quote] = []
         bus.of_type(Quote).subscribe(seen.append)
         a.emit_quote(_quote(_reliance()))  # the old stream no longer feeds the bus

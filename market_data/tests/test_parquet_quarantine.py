@@ -450,6 +450,30 @@ def test_a_healthy_file_is_never_quarantined(tmp_path) -> None:
     assert _quarantined(tmp_path) == []
 
 
+def test_a_transient_os_error_propagates_and_leaves_the_file_alone(
+    tmp_path, monkeypatch
+) -> None:
+    """Out of file descriptors is not a corrupt file.
+
+    Quarantining on it moved a healthy month out of the lake, and the upsert
+    that hit it then rewrote the partition with only the incoming rows.
+    """
+    import errno
+
+    store = _store_with(tmp_path, ["RELIANCE"], MetricsRegistry())
+    parquet_file = next(tmp_path.rglob("symbol=RELIANCE/**/data.parquet"))
+
+    def _emfile(*_args, **_kwargs):
+        raise OSError(errno.EMFILE, "Too many open files")
+
+    monkeypatch.setattr("tradex_market_data.parquet_storage.pq.ParquetFile", _emfile)
+    with pytest.raises(OSError) as excinfo:
+        store._read_partition(parquet_file.parent)
+    assert excinfo.value.errno == errno.EMFILE
+    assert parquet_file.exists()
+    assert _quarantined(tmp_path) == []
+
+
 def test_a_file_replaced_mid_read_is_not_mistaken_for_a_corrupt_one(tmp_path) -> None:
     """Live sync replaces the current month's file while charts read it.
 
