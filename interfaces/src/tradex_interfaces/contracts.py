@@ -1276,6 +1276,8 @@ class SafetyLiveOrdersResponse(SafetyStatusResponse):
 
 
 _CLOCK = r"^([01]\d|2[0-3]):[0-5]\d$"
+# The pick rule needs 20 one-minute bars before the scan, and the selector stops at 11:30.
+_SCAN_CLOCK = r"^(09:(3[5-9]|[45]\d)|10:[0-5]\d|11:([0-2]\d|30))$"
 
 
 class TickLabRunRequest(_Strict):
@@ -1283,7 +1285,7 @@ class TickLabRunRequest(_Strict):
 
     day: date
     top_k: int = Field(default=3, ge=1, le=15)
-    scan_time: str = Field(default="09:45", pattern=_CLOCK)
+    scan_time: str = Field(default="09:45", pattern=_SCAN_CLOCK)
     capital: int = Field(default=1_000_000, ge=1_000, le=1_000_000_000)
     entry_start: str | None = Field(default=None, pattern=_CLOCK)
     max_trades: int | None = Field(default=None, ge=1, le=50)

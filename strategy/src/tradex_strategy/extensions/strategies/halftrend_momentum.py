@@ -271,18 +271,27 @@ class HalfTrendMomentumStrategy:
         if side is None or to_ist_naive(candle.timestamp).date() != self._bar_day:
             return None
         price = candle.ohlc.open.value
+        closed, lost, day_pnl = self._closed, self._lost, self._day_pnl
         if self._held == 0:  # the exit fill is already booked
             pnl = self._last_pnl
         else:
             value = self._held * price
             pnl = self._cash + value - (self._turnover + abs(value)) * _COST_PER_SIDE
+            closed, lost, day_pnl = closed + 1, lost or pnl < 0, day_pnl + pnl
         if pnl < 0 and not self._flip:
+            return None
+        # A reversal is a new trade: the day's cap and loss stop apply to it.
+        if not self._may_trade(closed, lost, day_pnl):
             return None
         return self._enter(context, side, "reverse", candle.ohlc.close.value)
 
-    def _may_trade(self) -> bool:
-        cap = self._max_trades or (3 if self._lost else 4)
-        return self._closed < cap and self._day_pnl > -self._loss_limit
+    def _may_trade(self, closed: int | None = None, lost: bool | None = None,
+                   day_pnl: Decimal | None = None) -> bool:
+        closed = self._closed if closed is None else closed
+        lost = self._lost if lost is None else lost
+        day_pnl = self._day_pnl if day_pnl is None else day_pnl
+        cap = self._max_trades or (3 if lost else 4)
+        return closed < cap and day_pnl > -self._loss_limit
 
     def _trend(self) -> tuple[OrderSide, OrderSide | None, float]:
         """(trend side, side of a flip on the last bar, HalfTrend level)."""

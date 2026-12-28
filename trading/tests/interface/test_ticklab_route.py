@@ -131,3 +131,6 @@ def test_route(lake):
     assert client.post("/api/ticklab/run", json={"day": "2026-09-21"}).status_code == 400
     bad = {"day": DAY.isoformat(), "stop": "tick"}
     assert client.post("/api/ticklab/run", json=bad).status_code == 422
+    for scan in ("09:00", "09:34", "12:00"):  # too early for 20 bars, or past the selector
+        bad = {"day": DAY.isoformat(), "scan_time": scan}
+        assert client.post("/api/ticklab/run", json=bad).status_code == 422

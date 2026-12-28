@@ -280,3 +280,20 @@ def test_halftrend_matches_the_native_indicator(seed) -> None:
     native = native_halftrend(bars)
     assert module.halftrend(bars) == {"up": native["up"], "down": native["down"]}
     assert None in native["up"] and None in native["down"]
+
+
+def test_reversals_obey_the_trade_cap(monkeypatch) -> None:
+    # Winning flips reverse; each reversal still counts against the cap.
+    script = {
+        "10:04": _DOWN,
+        "10:34": {"bar": (100, 100, 90, 90)},
+        "11:04": _UP,
+        "11:34": {"bar": (90, 100, 90, 100)},
+        "12:04": _DOWN,
+        "12:34": {"bar": (100, 100, 90, 90)},
+        "13:04": _UP,
+    }
+    tape = _tape(script, monkeypatch)
+    uncapped = len(_fills(tape, max_trades=50))
+    assert uncapped > 2
+    assert len(_fills(tape, max_trades=1)) == 2
