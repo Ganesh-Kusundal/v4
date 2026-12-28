@@ -22,7 +22,7 @@ from collections import deque
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, time
 from decimal import Decimal
 from typing import Any, Final, Literal, Protocol
 
@@ -66,6 +66,8 @@ from tradex_strategy.core.scanner import ScannerEngine
 from tradex_strategy.core.sizing import DEFAULT_MAX_ORDER_VALUE, PositionSizer, account_sizer
 
 log = logging.getLogger(__name__)
+# NSE cash session, IST. Ticks outside it are ignored by the tick path.
+_SESSION_OPEN, _SESSION_CLOSE = time(9, 15), time(15, 30)
 
 
 class CashSource(Protocol):
@@ -464,6 +466,8 @@ class Pipeline:
         """Fill waiting entries, then check stops and targets, at one tick."""
         inst = quote.instrument.instrument_id
         at = to_ist_naive(stamp)
+        if not _SESSION_OPEN <= at.time() <= _SESSION_CLOSE:
+            return  # a pre-open or post-close print must not fill or stop anything
         if at < self._last_tick_at.get(inst, at):
             return  # a late print must not trigger a stop at a past price
         self._last_tick_at[inst] = at

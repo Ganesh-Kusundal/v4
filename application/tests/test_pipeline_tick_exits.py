@@ -147,6 +147,16 @@ def test_fill_delay_still_counts_bars() -> None:
     assert _fills(pipeline) == [(_at(120), "BUY", 102.0, None)]
 
 
+def test_quotes_outside_the_session_fill_nothing() -> None:
+    # _T0 is 09:30 IST: a 15:36 print waits, and the next day's 09:20 print fills.
+    pipeline = _pipeline(_Once())
+    pipeline.step(_bar(0))
+    pipeline.step(_quote(6 * 3600 + 360, "100"))
+    assert _fills(pipeline) == []
+    pipeline.step(_quote(86400 - 600, "101"))
+    assert _fills(pipeline) == [(_at(86400 - 600), "BUY", 101.0, None)]
+
+
 def test_late_print_does_not_trigger_a_stop() -> None:
     pipeline = _pipeline(_Once())
     for event in (_bar(0), _quote(60, "100"), _quote(59, "90")):
