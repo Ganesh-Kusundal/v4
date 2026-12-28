@@ -473,13 +473,15 @@ class TestScannerEndpoint:
     def test_a_decision_instant_outside_the_recorded_coverage_is_an_error(self):
         """No data for the window is an explicit error, not an empty list.
 
-        2027-01-15 is past the last recorded session (2026-12-09), so
-        the window has nothing in it.  The old behaviour was a 200 with
-        ``"results": []`` — indistinguishable from a real no-match.
+        No session of 2099 can be recorded yet, so the window has nothing
+        in it however far the lake is topped up.  (The instant was
+        2027-01-15 until the lake came within its 30-day window and the
+        test stopped being about an empty one.)  The old behaviour was a
+        200 with ``"results": []`` — indistinguishable from a real no-match.
         """
         resp = _client().post(
             "/api/analytics/scanner/run",
-            json={"id": "momentum_scanner", "as_of": "2027-01-15T15:30:00"},
+            json={"id": "momentum_scanner", "as_of": "2099-01-15T15:30:00"},
         )
         assert resp.status_code != 200
         assert resp.status_code == 422, resp.text
