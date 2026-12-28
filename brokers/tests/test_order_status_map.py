@@ -49,3 +49,16 @@ def test_known_mapping_unchanged() -> None:
     assert map_order_status("PART_TRADED") is OrderStatus.PARTIALLY_FILLED
     assert map_order_status("REJECTED") is OrderStatus.REJECTED
     assert map_order_status("TRIGGER PENDING") is OrderStatus.ACK
+
+
+def test_upstox_raw_status_table() -> None:
+    """Upstox's lowercase raw statuses feed the partial-fill promotion (S6).
+
+    ``_order_from_row`` promotes ACK -> PARTIALLY_FILLED when filled_quantity
+    is positive precisely because ``open`` maps to ACK — pin both halves of
+    that derivation so neither can drift silently.
+    """
+    assert map_order_status("open") is OrderStatus.ACK
+    assert map_order_status("complete") is OrderStatus.FILLED
+    assert map_order_status("rejected") is OrderStatus.REJECTED
+    assert map_order_status("cancelled") is OrderStatus.CANCELLED
