@@ -152,6 +152,13 @@ _DEFAULT_ASK = Price(value=Decimal("100.05"))
 #: and tunable rather than buried in the arithmetic.
 _MARGIN_BUFFER = Decimal("0.05")
 
+#: Statuses that leave the paper book for good.  An order in one of these is
+#: absent from ``_pending_by_instrument``, the per-instrument index the
+#: quote/depth fill scans walk instead of rescanning the whole book (S5).
+_TERMINAL_PAPER_STATUSES = frozenset(
+    {OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED}
+)
+
 #: The clock the session gate reads when the caller injects none.  It is a
 #: module-level name rather than an inline lambda so a test harness can pin
 #: paper's notion of "now" to an in-session moment without monkeypatching the
@@ -259,6 +266,11 @@ class PaperBroker(BaseBroker):
         self._depths: dict[str, Depth] = {}
         self._instruments: dict[str, Instrument] = {}
         self._orders: dict[str, Order] = {}
+        #: instrument key (``str(InstrumentId)``) -> pending (non-terminal)
+        #: order-id strings.  Mirrors ``_orders`` by construction (every write
+        #: goes through ``_store_order``) so the quote/depth fill scans walk
+        #: only this instrument's ids, never the whole book (audit S5).
+        self._pending_by_instrument: dict[str, set[str]] = {}
         self._positions: dict[str, Position] = {}
         self._state_lock = threading.RLock()
         self._cache: TradingCacheProtocol = _PaperCache()
@@ -324,7 +336,7 @@ class PaperBroker(BaseBroker):
         stored = self._orders.get(order_id.value)
         if stored is None or stored.status is OrderStatus.ACK:
             # Not filled — store the ACK order
-            self._orders[order_id.value] = order
+            self._store_order(order)
         return order_id
 
     def _attempt_fill(self, order: Order) -> None:
@@ -364,7 +376,7 @@ class PaperBroker(BaseBroker):
             self._require_connected()
             order = self._get_order(order_id)
             cancelled = order.transition_to(OrderStatus.CANCELLED)
-            self._orders[order_id.value] = cancelled
+            self._store_order(cancelled)
             return cancelled
 
     def modify_order(self, order_id: OrderId, request: OrderRequest) -> Order:
@@ -386,7 +398,7 @@ class PaperBroker(BaseBroker):
                     else order.trigger_price
                 ),
             )
-            self._orders[order_id.value] = modified
+            self._store_order(modified)
             return modified
 
     def get_order(self, order_id: OrderId) -> Order:
@@ -421,6 +433,51 @@ class PaperBroker(BaseBroker):
         if order is None:
             raise KeyError(f"unknown order {order_id.value}")
         return order
+
+    def _store_order(self, order: Order) -> None:
+        """Store ``order`` and mirror its status into the pending index.
+
+        Single choke point for every ``_orders`` write so the index invariant
+        holds by construction: an id leaves :attr:`_pending_by_instrument`
+        exactly when its order reaches a terminal status (FILLED / CANCELLED /
+        REJECTED), and any non-terminal store (submit, re-ack after modify,
+        partial fill) is indexed under the order's instrument.  Without the
+        choke point the two structures would drift apart silently at whichever
+        transition forgot to update the index.
+        """
+        self._orders[order.order_id.value] = order
+        if order.status in _TERMINAL_PAPER_STATUSES:
+            self._unindex_order(order.order_id.value)
+        else:
+            self._index_pending(str(order.instrument.instrument_id), order.order_id.value)
+
+    def _index_pending(self, instrument_key: str, order_id: str) -> None:
+        """Add ``order_id`` to *instrument_key*'s pending set (S5 index)."""
+        self._pending_by_instrument.setdefault(instrument_key, set()).add(order_id)
+
+    def _unindex_order(self, order_id: str) -> None:
+        """Drop ``order_id`` from every instrument's pending set (S5 index)."""
+        for ids in self._pending_by_instrument.values():
+            ids.discard(order_id)
+
+    def _pending_orders_for(self, instrument: Instrument) -> list[Order]:
+        """Resting orders for *instrument*, read from the S5 pending index.
+
+        Replaces the old full-book scans in ``set_depth`` and
+        ``_set_quote_locked`` (which walked every stored order on every quote
+        tick): only this instrument's pending ids are looked up.  The status
+        re-check keeps the scan's exact old filter (ACK / PARTIALLY_FILLED)
+        so a stale id can never be treated as fillable.
+        """
+        orders: list[Order] = []
+        for order_id in self._pending_by_instrument.get(str(instrument.instrument_id), ()):
+            order = self._orders.get(order_id)
+            if order is None or order.status not in (
+                OrderStatus.ACK, OrderStatus.PARTIALLY_FILLED
+            ):
+                continue
+            orders.append(order)
+        return orders
 
     # ------------------------------------------------------------------
     # portfolio
@@ -488,7 +545,7 @@ class PaperBroker(BaseBroker):
             for order in list(self._orders.values()):
                 if order.status in (OrderStatus.PENDING, OrderStatus.ACK):
                     cancelled = order.transition_to(OrderStatus.CANCELLED)
-                    self._orders[order.order_id.value] = cancelled
+                    self._store_order(cancelled)
                     cancelled_count += 1
             # Settle open positions into cash before clearing
             flattened_count = 0
@@ -569,12 +626,9 @@ class PaperBroker(BaseBroker):
             # Try to fill pending orders against the new depth. A partially
             # filled order is still resting liquidity-seeking — retry it too,
             # or the first partial fill would strand the remainder forever.
-            for order in list(self._orders.values()):
-                if (
-                    order.instrument.instrument_id == instrument.instrument_id
-                    and order.status in (OrderStatus.ACK, OrderStatus.PARTIALLY_FILLED)
-                ):
-                    self._attempt_fill(order)
+            # Walks only this instrument's pending index (S5), not the book.
+            for order in self._pending_orders_for(instrument):
+                self._attempt_fill(order)
 
     def _set_quote_locked(
         self,
@@ -600,13 +654,9 @@ class PaperBroker(BaseBroker):
         )
         # Always try to fill pending orders when a new quote is set,
         # including partially filled ones (same resting-remainder rule as
-        # set_depth above).
-        for order in list(self._orders.values()):
-            if (
-                order.instrument.instrument_id == instrument.instrument_id
-                and order.status in (OrderStatus.ACK, OrderStatus.PARTIALLY_FILLED)
-            ):
-                self._attempt_fill(order)
+        # set_depth above). Walks only this instrument's pending index (S5).
+        for order in self._pending_orders_for(instrument):
+            self._attempt_fill(order)
 
     def _synthetic_quote(self, instrument: Instrument) -> Quote:
         """Return a default synthetic quote for an unseeded instrument."""
@@ -952,7 +1002,7 @@ class PaperBroker(BaseBroker):
                 avg_price_traded=Price(value=overall_avg),
                 filled_quantity=order.quantity,
             )
-            self._orders[order.order_id.value] = filled
+            self._store_order(filled)
         else:
             partial = replace(
                 order,
@@ -967,7 +1017,7 @@ class PaperBroker(BaseBroker):
                 avg_price_traded=Price(value=overall_avg),
                 filled_quantity=Quantity(value=already_filled_qty + filled_qty),
             )
-            self._orders[order.order_id.value] = partial
+            self._store_order(partial)
 
     def _fill_order(self, order: Order) -> None:
         if order.status is OrderStatus.PARTIALLY_FILLED:
@@ -992,7 +1042,7 @@ class PaperBroker(BaseBroker):
         except Exception:
             self._cash = cash_before
             raise
-        self._orders[order.order_id.value] = filled
+        self._store_order(filled)
 
     def _apply_fill(self, order: Order) -> None:
         """Update the cash ledger and optionally project the position.
