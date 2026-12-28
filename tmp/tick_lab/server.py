@@ -49,6 +49,9 @@ def picks(day: str) -> list[str]:
     """The momentum_abs 09:45 top-3 for the day, via the v4 selection script (cached)."""
     date.fromisoformat(day)
     p = CACHE / ("scan_%s.json" % day)
+    if day >= date.today().isoformat() and time.strftime("%H:%M") < "09:47":
+        # the rule ranks the 09:15-09:45 move; earlier it would rank, and save, a shorter window
+        raise ValueError("today's picks are made from the 09:45 bar; scan again after 09:47")
     with _scan_lock:
         return json.loads(p.read_text()) if p.exists() else _scan(day, p)
 
@@ -68,6 +71,8 @@ def _scan(day: str, p: Path) -> list[str]:
 def run_sim(symbol: str, day: str, costs: dict, max_trades: int | None = None) -> dict:
     key = (symbol, day, tuple(sorted(costs.items())), max_trades)
     with _lock:
+        if day >= date.today().isoformat():   # still trading: never reuse an earlier, shorter run
+            _sims.pop(key, None)
         if key not in _sims:
             _sims[key] = sim.simulate(symbol, date.fromisoformat(day), stop="none", costs=costs,
                                       max_trades=max_trades)

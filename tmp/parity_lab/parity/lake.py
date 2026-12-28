@@ -30,6 +30,8 @@ def _parquet_files(symbol: str, day: date, back: int = 45) -> list[Path]:
 
 def load_1m(symbol: str, day: date, days: int = 10) -> pd.DataFrame:
     """read_1m behind a pickle cache (one file per symbol-day; delete .cache/*.pkl after changing read_1m)."""
+    if day >= date.today():   # the session is still filling: a saved copy would freeze it
+        return read_1m(symbol, day, days)
     cache = CACHE / ("%s_%s_d%d.pkl" % (symbol, day.isoformat(), days))
     if cache.exists():
         return pd.read_pickle(cache)
