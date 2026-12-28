@@ -380,6 +380,11 @@ class PaperBroker(BaseBroker):
                 target_price=request.target_price,
                 stop_loss_price=request.stop_loss_price,
                 trailing_jump=request.trailing_jump,
+                trigger_price=(
+                    request.trigger_price
+                    if request.trigger_price is not None
+                    else order.trigger_price
+                ),
             )
             self._orders[order_id.value] = modified
             return modified
