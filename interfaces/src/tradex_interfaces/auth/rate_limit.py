@@ -31,7 +31,10 @@ from tradex_domain.constants import (
     RATE_LIMIT_WINDOW as _DEFAULT_WINDOW,
 )
 
-_UNSAFE_METHODS = frozenset({"POST", "PUT", "DELETE", "PATCH"})
+# DELETE is absent on purpose: on the orders router it is a cancel, which only
+# reduces risk, and a cancel refused with a 429 after a busy minute is worse
+# than an unmetered one.
+_UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH"})
 
 
 # ---------------------------------------------------------------------------

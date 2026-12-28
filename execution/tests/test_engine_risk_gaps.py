@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -541,3 +542,23 @@ def test_sell_falls_back_to_limit_without_quote() -> None:
     req = _sell_request(price="100", quantity="10")
     assert rm._incoming_exposure(req) == Decimal("1000")
     assert rm.check(req) is True
+
+
+def test_a_submit_is_in_flight_until_it_reaches_the_oms() -> None:
+    """The venue call is where adoption and a second risk check went blind."""
+    fill = SimulatedFillSource()
+    risk = RiskManager()
+    engine = ExecutionEngine(bus=ReactiveBus(), fill_source=fill, risk_manager=risk)
+    seen: list[tuple[frozenset[str], int]] = []
+    real_submit = fill.submit
+
+    def _spy(request):
+        seen.append((engine.inflight_instruments(), len(risk._explicit_reservations)))
+        return real_submit(request)
+
+    fill.submit = _spy  # type: ignore[method-assign]
+    request = replace(_make_request(), correlation_id=CorrelationId(value="c1"))
+    engine.submit(request)
+    assert seen == [(frozenset({"NSE:TEST"}), 1)]
+    assert engine.inflight_instruments() == frozenset()
+    assert risk._explicit_reservations == {}

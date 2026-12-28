@@ -1334,6 +1334,21 @@ def _finish_boot(
                 master_scheduler.start()
             if day_machine is None and session_close is not None:
                 session_close.start()
+            # Live only: a paper session is also used outside market hours,
+            # and closing its day would refuse every entry made then.
+            if day_machine is not None and str(cfg.mode).lower() == "live":
+                from tradex_runtime.day import DayRollover
+
+                _recon = getattr(session, "_reconciliation_monitor", None)
+                rollover = DayRollover(
+                    day_machine,
+                    before_close=getattr(session_close, "flush_if_due", None),
+                    final_reconcile=getattr(_recon, "poll_once", None),
+                    before_open=getattr(master_scheduler, "refresh_now", None),
+                )
+                # A "before" hook: it must be joined before ``stop_day()``.
+                session.add_stop_hook(rollover.stop, phase="before")
+                rollover.start()
         except BaseException:
             try:
                 session.stop()

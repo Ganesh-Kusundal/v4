@@ -944,6 +944,15 @@ export async function confirmIntradayOrder(token: string): Promise<{
   workspace: IntradayWorkspacePayload;
 }> {
   const wire = await api.confirmDeskProposal(token);
+  // A 202 "uncertain" has no order id: the venue did not answer. Reporting it
+  // as submitted drops the proposal, and a fresh one gets a new idempotency
+  // key, so a second order can go out. Throwing keeps the proposal on screen;
+  // confirming it again reconciles under the same key.
+  if (wireStr(wire.status) === "uncertain" || !wireStr(wire.order_id)) {
+    throw new Error(
+      "The broker did not answer, so the order may or may not be placed. Press Confirm again to check.",
+    );
+  }
   const workspace = await fetchIntradayWorkspace();
   return { orderId: wireStr(wire.order_id), status: wireStr(wire.status), workspace };
 }

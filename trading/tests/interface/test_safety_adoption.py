@@ -815,6 +815,50 @@ def test_seams_adopt_writes_the_book() -> None:
     assert cache.written_ids() == ["NSE:RELIANCE"]
 
 
+def test_seams_do_not_adopt_over_an_order_still_mid_submit() -> None:
+    """An order is cached only after the venue answers: the cache alone cannot
+    see it, and adopting its fill from the venue books the fill twice."""
+
+    class _Engine:
+        def all_orders(self) -> list[Order]:
+            return []
+
+        def inflight_instruments(self) -> frozenset[str]:
+            return frozenset({"NSE:RELIANCE"})
+
+    cache = _Cache([])
+    seams = build_reconciliation_monitor_seams(
+        broker=_Broker([_position(_RELIANCE, Decimal("7"))]),
+        cache=cache,
+        engine=_Engine(),
+    )
+    seams.adopt()
+    assert cache.written_ids() == []
+
+
+def test_seams_reread_the_guard_after_the_venue_answers() -> None:
+    """A submit that starts while the venue read is on the wire is still guarded."""
+    orders: list[Order] = []
+
+    class _Engine:
+        def all_orders(self) -> list[Order]:
+            return list(orders)
+
+    class _SlowBroker(_Broker):
+        def get_positions(self) -> list[Position]:
+            orders.append(_order(_RELIANCE, OrderStatus.ACK))
+            return super().get_positions()
+
+    cache = _Cache([])
+    seams = build_reconciliation_monitor_seams(
+        broker=_SlowBroker([_position(_RELIANCE, Decimal("7"))]),
+        cache=cache,
+        engine=_Engine(),
+    )
+    seams.adopt()
+    assert cache.written_ids() == []
+
+
 def test_seams_reconcile_is_a_noop_without_an_engine() -> None:
     seams = build_reconciliation_monitor_seams(broker=_Broker(), cache=_Cache())
     assert seams.reconcile() == ()

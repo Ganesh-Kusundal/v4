@@ -7,6 +7,7 @@ reactive execution pipeline.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import threading
 import time
@@ -352,6 +353,11 @@ class ExecutionEngine:
         #: mapping never leaks between orders.
         self._cid_for_order: dict[OrderId, CorrelationId] = {}
         self._cid_for_order_lock: threading.Lock = threading.Lock()
+        #: Instruments with a submit between intake and the OMS. The order is
+        #: cached only after the venue answers, so the cache alone cannot tell
+        #: venue-position adoption that a fill is on its way.
+        self._inflight: dict[str, int] = {}
+        self._inflight_lock = threading.Lock()
         # Aliases kept for callers/tests that use the shorter names.
         self._cid_lock = self._cid_for_order_lock
         self._oms_lock = self._cid_for_order_lock
@@ -880,11 +886,32 @@ class ExecutionEngine:
         inherit the previous order's id.
         """
         token = set_correlation_id(trace_id_of(request.correlation_id))
+        instrument = request.instrument
+        inflight_key = str(getattr(instrument, "instrument_id", instrument))
+        with self._inflight_lock:
+            self._inflight[inflight_key] = self._inflight.get(inflight_key, 0) + 1
         try:
             self._log_trace_point("order.submit", request, sync=sync)
             return self._run_pipeline_body(request, sync=sync)
         finally:
+            # By now the order is in the OMS (which owns its exposure and its
+            # unsettled status) or was refused: hand both markers back.
+            with self._inflight_lock:
+                left = self._inflight.get(inflight_key, 1) - 1
+                if left > 0:
+                    self._inflight[inflight_key] = left
+                else:
+                    self._inflight.pop(inflight_key, None)
+            release = getattr(self._risk, "release", None)
+            cid_value = getattr(request.correlation_id, "value", None)
+            if callable(release) and cid_value is not None:
+                release(str(cid_value))
             reset_correlation_id(token)
+
+    def inflight_instruments(self) -> frozenset[str]:
+        """Instrument ids with a submit that has not reached the OMS yet."""
+        with self._inflight_lock:
+            return frozenset(self._inflight)
 
     def _log_trace_point(
         self,
@@ -910,6 +937,19 @@ class ExecutionEngine:
             },
         )
 
+    def _risk_check(self, request: OrderRequest) -> bool:
+        """Check and reserve in one step; plain ``check`` for a risk double."""
+        check = self._risk.check
+        try:
+            params = inspect.signature(check).parameters
+        except (TypeError, ValueError):
+            params = {}
+        if "reserve" in params or any(
+            p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+        ):
+            return check(request, reserve=True)
+        return check(request)
+
     def _evaluate_risk(
         self,
         *,
@@ -929,7 +969,7 @@ class ExecutionEngine:
             # stranded as ``reserved`` and every retry of it answers
             # ``idempotency_in_flight`` for the life of the process.
             try:
-                risk_approved = bool(self._risk.check(request))
+                risk_approved = bool(self._risk_check(request))
             except BaseException:
                 self._release_reservation(reserved_cid)
                 raise

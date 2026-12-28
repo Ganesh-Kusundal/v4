@@ -243,7 +243,7 @@ async def get_order(
 ) -> OrderResponse:
     try:
         oid = order_id if isinstance(order_id, OrderId) else OrderId(value=str(order_id))
-        order = lookup_order(session.engine, session.broker, oid)
+        order = await asyncio.to_thread(lookup_order, session.engine, session.broker, oid)
         return OrderResponse(order_id=str(order.order_id), status=chart_order_status(order.status))
     except Exception as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
@@ -304,7 +304,9 @@ async def place_order(
         order_request = await _paper_priced(
             session, build_order_request(payload, correlation_id)
         )
-        receipt = app_submit_order(session.engine, order_request)
+        # Venue calls are synchronous and can block for seconds: keep them
+        # off the event loop so /api/stream and other routes stay live.
+        receipt = await asyncio.to_thread(app_submit_order, session.engine, order_request)
         return _map_receipt(receipt)
     except HTTPException:
         raise
@@ -353,7 +355,9 @@ async def place_bracket_order(
         order_request = await _paper_priced(
             session, app_build_bracket_request(payload, correlation_id)
         )
-        receipt = app_submit_bracket_order(session.engine, broker, order_request)
+        receipt = await asyncio.to_thread(
+            app_submit_bracket_order, session.engine, broker, order_request
+        )
         return _map_receipt(receipt)
     except BrokerCapabilityError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -391,7 +395,9 @@ async def modify_order(
 
         symbol = payload.get("symbol")
         if symbol is not None:
-            instrument = _resolve_modify_instrument(session.broker, symbol)
+            instrument = await asyncio.to_thread(
+                _resolve_modify_instrument, session.broker, symbol
+            )
         else:
             instrument = existing.instrument
 
@@ -399,7 +405,7 @@ async def modify_order(
             order_request = build_modify_request(existing, payload, instrument, correlation_id)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        order = app_modify_order(session.engine, oid, order_request)
+        order = await asyncio.to_thread(app_modify_order, session.engine, oid, order_request)
         return OrderResponse(order_id=str(order.order_id), status=chart_order_status(order.status))
     except HTTPException:
         raise
@@ -434,7 +440,7 @@ async def cancel_order(
         raise HTTPException(status_code=400, detail=NO_SESSION_BOUND)
     try:
         oid = order_id if isinstance(order_id, OrderId) else OrderId(value=str(order_id))
-        order = app_cancel_order(session.engine, oid, correlation_id)
+        order = await asyncio.to_thread(app_cancel_order, session.engine, oid, correlation_id)
         return OrderResponse(order_id=str(order.order_id), status=chart_order_status(order.status))
     except HTTPException:
         raise

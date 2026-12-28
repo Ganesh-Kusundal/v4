@@ -12,13 +12,15 @@ state meets an order, and cancels and risk-reducing orders pass in every state.
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable, Mapping, Sequence
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from typing import Protocol, runtime_checkable
 
 from tradex_domain.day import TradingDay
 from tradex_domain.enums import DayState
 from tradex_domain.events import DayAdvanced, DayTransitionBlocked
+from tradex_domain.market_calendar import IST, MARKET_CLOSE, MARKET_OPEN, is_trading_day
 from tradex_domain.ports import Clock, JournalPort
 
 log = logging.getLogger(__name__)
@@ -180,8 +182,116 @@ class TradingDayMachine:
         return None
 
 
+class DayRollover:
+    """Walk the machine through the close and into the next trading day.
+
+    Without it nothing ever advances past OPEN, so a process that stays up
+    keeps admitting entries after the close and stamps later days with the
+    boot date. Not a machine task: CLOSING stops those, and this must outlive
+    the close to reopen the day.
+
+    Each step is retried on the next poll if it raises, and the walk resumes
+    from whatever state the machine is in. The hooks cover what CLOSING takes
+    away: *before_close* flushes the last bar before its poller is stopped,
+    *final_reconcile* is the one reconciliation RECONCILED claims, and
+    *before_open* refreshes the instrument master, whose own daemon waits a
+    full interval after a restart.
+    """
+
+    # shortcut: fixed cash-session hours; SPECIAL_SESSIONS is empty today.
+    # Read the session's own bounds here when the first special session lands.
+    def __init__(
+        self,
+        machine: TradingDayMachine,
+        *,
+        before_close: Callable[[], object] | None = None,
+        final_reconcile: Callable[[], object] | None = None,
+        before_open: Callable[[], object] | None = None,
+        open_at: time = MARKET_OPEN,
+        close_at: time = MARKET_CLOSE,
+        pre_open_lead: timedelta = timedelta(minutes=15),
+        trading_day: Callable[[date], bool] = is_trading_day,
+        poll_seconds: float = 30.0,
+    ) -> None:
+        self._machine = machine
+        self._before_close = before_close
+        self._final_reconcile = final_reconcile
+        self._before_open = before_open
+        self._open = open_at
+        self._close = close_at
+        self._lead = pre_open_lead
+        self._trading_day = trading_day
+        self._poll = float(poll_seconds)
+        self._tried_open: date | None = None
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def roll_if_due(self) -> None:
+        """One step of the walk. Public so it can be driven without a thread."""
+        m = self._machine
+        now = m._clock.now()
+        if now.tzinfo is not None:
+            now = now.astimezone(IST)
+        today, clock_time = now.date(), now.time()
+
+        if m.state is S.OPEN and (
+            today > m.day.session_date
+            or clock_time >= self._close
+            or not self._trading_day(today)  # booted on a weekend or holiday
+        ):
+            if self._before_close is not None:
+                self._before_close()
+            m.advance(S.CLOSING, reason="session close")
+        if m.state is S.CLOSING:
+            m.advance(S.CLOSED)
+        if m.state is S.CLOSED:
+            if self._final_reconcile is not None:
+                self._final_reconcile()
+            m.advance(S.RECONCILED)
+
+        if not self._trading_day(today) or clock_time >= self._close:
+            return
+        pre_open = (datetime.combine(today, self._open) - self._lead).time()
+        if m.state is S.RECONCILED and today > m.day.session_date and clock_time >= pre_open:
+            m.advance(S.PRE_OPEN, session_date=today)
+            if self._before_open is not None:
+                self._before_open()
+        if (
+            m.state is S.PRE_OPEN
+            and m.day.session_date == today
+            and clock_time >= self._open
+            and self._tried_open != today
+            and not self._stop.is_set()
+        ):
+            # One attempt a day: a blocked open journals its refusal, and a
+            # retry every poll would fill the journal with the same line.
+            self._tried_open = today
+            m.begin_day()
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="day-rollover", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        thread, self._thread = self._thread, None
+        if thread is not None:
+            thread.join(timeout=10.0)
+
+    def _run(self) -> None:
+        while not self._stop.wait(self._poll):
+            try:
+                self.roll_if_due()
+            except Exception:  # retried next poll, from the state it reached
+                log.warning("day rollover step failed", exc_info=True)
+
+
 __all__ = [
     "LEGAL_EDGES",
+    "DayRollover",
     "DayTask",
     "DayTransitionBlockedError",
     "TradingDayMachine",

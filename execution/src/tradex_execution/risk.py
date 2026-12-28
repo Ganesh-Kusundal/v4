@@ -351,6 +351,12 @@ class RiskManager:
                 log.warning("risk order snapshot failed: %s", exc)
                 orders = []
             for order in orders:
+                # An order in the OMS owns its exposure in any status: a
+                # filled one is in the position book, so its explicit
+                # reservation must stop counting too.
+                key = self._reservation_key(order)
+                if key is not None:
+                    seen_keys.add(key)
                 status = getattr(order, "status", None)
                 if status not in self._RESERVING_STATUSES:
                     continue
@@ -358,11 +364,11 @@ class RiskManager:
                 if exclude_order_id is not None and oid is not None \
                         and str(oid) == str(exclude_order_id):
                     continue
-                key = self._reservation_key(order)
-                if key is not None:
-                    seen_keys.add(key)
-                    if exclude_correlation_id is not None and key == exclude_correlation_id:
-                        continue
+                if (
+                    key is not None and exclude_correlation_id is not None
+                    and key == exclude_correlation_id
+                ):
+                    continue
                 residual = self._residual(order)
                 if residual <= 0:
                     continue
@@ -737,9 +743,15 @@ class RiskManager:
 
     def check(
         self, request: OrderRequest, now: datetime | None = None,
-        *, exclude_order_id: str | None = None,
+        *, exclude_order_id: str | None = None, reserve: bool = False,
     ) -> bool:
         """Return True if the order passes risk checks, False to reject.
+
+        ``reserve=True`` records the approved request as a pending-exposure
+        reservation under the same lock as the verdict. An order reaches the
+        OMS only after the venue answers, so without it two orders checked at
+        once both pass against the same cash and exposure. The caller must
+        :meth:`release` the key once the order is in the OMS or refused.
 
         Parameters
         ----------
@@ -980,6 +992,10 @@ class RiskManager:
 
             # C3: emit exposure/pnl gauges after every approved decision.
             self._emit_gauges(now)
+            if reserve:
+                key = self._reservation_key(request)
+                if key is not None:
+                    self._explicit_reservations[key] = request
             return True
 
     def _deny(

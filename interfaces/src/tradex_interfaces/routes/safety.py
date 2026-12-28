@@ -11,6 +11,7 @@ never arms live orders.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Literal
 
@@ -157,9 +158,11 @@ async def safety_kill_switch(
     engine = _require_engine(session)
     failures: Any = None
     if body.action == "trip":
-        failures = _run_command(engine, ("trip",), body.reason)
+        # A trip cancels every open order at the venue, one call each: off
+        # the event loop, or the UI goes blind exactly when it is needed.
+        failures = await asyncio.to_thread(_run_command, engine, ("trip",), body.reason)
     else:
-        _run_command(engine, ("reset",))
+        await asyncio.to_thread(_run_command, engine, ("reset",))
     payload = _status_payload(session)
     payload["action"] = body.action
     if isinstance(failures, list):
@@ -189,9 +192,9 @@ async def safety_live_orders(
                     "arming live orders"
                 ),
             )
-        _run_command(engine, ("arm_live",))
+        await asyncio.to_thread(_run_command, engine, ("arm_live",))
     else:
-        _run_command(engine, ("disarm_live",))
+        await asyncio.to_thread(_run_command, engine, ("disarm_live",))
     payload = _status_payload(session)
     payload["action"] = body.action
     return SafetyLiveOrdersResponse.model_validate(payload)

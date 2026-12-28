@@ -165,6 +165,11 @@ class TestRateLimitMoneyDep:
         req = self._fake_request(method="HEAD", max_requests=0)
         rate_limit_money(req)
 
+    def test_cancel_is_never_rate_limited(self) -> None:
+        """A cancel only reduces risk: it must pass with the budget spent."""
+        req = self._fake_request(method="DELETE", max_requests=0)
+        rate_limit_money(req)  # must not raise
+
     def test_no_limiter_on_state_passes_through(self) -> None:
         """No rate_limiter on app.state → open (dev/paper mode)."""
         req = self._fake_request(method="POST", has_limiter=False)

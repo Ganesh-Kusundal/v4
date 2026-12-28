@@ -15,6 +15,7 @@ modify, unknown) require no risk-side hook.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal
 
 from tradex_domain.enums import OrderSide, OrderStatus, OrderType, TimeInForce
@@ -318,3 +319,24 @@ def test_i3_unmarkable_reservation_allows_reduction() -> None:
     rm.bind_cash_provider(lambda: Decimal("100000"))
     rm.fail_closed_cash = True
     assert rm.check(_request("5", side=OrderSide.SELL)) is True
+
+
+def test_an_approved_order_reserves_before_it_reaches_the_oms() -> None:
+    """Two orders checked at once must not both pass against the same cap."""
+    orders: list[Order] = []
+    rm = _manager(orders)
+    assert rm.check(_request("10", correlation_id="a"), reserve=True) is True
+    # "a" is at the venue and not in the OMS yet: its 1,000 still counts.
+    assert rm.check(_request("10", correlation_id="b"), reserve=True) is False
+    rm.release("a")
+    assert rm.check(_request("10", correlation_id="b"), reserve=True) is True
+
+
+def test_a_filled_order_stops_its_explicit_reservation() -> None:
+    """Once the order is in the OMS the position book owns the exposure."""
+    orders: list[Order] = []
+    rm = _manager(orders, gross="2500")
+    assert rm.check(_request("10", correlation_id="a"), reserve=True) is True
+    filled = _order("o1", "10", status=OrderStatus.FILLED, filled="10")
+    orders.append(replace(filled, correlation_id=_cid("a")))
+    assert rm.reserved_exposure() == Decimal("0")

@@ -733,3 +733,43 @@ def test_maybe_exit_refuses_exit_against_opposite_net_account_position() -> None
         assert protective_exits == []
     finally:
         pipe.close()
+
+
+def test_a_failed_exit_submit_leaves_the_stop_armed_and_ids_do_not_repeat() -> None:
+    """A submit that raises must not strand the lot as "exiting" forever, and
+    the exit id must not be the bare counter a restarted process repeats."""
+    from tradex_domain.correlation_id import mint_correlation_id
+
+    clock = SimClock(T1)
+    pipe = _build_test_pipeline(SimulatedFillSource(clock=clock), clock=clock)
+    try:
+        pipe.engine.submit(
+            OrderRequest(
+                instrument=INST, side=OrderSide.BUY, order_type=OrderType.MARKET,
+                quantity=_q("5"), price=_p("100"), stop_loss_price=_p("95"),
+                target_price=_p("115"), strategy_id="s", reference_timestamp=T1,
+            )
+        )
+        real_submit = pipe.engine.submit
+
+        failed: list[int] = []
+
+        def _boom(_request):
+            failed.append(1)
+            raise RuntimeError("journal down")
+
+        pipe.engine.submit = _boom  # type: ignore[method-assign]
+        try:
+            pipe.step(_candle(T2, 100, 101, 94, 96))
+        except RuntimeError:
+            pass
+        pipe.engine.submit = real_submit  # type: ignore[method-assign]
+
+        assert failed, "the exit submit was never attempted on the failing bar"
+        pipe.step(_candle(T3, 96, 97, 93, 94))
+        exits = [o for o in pipe.cache.all_orders() if o.tag == ProtectiveExitModel.EXIT_TAG]
+        assert len(exits) == 1
+        counter_only = {mint_correlation_id("backtest-protect", n) for n in (1, 2)}
+        assert exits[0].correlation_id.value not in counter_only
+    finally:
+        pipe.close()

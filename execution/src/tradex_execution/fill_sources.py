@@ -1352,7 +1352,15 @@ class ProtectiveExitModel:
             # must exist first or there is nothing to settle against.
             self._protective_seq += 1
             correlation_id = CorrelationId(
-                value=mint_correlation_id("backtest-protect", self._protective_seq),
+                # The counter restarts at 0 every boot while the idempotency
+                # store outlives the process, so the counter alone repeats an
+                # id from the last run and the exit is answered as a replay.
+                # Instrument and bar time keep it unique and still
+                # deterministic for a backtest.
+                value=mint_correlation_id(
+                    "backtest-protect",
+                    f"{self._protective_seq}:{inst_id}:{candle.timestamp.isoformat()}",
+                ),
             )
             pending_key = self._pending_key(correlation_id) or ""
             self._pending[pending_key] = {
@@ -1388,7 +1396,13 @@ class ProtectiveExitModel:
                 ),
             )
             # Straight to the engine (AC-22) — the bus is not an order door.
-            receipt = self._engine.submit(request)
+            try:
+                receipt = self._engine.submit(request)
+            except BaseException:
+                # A record left behind marks the lot as exiting forever, and
+                # its stop and target never fire again.
+                self._pending.pop(pending_key, None)
+                raise
             rec = self._pending.get(pending_key)
             if rec is not None:
                 rec["order_id"] = str(receipt.order_id.value)

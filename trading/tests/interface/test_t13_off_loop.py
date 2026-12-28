@@ -233,3 +233,57 @@ def test_ensure_loaded_does_not_wait_for_slow_lake_read(monkeypatch) -> None:
     while time.monotonic() < deadline and tails.stats()["loads"] < 1:
         time.sleep(0.01)
     assert tails.stats()["loads"] == 1
+
+
+@pytest.mark.parametrize(
+    ("engine_method", "method", "path", "body"),
+    [
+        (
+            "submit",
+            "POST",
+            "/api/orders",
+            {
+                "exchange": "NSE", "symbol": "RELIANCE", "side": "BUY",
+                "quantity": "1", "order_type": "LIMIT", "price": "105",
+            },
+        ),
+        ("cancel", "DELETE", "/api/orders/no-such-order", None),
+        ("trip", "POST", "/api/safety/kill-switch", {"action": "trip", "reason": "t"}),
+    ],
+)
+def test_engine_venue_calls_leave_event_loop_free(
+    tmp_path, engine_method, method, path, body
+) -> None:
+    """Submit, cancel and a kill-switch trip reach the venue: never on the loop."""
+    session = _paper_session(tmp_path)
+    try:
+        beat = _Heartbeat()
+        real = getattr(session.engine, engine_method)
+
+        def _slow(*args, **kwargs):
+            beat.park()
+            return real(*args, **kwargs)
+
+        setattr(session.engine, engine_method, _slow)
+        session.broker.reference_price = lambda _inst: (Decimal("101"), datetime.now(UTC))
+
+        async def scenario():
+            transport = httpx.ASGITransport(app=create_app(session=session))
+            task = asyncio.create_task(beat.run())
+            try:
+                async with httpx.AsyncClient(
+                    transport=transport, base_url="http://testserver"
+                ) as client:
+                    return await client.request(
+                        method, path, json=body, headers={"Idempotency-Key": "t13-venue"}
+                    )
+            finally:
+                beat.entered.set()
+                await task
+
+        response = asyncio.run(scenario())
+    finally:
+        session.stop()
+
+    assert beat.observed, f"engine.{engine_method} was never called: {response.text}"
+    assert beat.observed[0] > 0, f"{method} {path} ran engine.{engine_method} on the event loop"

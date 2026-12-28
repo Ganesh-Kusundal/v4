@@ -535,7 +535,9 @@ def build_reconciliation_monitor_seams(
         if not callable(orders):
             return frozenset()
         try:
-            return unsettled_local_instruments(list(orders()))
+            inflight = getattr(engine, "inflight_instruments", None)
+            mid_submit = inflight() if callable(inflight) else frozenset()
+            return unsettled_local_instruments(list(orders())) | frozenset(mid_submit)
         except Exception:  # noqa: BLE001 - unknown is not "nothing in flight"
             log.warning("could not read orders for unsettled adoption guard")
             return None
@@ -668,6 +670,10 @@ def build_reconciliation_monitor_seams(
         # replayed for the second seam, so the two cannot disagree about what
         # the venue said and the request rate does not double.
         read = _shared_read()
+        # Read the guard again now the venue has answered: an order submitted
+        # while that read was on the wire is in the snapshot's blind spot, and
+        # the guard taken before the read cannot know about it.
+        unsettled = unsettled | (_unsettled() or frozenset())
         local_positions = _local()
         adopt_kwargs: dict[str, Any] = dict(
             broker=broker,

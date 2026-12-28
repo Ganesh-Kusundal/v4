@@ -6,12 +6,14 @@ vi.mock("../api", () => ({
     putDeskState: vi.fn(),
     importDeskCandidates: vi.fn(),
     refreshDeskCandidates: vi.fn(),
+    confirmDeskProposal: vi.fn(),
   },
 }));
 
 import { api } from "../api";
 import { ApiError } from "../client";
 import {
+  confirmIntradayOrder,
   fetchIntradayWorkspace,
   importIndianCandidateFromMarket,
   refreshIndianCandidates,
@@ -182,5 +184,16 @@ describe("intraday workspace over the server desk", () => {
     vi.mocked(api.refreshDeskCandidates).mockResolvedValue(WIRE);
     await refreshIndianCandidates(["A"]);
     expect(vi.mocked(api.refreshDeskCandidates)).toHaveBeenCalledWith({ ids: ["A"] });
+  });
+
+  it("does not report an uncertain confirm as a submitted order", async () => {
+    vi.mocked(api.confirmDeskProposal).mockResolvedValue({ proposal_id: "p1", status: "uncertain" });
+    await expect(confirmIntradayOrder("p1")).rejects.toThrow(/may or may not be placed/);
+  });
+
+  it("returns the order id of a confirmed order", async () => {
+    vi.mocked(api.confirmDeskProposal).mockResolvedValue({ order_id: "o1", status: "OPEN" });
+    vi.mocked(api.getDeskState).mockResolvedValue(WIRE);
+    expect((await confirmIntradayOrder("p1")).orderId).toBe("o1");
   });
 });
