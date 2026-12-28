@@ -178,7 +178,7 @@ def scan_screener(
         confirmation (OBV > SMA20 & rising) — validated +0.88%/signal
         mean vs +0.30% without, P(top10) 15% vs 11% at 0.5 sig/day.
     """
-    as_of = canonical_timestamp(as_of)
+    as_of = canonical_timestamp(as_of, end_inclusive=False)
     day = as_of.split(" ")[0]
     # RS through yesterday close only — midnight boundary avoids
     # leaking even the 09:15 bar of the signal day.
@@ -352,8 +352,11 @@ ORDER BY l.v30x DESC
 
 def breadth(as_of: str, *, dma: int = 20, timeframe: str = "1d") -> ScanQuery:
     """Market breadth per day: % of symbols closing above their N-bar DMA."""
-    as_of = canonical_timestamp(as_of)
-    bars = resample_sql(timeframe, start="1900-01-01", end=as_of)
+    as_of = canonical_timestamp(as_of, end_inclusive=False)
+    # as_of is a point-in-time ceiling: a date-only value stays midnight of
+    # that day (never see bars after it), so it must not inherit resample's
+    # whole-day-inclusive end (M6).
+    bars = resample_sql(timeframe, start="1900-01-01", end=as_of, end_inclusive=False)
     sql = f"""
 WITH bars AS (
 {bars}
