@@ -257,12 +257,6 @@ async def _lifespan(app: FastAPI):  # noqa: ANN201 - Starlette lifespan signatur
     finally:
         if syncer is not None:
             syncer.stop()
-        ticklab_paper = getattr(app.state, "ticklab_paper", None)
-        if ticklab_paper is not None:
-            try:
-                ticklab_paper.stop()
-            except Exception:  # noqa: BLE001 - teardown must not mask shutdown
-                log.error("tick lab paper teardown failed", exc_info=True)
         # Compat-router teardown (W3B T10): shut its executors; the broker
         # session itself is stopped by _stop_bound_session below.
         for _name in ("depth_subscription", "quote_book_subscription"):
@@ -286,6 +280,13 @@ async def _lifespan(app: FastAPI):  # noqa: ANN201 - Starlette lifespan signatur
             except Exception:  # noqa: BLE001 - teardown must not mask shutdown
                 pass
         _stop_bound_session(getattr(app.state, "session", None))
+        # Last: it can wait for its thread, and the live session must not wait on that.
+        ticklab_paper = getattr(app.state, "ticklab_paper", None)
+        if ticklab_paper is not None:
+            try:
+                ticklab_paper.stop()
+            except Exception:  # noqa: BLE001 - teardown must not mask shutdown
+                log.error("tick lab paper teardown failed", exc_info=True)
 
 
 def _request_correlation_id(request: Request) -> str:
