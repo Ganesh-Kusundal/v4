@@ -1,4 +1,4 @@
-import { Activity, BarChart3, BookOpen, Bot, CandlestickChart, FileText, FlaskConical, LayoutDashboard, PanelsTopLeft, Settings, SlidersHorizontal, Target, WalletCards, type LucideIcon } from "lucide-react";
+import { Activity, BarChart3, BookOpen, Bot, CandlestickChart, FileText, FlaskConical, Layers, LayoutDashboard, PanelsTopLeft, Settings, SlidersHorizontal, Target, WalletCards, type LucideIcon } from "lucide-react";
 
 export type NavigationItemId =
   | "workspace"
@@ -10,6 +10,7 @@ export type NavigationItemId =
   | "intradayEdge"
   | "backtestingLab"
   | "tickLab"
+  | "orderFlow"
   | "optionsLab"
   | "correlation"
   | "runtime"
@@ -45,6 +46,7 @@ export const NAVIGATION_GROUPS: readonly NavigationGroupDef[] = [
       { id: "intradayEdge", to: "/intraday-edge", icon: Target },
       { id: "backtestingLab", to: "/backtesting-lab", icon: SlidersHorizontal },
       { id: "tickLab", to: "/tick-lab", icon: FlaskConical },
+      { id: "orderFlow", to: "/order-flow", icon: Layers },
       { id: "optionsLab", to: "/options", icon: CandlestickChart },
       { id: "correlation", to: "/correlation", icon: BarChart3 },
     ],

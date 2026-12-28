@@ -246,3 +246,12 @@ export function abbreviateNum(v: number): string {
 }
 
 export { pctToFraction, fractionToPct } from "./pct";
+
+const IST_CLOCK = new Intl.DateTimeFormat("en-IN", {
+  timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+});
+
+/** True UTC epoch seconds as an IST clock, "HH:MM:SS". */
+export function formatIstClock(sec: number): string {
+  return IST_CLOCK.format(sec * 1000);
+}
