@@ -89,3 +89,34 @@ def test_a_failed_flush_is_retried_rather_than_skipped_for_the_day() -> None:
     assert closer.flush_if_due() is True
     assert len(calls) == 2
     assert closer.flush_if_due() is False
+
+
+class _PortClock:
+    """A ``Clock``-shaped fake: ``now()`` is what the ``clock=`` port reads."""
+
+    def __init__(self, at: datetime) -> None:
+        self.at = at
+
+    def now(self) -> datetime:
+        return self.at
+
+    def advance_to(self, at: datetime) -> None:
+        self.at = at
+
+
+def test_pinned_session_clock_drives_flush_decision() -> None:
+    """The injected clock — not the wall — decides when the close is due (M3)."""
+    # Session clock pinned at 09:00 on 2026-07-15; real wall time is evening.
+    pinned = _PortClock(datetime(2026, 7, 15, 9, 0, tzinfo=IST))
+    flushed: list[bool] = []
+    closer = SessionCloseFlush(lambda: flushed.append(True), clock=pinned)
+
+    # Wall time 20:00 IST same day: the old default (datetime.now(IST)) would
+    # flush immediately. The session clock says 09:00 — not due.
+    assert closer.flush_if_due() is False
+    assert flushed == []
+
+    # Advance the session clock past the close: exactly one flush.
+    pinned.advance_to(datetime(2026, 7, 15, 15, 31, tzinfo=IST))
+    assert closer.flush_if_due() is True
+    assert closer.flush_if_due() is False
