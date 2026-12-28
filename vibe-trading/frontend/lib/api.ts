@@ -1414,6 +1414,11 @@ export const api = {
 
   runTickLab: (body: S["TickLabRunRequest"]) => postJson<S["TickLabRunResponse"]>("/api/ticklab/run", body),
 
+  /* Tick Lab paper session: today's picks traded on live quotes with paper fills. */
+  getTickLabPaper: () => getJson<S["TickLabPaperState"]>("/api/ticklab/paper"),
+  startTickLabPaper: (body: S["TickLabPaperStartRequest"]) => postJson<S["TickLabPaperState"]>("/api/ticklab/paper/start", body),
+  stopTickLabPaper: () => postJson<S["TickLabPaperState"]>("/api/ticklab/paper/stop", {}),
+
   /* Backtesting Lab: the strategies a research run accepts, each with its params and server defaults. */
   getBacktestStrategies: async (): Promise<BacktestStrategy[]> => {
     const wire = await getJson<S["StrategiesResponse"]>("/api/analytics/strategies");

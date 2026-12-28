@@ -7937,6 +7937,213 @@
         "title": "TickLabMinute",
         "type": "object"
       },
+      "TickLabPaperHealth": {
+        "additionalProperties": false,
+        "description": "What the feed did not deliver since live trading began, over all picks.\n\nA minute without a trade counts as missed too. ``last_quote_age_s`` is the\nlongest silence of any pick, null before the first quote; ``stale`` means it is\nover 120 s. ``dropped_quotes`` arrived but were discarded: trading fell behind.",
+        "properties": {
+          "dropped_quotes": {
+            "title": "Dropped Quotes",
+            "type": "integer"
+          },
+          "last_quote_age_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Quote Age S"
+          },
+          "missed_by_symbol": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Missed By Symbol",
+            "type": "object"
+          },
+          "missed_minutes": {
+            "title": "Missed Minutes",
+            "type": "integer"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "missed_minutes",
+          "missed_by_symbol",
+          "last_quote_age_s",
+          "stale",
+          "dropped_quotes"
+        ],
+        "title": "TickLabPaperHealth",
+        "type": "object"
+      },
+      "TickLabPaperStartRequest": {
+        "additionalProperties": false,
+        "description": "``POST /api/ticklab/paper/start`` body; stocks are always picked at 09:45.",
+        "properties": {
+          "capital": {
+            "default": 1000000,
+            "maximum": 1000000000.0,
+            "minimum": 1000.0,
+            "title": "Capital",
+            "type": "integer"
+          },
+          "entry_start": {
+            "anyOf": [
+              {
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Start"
+          },
+          "flip": {
+            "default": false,
+            "title": "Flip",
+            "type": "boolean"
+          },
+          "max_trades": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Trades"
+          },
+          "slippage_bps": {
+            "default": 5.0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Slippage Bps",
+            "type": "number"
+          },
+          "stop_pct": {
+            "anyOf": [
+              {
+                "maximum": 20.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Pct"
+          },
+          "target_pct": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Pct"
+          },
+          "tick_exits": {
+            "title": "Tick Exits",
+            "type": "boolean"
+          },
+          "top_k": {
+            "default": 3,
+            "maximum": 15.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "type": "integer"
+          }
+        },
+        "title": "TickLabPaperStartRequest",
+        "type": "object"
+      },
+      "TickLabPaperState": {
+        "additionalProperties": false,
+        "description": "The paper session on live quotes, kept in memory: a server restart loses it.\n\n``run`` appears once the stocks are picked and warmed up, and grows with the\nday; a position still held is its pick's last fill, marked ``open``. A session\nstarted late begins flat from the current minute. ``started_at`` is in the\nchart's epoch seconds, as in ``run``. ``health`` appears with trading.",
+        "properties": {
+          "health": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TickLabPaperHealth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "params": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TickLabPaperStartRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TickLabRunResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "idle",
+              "waiting_for_scan",
+              "waiting_for_bars",
+              "running",
+              "finished",
+              "stopped",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "message",
+          "started_at",
+          "params",
+          "run"
+        ],
+        "title": "TickLabPaperState",
+        "type": "object"
+      },
       "TickLabPick": {
         "additionalProperties": false,
         "description": "One picked stock: why it was picked and what it did.",
@@ -13832,6 +14039,92 @@
           }
         },
         "summary": "Ticklab Days",
+        "tags": [
+          "ticklab"
+        ]
+      }
+    },
+    "/api/ticklab/paper": {
+      "get": {
+        "description": "The paper session's state; ``idle`` until one is started.",
+        "operationId": "ticklab_paper_api_ticklab_paper_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TickLabPaperState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Ticklab Paper",
+        "tags": [
+          "ticklab"
+        ]
+      }
+    },
+    "/api/ticklab/paper/start": {
+      "post": {
+        "description": "Trade today's picks on live quotes and simulated fills; no order leaves the server.",
+        "operationId": "ticklab_paper_start_api_ticklab_paper_start_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TickLabPaperStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TickLabPaperState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ticklab Paper Start",
+        "tags": [
+          "ticklab"
+        ]
+      }
+    },
+    "/api/ticklab/paper/stop": {
+      "post": {
+        "description": "Stop the paper session, if any; its last state stays readable.",
+        "operationId": "ticklab_paper_stop_api_ticklab_paper_stop_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TickLabPaperState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Ticklab Paper Stop",
         "tags": [
           "ticklab"
         ]

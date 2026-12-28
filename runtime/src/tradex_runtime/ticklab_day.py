@@ -8,15 +8,22 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from tradex_application.backtest_runs import BacktestTape
-from tradex_application.pipeline import ExecutionKnobs, Guards, ListEventSource, build_pipeline
+from tradex_application.pipeline import (
+    ExecutionKnobs,
+    Guards,
+    ListEventSource,
+    Pipeline,
+    build_pipeline,
+)
 from tradex_domain import OrderSide, Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.plan import PlanSpec
 from tradex_domain.risk_budget import UNBOUNDED, RiskLimits
-from tradex_domain.selector import SelectorSpec, rank_intraday_candidates
+from tradex_domain.selector import IntradayCandidate, SelectorSpec, rank_intraday_candidates
 from tradex_domain.strategy import StrategySpec
 from tradex_domain.value_objects import Money, Price, Quantity
 from tradex_execution.fees import FeeCalculator
@@ -74,12 +81,7 @@ def run_day(
     fill, ``open`` before 15:14 and ``eod_exit`` after.
     Times are naive IST, as stored.
     """
-    if entry_start is not None and entry_start < scan_time:
-        raise DayRunRefusedError(
-            "entry_start must not be before scan_time: the picks are not known yet"
-        )
-    # A scan later than the usual first entry moves the first entry with it.
-    first_entry = entry_start or max(_DEFAULT_ENTRY_START, scan_time)
+    first_entry = first_entry_time(entry_start, scan_time)
     if until is not None and until < first_entry:
         raise DayRunRefusedError(f"until must not be before the first entry at {first_entry}")
     root = datalake_root()
@@ -87,26 +89,16 @@ def run_day(
     if day not in days:
         raise DayRunRefusedError(f"the lake has no bars for {day}")
 
-    spec = SelectorSpec(
-        scan_time=scan_time, rank_by="abs_morn_x_or", top_k=top_k, direction="both",
-        min_price=Decimal(0), above_sma_days=None, rel_vol_min=None,
-    )
-    candidates = load_intraday_candidates(root, spec, day, day).get(day, [])
-    by_symbol = {c.symbol: c for c in candidates}
-    symbols = rank_intraday_candidates(candidates, spec, day=day).picks
-
-    per_stock = Decimal(capital) / top_k
-    slippage = PercentageSlippageModel(Decimal(str(slippage_bps)) / 10_000)
-    at = days.index(day)
-    bars = _load_bars(symbols, days[max(0, at - WARMUP_DAYS)], day, until)
+    by_symbol, symbols = select_picks(root, day, scan_time, top_k)
+    bars = load_bars(symbols, warmup_start(days, day), day, until)
     records = (
         _run(
             bars,
             day,
             capital,
-            slippage,
+            slippage_bps,
             tick_exits,
-            capital_per_stock=per_stock,
+            capital_per_stock=Decimal(capital) / top_k,
             entry_start=first_entry,
             max_trades=max_trades,
             flip=flip,
@@ -116,7 +108,58 @@ def run_day(
         if symbols
         else []
     )
+    return summarise(
+        day, by_symbol, symbols, bars, records, top_k=top_k, scan_time=scan_time,
+        entry_start=first_entry, capital=capital, slippage_bps=slippage_bps,
+    )
 
+
+def first_entry_time(entry_start: str | None, scan_time: str) -> str:
+    """The first entry minute; a scan later than the usual one moves it along."""
+    if entry_start is not None and entry_start < scan_time:
+        raise DayRunRefusedError(
+            "entry_start must not be before scan_time: the picks are not known yet"
+        )
+    return entry_start or max(_DEFAULT_ENTRY_START, scan_time)
+
+
+def warmup_start(days: list[date], day: date) -> date:
+    """The first of the ``WARMUP_DAYS`` stored sessions before *day*."""
+    return ([d for d in days if d < day][-WARMUP_DAYS:] or [day])[0]
+
+
+def select_picks(
+    root: Path, day: date, scan_time: str, top_k: int
+) -> tuple[dict[str, IntradayCandidate], tuple[str, ...]]:
+    """Every candidate of *day* by symbol, and the picked symbols in rank order."""
+    spec = SelectorSpec(
+        scan_time=scan_time, rank_by="abs_morn_x_or", top_k=top_k, direction="both",
+        min_price=Decimal(0), above_sma_days=None, rel_vol_min=None,
+    )
+    candidates = load_intraday_candidates(root, spec, day, day).get(day, [])
+    picks = rank_intraday_candidates(candidates, spec, day=day).picks
+    return {c.symbol: c for c in candidates}, picks
+
+
+def summarise(
+    day: date,
+    by_symbol: dict[str, IntradayCandidate],
+    symbols: tuple[str, ...],
+    bars: dict[str, list[Any]],
+    records: list[dict[str, Any]],
+    *,
+    top_k: int,
+    scan_time: str,
+    entry_start: str,
+    capital: int,
+    slippage_bps: float,
+    day_over: bool = True,
+) -> dict[str, Any]:
+    """The result of a day from the *records* a pipeline kept and the *bars* it saw.
+
+    ``day_over=False`` marks every position still held ``open``, whatever the time.
+    """
+    slippage = _slippage(slippage_bps)
     picks = []
     for rank, symbol in enumerate(symbols, start=1):
         c = by_symbol[symbol]
@@ -128,7 +171,7 @@ def run_day(
             for r in mine
             if not r["rejected"]
         ]
-        fills += _close_at_last_bar(fills, bars[symbol][-1], slippage)
+        fills += _close_at_last_bar(fills, bars[symbol][-1], slippage, day_over=day_over)
         picks.append({
             "rank": rank,
             "symbol": symbol,
@@ -158,11 +201,11 @@ def run_day(
     return {
         "day": day,
         "scan_time": scan_time,
-        "entry_start": first_entry,
+        "entry_start": entry_start,
         "capital": capital,
-        "capital_per_stock": round(float(per_stock), 2),
+        "capital_per_stock": round(float(Decimal(capital) / top_k), 2),
         "slippage_bps": slippage_bps,
-        "candidates": len(candidates),
+        "candidates": len(by_symbol),
         "picks": picks,
         "trades": sum(p["trades"] for p in picks),
         "fees": round(sum(p["fees"] for p in picks), 2),
@@ -172,9 +215,10 @@ def run_day(
     }
 
 
-def _load_bars(
+def load_bars(
     symbols: tuple[str, ...], first: date, day: date, until: str | None
 ) -> dict[str, list[Any]]:
+    """Stored session minutes per symbol, from *first* up to *until* on *day*."""
     loader = MarketWindowLoader()
     start = datetime.combine(first, time.min)
     end = (
@@ -196,29 +240,42 @@ def _run(
     bars: dict[str, list[Any]],
     day: date,
     capital: int,
-    slippage: PercentageSlippageModel,
+    slippage_bps: float,
     tick_exits: bool,
     **params: Any,
 ) -> list[dict[str, Any]]:
     from tradex_replay.drivers import run_backtest
 
     window_start = datetime.combine(day, time.min)
-    events = sorted(
-        (c for candles in bars.values() for c in candles),
-        key=lambda c: (c.timestamp, c.instrument.symbol),
-    )
+    events = in_order(bars)
     tape = BacktestTape(
         events,
         warmup_count=sum(c.timestamp < window_start for c in events),
         window_start=window_start,
     )
+    pipeline = build_day_pipeline(tuple(bars), capital, slippage_bps, tick_exits, **params)
+    return run_backtest(pipeline, pipeline.strategy_instances[0], tape).fills
+
+
+def in_order(bars: dict[str, list[Any]]) -> list[Any]:
+    """All *bars* as one tape."""
+    return sorted(
+        (c for candles in bars.values() for c in candles),
+        key=lambda c: (c.timestamp, c.instrument.symbol),
+    )
+
+
+def build_day_pipeline(
+    symbols: tuple[str, ...], capital: int, slippage_bps: float, tick_exits: bool, **params: Any
+) -> Pipeline:
+    """One pipeline with its own bus, cash and simulated fills, and a strategy per symbol."""
     strategies = [
         HalfTrendMomentumStrategy(
             f"halftrend_momentum:{symbol}",
             Equity.of("NSE", symbol),
             **params,
         )
-        for symbol in bars
+        for symbol in symbols
     ]
     limits = RiskLimits(
         max_order_value=UNBOUNDED,
@@ -228,7 +285,7 @@ def _run(
         max_drawdown_pct=UNBOUNDED,
     )
     cash = Decimal(capital)
-    pipeline = build_pipeline(
+    return build_pipeline(
         plan=PlanSpec(
             universe=tuple(sorted(str(s.instrument.instrument_id) for s in strategies)),
             screen=None,
@@ -241,7 +298,7 @@ def _run(
         source=ListEventSource([]),
         order_events=ListEventSource([]),
         clock=SimClock(),
-        fill_source=SimulatedFillSource(slippage_model=slippage),
+        fill_source=SimulatedFillSource(slippage_model=_slippage(slippage_bps)),
         journal=InMemoryEventStore(),
         limits=limits,
         guards=Guards.memory(),
@@ -265,7 +322,10 @@ def _run(
         ),
         allow_short=True,
     )
-    return run_backtest(pipeline, strategies[0], tape).fills
+
+
+def _slippage(bps: float) -> PercentageSlippageModel:
+    return PercentageSlippageModel(Decimal(str(bps)) / 10_000)
 
 
 def _cash_flow(fill: dict[str, Any]) -> float:
@@ -274,7 +334,11 @@ def _cash_flow(fill: dict[str, Any]) -> float:
 
 
 def _close_at_last_bar(
-    fills: list[dict[str, Any]], last: Any, slippage: PercentageSlippageModel
+    fills: list[dict[str, Any]],
+    last: Any,
+    slippage: PercentageSlippageModel,
+    *,
+    day_over: bool = True,
 ) -> list[dict[str, Any]]:
     """Close or mark, at *last*'s close, the position *fills* leave open."""
     held = sum(f["qty"] if f["side"] == "BUY" else -f["qty"] for f in fills)
@@ -287,7 +351,7 @@ def _close_at_last_bar(
     return [{
         "time": last.timestamp, "side": side.value.upper(), "price": float(price),
         "qty": float(qty), "fee": float(fee),
-        "reason": "eod_exit" if last.timestamp.time() >= _DAY_DONE else "open",
+        "reason": "eod_exit" if day_over and last.timestamp.time() >= _DAY_DONE else "open",
     }]
 
 

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 from tradex_domain.constants import API_SCHEMA_VERSION
@@ -1285,12 +1285,10 @@ def _not_required(schema: dict[str, Any]) -> None:
     schema.pop("default", None)
 
 
-class TickLabRunRequest(_Strict):
-    """``POST /api/ticklab/run`` body: one stored day of picks and trades."""
+class TickLabPaperStartRequest(_Strict):
+    """``POST /api/ticklab/paper/start`` body; stocks are always picked at 09:45."""
 
-    day: date
     top_k: int = Field(default=3, ge=1, le=15)
-    scan_time: str = Field(default="09:45", pattern=_SCAN_CLOCK)
     capital: int = Field(default=1_000_000, ge=1_000, le=1_000_000_000)
     entry_start: str | None = Field(default=None, pattern=_CLOCK)
     max_trades: int | None = Field(default=None, ge=1, le=50)
@@ -1299,14 +1297,21 @@ class TickLabRunRequest(_Strict):
     stop_pct: float | None = Field(default=None, ge=0.1, le=20)
     target_pct: float | None = Field(default=None, ge=0.1, le=50)
     tick_exits: bool = Field(default=False, json_schema_extra=_not_required)
-    # Run as if it were this IST minute: later bars of the day stay unseen.
-    until: str | None = Field(default=None, pattern=_CLOCK)
 
     @model_validator(mode="after")
-    def _stop_and_target_together(self) -> TickLabRunRequest:
+    def _stop_and_target_together(self) -> Self:
         if (self.stop_pct is None) != (self.target_pct is None):
             raise ValueError("stop_pct and target_pct must be given together")
         return self
+
+
+class TickLabRunRequest(TickLabPaperStartRequest):
+    """``POST /api/ticklab/run`` body: one stored day of picks and trades."""
+
+    day: date
+    scan_time: str = Field(default="09:45", pattern=_SCAN_CLOCK)
+    # Run as if it were this IST minute: later bars of the day stay unseen.
+    until: str | None = Field(default=None, pattern=_CLOCK)
 
 
 class TickLabFill(_Strict):
@@ -1381,6 +1386,40 @@ class TickLabRunResponse(_Strict):
     pnl: float
     pnl_pct: float
     timeline: list[TickLabMinute]
+
+
+class TickLabPaperHealth(_Strict):
+    """What the feed did not deliver since live trading began, over all picks.
+
+    A minute without a trade counts as missed too. ``last_quote_age_s`` is the
+    longest silence of any pick, null before the first quote; ``stale`` means it is
+    over 120 s. ``dropped_quotes`` arrived but were discarded: trading fell behind.
+    """
+
+    missed_minutes: int
+    missed_by_symbol: dict[str, int]
+    last_quote_age_s: float | None
+    stale: bool
+    dropped_quotes: int
+
+
+class TickLabPaperState(_Strict):
+    """The paper session on live quotes, kept in memory: a server restart loses it.
+
+    ``run`` appears once the stocks are picked and warmed up, and grows with the
+    day; a position still held is its pick's last fill, marked ``open``. A session
+    started late begins flat from the current minute. ``started_at`` is in the
+    chart's epoch seconds, as in ``run``. ``health`` appears with trading.
+    """
+
+    status: Literal[
+        "idle", "waiting_for_scan", "waiting_for_bars", "running", "finished", "stopped", "error"
+    ]
+    message: str
+    started_at: int | None
+    params: TickLabPaperStartRequest | None
+    health: TickLabPaperHealth | None = Field(default=None, json_schema_extra=_not_required)
+    run: TickLabRunResponse | None
 
 
 class TickLabDaysResponse(_Strict):
