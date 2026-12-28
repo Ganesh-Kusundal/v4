@@ -162,10 +162,13 @@ def test_run_reports_the_standard_metrics(client):
     result = _run(client)
     assert _METRIC_KEYS <= result["metrics"].keys()
     assert result["metrics"]["num_round_trips"] > 0
-    equity, bench = result["equity_curve"], result["benchmark_curve"]
-    assert len(equity) == len(bench) > 0
-    assert [p["time"] for p in equity] == [p["time"] for p in bench]
-    assert bench[0]["value"] == pytest.approx(100000)
+    # S10: the stored record keeps the summary, not one curve point per
+    # candle — the final mark rides the record, the series does not.
+    assert "equity_curve" not in result
+    assert "benchmark_curve" not in result
+    assert result["final_equity"] == pytest.approx(
+        100_000 + result["metrics"]["net_profit"]
+    )
     assert result["metrics"]["open_at_day_end"] is None
 
 
@@ -306,7 +309,11 @@ def test_chart_and_research_agree_on_the_in_window_run():
     assert not {"round_trips", "benchmark_curve", "source"} & set(chart)
     for key in _OLD_METRIC_KEYS:
         assert chart["metrics"][key] == pytest.approx(researched["metrics"][key]), key
-    assert chart["equity_curve"] == _without_drawdown(researched["equity_curve"])
+    # S10: the research record no longer carries the per-point series — the
+    # final mark still has to agree with what the chart endpoint draws.
+    assert chart["equity_curve"][-1]["value"] == pytest.approx(
+        researched["final_equity"]
+    )
     assert chart["trades"] == researched["trades"]
 
 
@@ -370,13 +377,14 @@ def test_run_carries_its_metadata_drawdown_and_no_intraday_cagr(client):
     assert result["source"] == "datalake"
     assert result["fill_model"] == "simulated"
     assert result["square_off_applied"] is False
-    assert result["bars_used"] == len(result["equity_curve"]) > 0
+    # S10: the per-point series is dropped from the stored record; what the
+    # run traded is still stated, and the final mark rides the record.
+    assert result["bars_used"] > 0
+    assert "equity_curve" not in result
+    assert "benchmark_curve" not in result
     assert result["metrics"]["cagr"] is None  # 5m run: never annualised
-    assert all(p["drawdown"] <= 0 for p in result["equity_curve"] + result["benchmark_curve"])
     episodes = result["drawdown_episodes"]
     assert episodes["available"] is True and episodes["total"] == len(episodes["items"])
-    deepest = min(p["drawdown"] for p in result["equity_curve"])
-    assert (episodes["items"][0]["depth"] if episodes["items"] else 0) == pytest.approx(-deepest)
     assert _run(client, params={"square_off_time": "15:00"})["square_off_applied"] is True
 
 

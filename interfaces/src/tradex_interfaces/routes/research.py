@@ -25,6 +25,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from tradex_domain.enums import Timeframe
 from tradex_domain.instruments import Equity
+
 from tradex_interfaces.contracts import (
     ResearchPlanRequest,
     ResearchRunListItem,
@@ -43,6 +44,31 @@ from tradex_interfaces.routes.chart import (
 )
 
 _INVALID_SOURCES = {"synthetic", "unavailable", "unknown", "local_sim"}
+
+#: Completed-run records the run store keeps (S10).
+_RUNS_CAP = 200
+
+#: The per-point series a completed record stops holding (S10): one point per
+#: candle each, the dominant term in the run store's growth — a lab session
+#: accumulates runs for the life of the process, each carrying tens of
+#: thousands of curve points nothing re-reads. Everything else the payload
+#: carries (metrics, trades, round trips, the drawdown and calendar
+#: summaries, the driver facts) stays, so the run-detail UI and the
+#: report-worthy gate read the same fields as before — minus the series, plus
+#: the one number the UI read off the curve (``final_equity``).
+_PER_POINT_SERIES_KEYS = ("equity_curve", "benchmark_curve")
+
+
+def _summarized_result(result: dict[str, Any]) -> dict[str, Any]:
+    """The completed run's result without its per-point series (S10)."""
+    summary = {
+        k: v for k, v in result.items() if k not in _PER_POINT_SERIES_KEYS
+    }
+    curve = result.get("equity_curve")
+    if curve:
+        last = curve[-1]
+        summary["final_equity"] = last.get("value", last.get("equity"))
+    return summary
 
 
 def _registered_scanner(name: str) -> Any | None:
@@ -308,6 +334,10 @@ def create_research_router(session: Any | None = None) -> APIRouter:
             record["status"] = "failed"
         record["finished_at"] = datetime.now(UTC).isoformat()
         record["report_worthy"] = _is_report_worthy(record)
+        if record["status"] == "completed" and isinstance(record.get("result"), dict):
+            # S10: the store holds completed runs for the life of the process;
+            # keep the summary, not one curve point per candle.
+            record["result"] = _summarized_result(record["result"])
 
     @router.post(
         "/runs",
@@ -330,6 +360,13 @@ def create_research_router(session: Any | None = None) -> APIRouter:
         }
         with lock:
             runs[record["run_id"]] = record
+            # S10: the dict is bounded, evicting oldest-created records first —
+            # a lab session can submit unbounded runs and each record holds a
+            # summarized result.
+            if len(runs) > _RUNS_CAP:
+                surplus = len(runs) - _RUNS_CAP
+                for stale in sorted(runs, key=lambda rid: runs[rid]["created_at"])[:surplus]:
+                    del runs[stale]
         asyncio.create_task(asyncio.to_thread(_execute, record, spec))
         return ResearchRunSubmitResponse(
             run_id=record["run_id"],
