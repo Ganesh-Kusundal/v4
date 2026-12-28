@@ -152,6 +152,38 @@ def unwrap_data(payload: object) -> object:
     return payload
 
 
+def _venue_error_text(body: object) -> str:
+    """Best-effort read of the venue's rejection message from a raw JSON body.
+
+    Understands the two v2 reject shapes that answer a failed order mutation:
+    Dhan ``{"remarks": {"error_code": ..., "error_message": ...}}`` and Upstox
+    ``{"errors": [{"message": ...}]}``.  A rejected mutation returns HTTP 200
+    with a payload that carries no order id, so the id-extraction helper is
+    the only code that ever sees this body — without this read the venue's
+    actual reason (insufficient funds, scrip rejected, ...) degrades into a
+    generic "missing order id" (audit S3, mirroring the auth-side
+    ``_extract_message`` convention).
+
+    Returns ``""`` when neither shape is present.
+    """
+    if not isinstance(body, Mapping):
+        return ""
+    for container_key, message_key in (
+        ("remarks", "error_message"),  # Dhan v2
+        ("errors", "message"),         # Upstox v2
+    ):
+        container = body.get(container_key)
+        if isinstance(container, Mapping):
+            text = container.get(message_key)
+        elif isinstance(container, list) and container and isinstance(container[0], Mapping):
+            text = container[0].get(message_key)
+        else:
+            continue
+        if text:
+            return str(text)
+    return ""
+
+
 __all__ = [
     "as_decimal",
     "as_price",
