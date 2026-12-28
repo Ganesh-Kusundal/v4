@@ -241,15 +241,17 @@ class TestIndicatorValues:
         assert values[-1] == pytest.approx((8.0 + 9.0 + 10.0) / 3)
 
     def test_warmup_bars_prepends_none_padding(self) -> None:
-        """warmup_bars > 0 prepends None padding, non-None values follow."""
+        """warmup_bars > 0 pads positionally: warmup Nones first, values stay aligned."""
         engine = AnalyticsEngine(warmup_bars=5)
         series = _series([float(i) for i in range(1, 31)])
         values = engine.indicator_values(series, "sma", period=20)
-        # sma(20) on 30 closes → 19 Nones + 11 non-None (first valid at idx 19)
-        # warmup: 5 Nones prepended + 11 non-None values = 16 total
-        assert len(values) == 16
-        assert all(v is None for v in values[:5])
-        assert all(v is not None for v in values[5:])
+        # sma(20) on 30 closes → 19 Nones + 11 non-None (first valid at idx 19).
+        # Warmup pads positionally: 5 warmup Nones + sma's own 19 = 30 values,
+        # so every value keeps its candle (none compacted onto the next one).
+        assert len(values) == len(series.candles)
+        assert all(v is None for v in values[:19])
+        assert all(v is not None for v in values[19:])
+        assert values[19] == pytest.approx(sum(range(1, 21)) / 20)
 
     def test_unknown_indicator_raises(self) -> None:
         engine = AnalyticsEngine()

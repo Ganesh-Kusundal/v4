@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 
 from tradex_analytics.engine import AnalyticsEngine
+from tradex_analytics.registry import IndicatorRegistry, IndicatorSpec
 from tradex_domain import (
     OHLC,
     Candle,
@@ -54,3 +56,38 @@ def test_warmup_bars_exceeding_candle_count_trims() -> None:
     series = _series([100.0, 101.0, 102.0, 103.0, 104.0])
     result = engine.indicator(series, "sma", period=3)
     assert len(result.candles) <= len(series.candles)
+
+
+def _stub_registry(raw_values: list[float | None]) -> IndicatorRegistry:
+    """A registry holding one zero-param indicator that emits *raw_values*."""
+
+    def _compute(candles: list, **_: Any) -> dict[str, list]:
+        return {"value": list(raw_values)}
+
+    registry = IndicatorRegistry()
+    registry.register(
+        "gap_stub",
+        IndicatorSpec(
+            id="gap_stub",
+            name="Gap Stub",
+            category="test",
+            placement="pane",
+            params=(),
+            plots=(("value", "line", "Stub"),),
+            fn=_compute,
+        ),
+    )
+    return registry
+
+
+def test_warmup_padding_preserves_interior_nones() -> None:
+    """A mid-series None must not shift later values onto the next candle."""
+    # Raw indicator values: [None]*5 (warmup) + [1.0, None, 3.0].
+    registry = _stub_registry([None, None, None, None, None, 1.0, None, 3.0])
+    engine = AnalyticsEngine(warmup_bars=5, registry=registry)
+    series = _series([100.0] * 8)
+    values = engine.indicator_values(series, "gap_stub")
+    assert values[5] == 1.0  # first post-warmup value sits on candle 5
+    assert values[6] is None  # interior None stays put (was compacted before)
+    assert values[7] == 3.0  # unchanged position — was shifted to 6 before
+    assert len(values) == len(series.candles)

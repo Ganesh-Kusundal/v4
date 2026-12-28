@@ -82,7 +82,10 @@ class AnalyticsEngine:
 
         if self._warmup_bars > 0:
             padded: list[float | None] = [None] * self._warmup_bars
-            padded.extend(float(v) for v in raw_values if v is not None)
+            padded.extend(
+                float(v) if v is not None else None
+                for v in raw_values[self._warmup_bars:]
+            )
             return padded
         return [float(v) if v is not None else None for v in raw_values]
 
