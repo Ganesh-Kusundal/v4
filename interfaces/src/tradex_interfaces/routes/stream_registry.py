@@ -217,6 +217,16 @@ class StreamRegistry:
                 stream.teardown_callback()
             except Exception:  # noqa: BLE001 — teardown must not leak others
                 log.warning("stream teardown failed client=%s", stream.holder, exc_info=True)
+        # The seq space dies with the entry (module docstring) — including the
+        # replay run spaces it stamped (S8): purge every ``_runs`` entry that
+        # maps to this stream's serializer and every ``run:<id>`` buffer it
+        # holds, or they leak for the life of the process and can never be
+        # resumed again.
+        serializer = stream.serializer
+        stale_runs = [rid for rid, ser in self._runs.items() if ser is serializer]
+        for rid in stale_runs:
+            del self._runs[rid]
+        serializer.purge_run_spaces()
 
     # -- replay run spaces ----------------------------------------------------
 

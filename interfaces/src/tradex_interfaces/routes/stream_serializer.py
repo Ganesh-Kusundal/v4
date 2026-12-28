@@ -198,6 +198,23 @@ class StreamSerializer:
     def spaces(self) -> list[str]:
         return list(self._seq)
 
+    def purge_run_spaces(self) -> None:
+        """Drop every ``run:<id>`` seq space this serializer holds.
+
+        Replay-run state is per-run (S8): once the owning logical stream is
+        evicted nothing can resume those spaces again, so the deep-copied
+        frames, their seq heads, and their tap payloads are pure leak. Live
+        spaces are untouched, and a serializer holding no run spaces is a
+        no-op.
+        """
+        for space in [s for s in list(self._buffers) if s.startswith("run:")]:
+            del self._buffers[space]
+            self._seq.pop(space, None)
+        for key in [
+            k for k in list(self._tap) if str(k[0]).startswith("run:")
+        ]:
+            del self._tap[key]
+
     def stamp(
         self,
         payload: dict[str, Any],
