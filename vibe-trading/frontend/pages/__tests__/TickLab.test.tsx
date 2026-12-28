@@ -37,10 +37,10 @@ async function run() {
 
 it("runs the latest day and shows picks, fills and rejected orders", async () => {
   apiMock.runTickLab.mockResolvedValue({
-    day: "2026-12-24", trades: 1, fees: 20, pnl: -150, pnl_pct: -0.015,
+    day: "2026-12-24", trades: 1, fees: 20, pnl: -150, pnl_pct: -0.015, timeline: [],
     picks: [{
       rank: 1, symbol: "CGCL", instrument: "NSE:CGCL", score: 4.2, pre_ret_pct: 2.1, or_width_pct: 2, gap_pct: 0.5,
-      scan_price: 200, trades: 1, fees: 20, pnl: -150,
+      scan_price: 200, trades: 1, fees: 20, pnl: -150, timeline: [],
       fills: [{ time: at("09:46"), side: "BUY", price: 201.5, qty: 100, fee: 20, reason: "entry" }],
       rejected: [{ time: at("10:00"), side: "SELL", qty: 100, reason: "no cash" }],
     }],
@@ -70,10 +70,10 @@ it("reruns every minute and streams the charts while today's session is open", a
   poll.open = true;
   apiMock.getTickLabDays.mockResolvedValue([today]);
   apiMock.runTickLab.mockResolvedValue({
-    day: today, trades: 0, fees: 0, pnl: 0, pnl_pct: 0,
+    day: today, trades: 0, fees: 0, pnl: 0, pnl_pct: 0, timeline: [],
     picks: [{
       rank: 1, symbol: "CGCL", instrument: "NSE:CGCL", score: 4.2, pre_ret_pct: 2.1, or_width_pct: 2, gap_pct: 0.5,
-      scan_price: 200, trades: 0, fees: 0, pnl: 0, fills: [], rejected: [],
+      scan_price: 200, trades: 0, fees: 0, pnl: 0, fills: [], rejected: [], timeline: [],
     }],
   });
   render(<TickLab />);
@@ -90,14 +90,14 @@ it("reruns every minute and streams the charts while today's session is open", a
 
 it("does not rerun a past day", async () => {
   poll.open = true;
-  apiMock.runTickLab.mockResolvedValue({ day: "2026-12-24", trades: 0, fees: 0, pnl: 0, pnl_pct: 0, picks: [] });
+  apiMock.runTickLab.mockResolvedValue({ day: "2026-12-24", trades: 0, fees: 0, pnl: 0, pnl_pct: 0, timeline: [], picks: [] });
   await run();
   await screen.findByRole("region", { name: "Run summary" });
   expect(poll.enabled).toBe(false);
 });
 
 it("sends the stop, target and per tick switch together", async () => {
-  apiMock.runTickLab.mockResolvedValue({ day: "2026-12-24", trades: 0, fees: 0, pnl: 0, pnl_pct: 0, picks: [] });
+  apiMock.runTickLab.mockResolvedValue({ day: "2026-12-24", trades: 0, fees: 0, pnl: 0, pnl_pct: 0, timeline: [], picks: [] });
   render(<TickLab />);
   await screen.findByRole("option", { name: "2026-12-24" });
   fireEvent.change(screen.getByLabelText("Stop %"), { target: { value: "1" } });
@@ -106,4 +106,34 @@ it("sends the stop, target and per tick switch together", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Run" }));
   await screen.findByRole("region", { name: "Run summary" });
   expect(apiMock.runTickLab).toHaveBeenCalledWith(expect.objectContaining({ stop_pct: 1, target_pct: 2, tick_exits: true }));
+});
+
+it("replays a run: seeking back shows only what had happened by then", async () => {
+  apiMock.runTickLab.mockResolvedValue({
+    day: "2026-12-24", trades: 1, fees: 40, pnl: 500, pnl_pct: 0.05,
+    timeline: [{ time: at("09:45"), pnl: 0 }, { time: at("09:46"), pnl: -20 }, { time: at("09:47"), pnl: 500 }],
+    picks: [{
+      rank: 1, symbol: "CGCL", instrument: "NSE:CGCL", score: 4.2, pre_ret_pct: 2.1, or_width_pct: 2, gap_pct: 0.5,
+      scan_price: 200, trades: 1, fees: 40, pnl: 500,
+      fills: [
+        { time: at("09:46"), side: "BUY", price: 201.5, qty: 100, fee: 20, reason: "entry" },
+        { time: at("09:47"), side: "SELL", price: 207, qty: 100, fee: 20, reason: "flip_exit" },
+      ],
+      rejected: [],
+      timeline: [{ time: at("09:45"), pnl: 0, position: 0 }, { time: at("09:46"), pnl: -20, position: 100 }, { time: at("09:47"), pnl: 500, position: 0 }],
+    }],
+  });
+  await run();
+  const card = await screen.findByRole("region", { name: "CGCL" });
+  expect(within(card).getByRole("table", { name: "Fills for CGCL" })).toHaveTextContent("207.00");
+
+  fireEvent.change(screen.getByLabelText("Replay time"), { target: { value: "1" } });
+  const fills = within(card).getByRole("table", { name: "Fills for CGCL" });
+  expect(fills).toHaveTextContent("201.50");
+  expect(fills).not.toHaveTextContent("207.00");
+  expect(card).toHaveTextContent("Position 100");
+  expect(screen.getByRole("region", { name: "Run summary" })).toHaveTextContent("P&L at 09:46");
+
+  fireEvent.click(screen.getByRole("button", { name: "End" }));
+  expect(within(card).getByRole("table", { name: "Fills for CGCL" })).toHaveTextContent("207.00");
 });
