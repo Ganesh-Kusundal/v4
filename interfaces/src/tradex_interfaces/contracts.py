@@ -1299,6 +1299,8 @@ class TickLabRunRequest(_Strict):
     stop_pct: float | None = Field(default=None, ge=0.1, le=20)
     target_pct: float | None = Field(default=None, ge=0.1, le=50)
     tick_exits: bool = Field(default=False, json_schema_extra=_not_required)
+    # Run as if it were this IST minute: later bars of the day stay unseen.
+    until: str | None = Field(default=None, pattern=_CLOCK)
 
     @model_validator(mode="after")
     def _stop_and_target_together(self) -> TickLabRunRequest:
@@ -1311,7 +1313,9 @@ class TickLabFill(_Strict):
     """One fill; ``time`` is the chart's epoch seconds of the bar it filled on.
 
     With ``tick_exits`` it is the tick inside that bar. ``reason`` is the
-    strategy's, or ``stop`` / ``target`` for a protective exit.
+    strategy's, or ``stop`` / ``target`` for a protective exit. On a pick's last
+    fill, ``eod_exit`` closes the position at the end of the day and ``open`` only
+    marks one still held when the bars stop before 15:14.
     """
 
     time: int
@@ -1327,6 +1331,19 @@ class TickLabRejectedOrder(_Strict):
     side: Literal["BUY", "SELL"]
     qty: float
     reason: str | None
+
+
+class TickLabMinute(_Strict):
+    """Net P&L at the close of the minute that starts at ``time``."""
+
+    time: int
+    pnl: float
+
+
+class TickLabPickMinute(TickLabMinute):
+    """``pnl`` prices an open ``position`` (signed quantity) as if closed there."""
+
+    position: float
 
 
 class TickLabPick(_Strict):
@@ -1345,6 +1362,7 @@ class TickLabPick(_Strict):
     trades: int
     fees: float
     pnl: float
+    timeline: list[TickLabPickMinute]
 
 
 class TickLabRunResponse(_Strict):
@@ -1362,6 +1380,7 @@ class TickLabRunResponse(_Strict):
     fees: float
     pnl: float
     pnl_pct: float
+    timeline: list[TickLabMinute]
 
 
 class TickLabDaysResponse(_Strict):

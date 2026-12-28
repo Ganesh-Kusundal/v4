@@ -32,7 +32,9 @@ async def ticklab_run(body: TickLabRunRequest) -> Any:
         result = await asyncio.to_thread(run_day, **body.model_dump())
     except DayRunRefusedError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    records = list(result["timeline"])
     for pick in result["picks"]:
-        for record in (*pick["fills"], *pick["rejected"]):
-            record["time"] = _ist_to_utc_seconds(record["time"])
+        records += pick["fills"] + pick["rejected"] + pick["timeline"]
+    for record in records:
+        record["time"] = _ist_to_utc_seconds(record["time"])
     return result

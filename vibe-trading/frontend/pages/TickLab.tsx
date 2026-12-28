@@ -23,6 +23,9 @@ const money = (v: number) => formatMetricVal("net_profit", v);
 const signed = (v: number) => (v > 0 ? "text-success" : v < 0 ? "text-danger" : undefined);
 /** IST clock of a fill; a per tick fill inside a minute keeps its seconds. */
 const fillClock = (time: number) => formatIstTime(time - (time % 60)).slice(-5) + (time % 60 ? `:${String(time % 60).padStart(2, "0")}` : "");
+/** The last point at or before *now*; a pick with no bar in a minute keeps its last one. */
+const pointAt = <P extends { time: number }>(points: P[], now: number) => points.filter((p) => p.time <= now).at(-1);
+const DASH = "—";
 const pct = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
 
 export function TickLab() {
@@ -43,6 +46,24 @@ export function TickLab() {
   // What the result on screen was run with; the live rerun repeats it, not the edited form.
   const [body, setBody] = useState<RunBody | null>(null);
   const [tick, setTick] = useState(0);
+  // Replay: an index into the run's minutes. null is the end of the run.
+  const [cursor, setCursor] = useState<number | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(5);
+  const minutes = result?.timeline ?? [];
+  const last = minutes.length - 1;
+  const replaying = cursor !== null && cursor < last;
+  // The start of the minute on screen. A cut-off run equals the full run up to it (a server test proves it).
+  const now = replaying ? minutes[cursor].time : null;
+
+  useEffect(() => {
+    if (!playing) return;
+    const id = window.setInterval(() => setCursor((c) => Math.min((c ?? 0) + speed, last)), 1000);
+    return () => window.clearInterval(id);
+  }, [playing, speed, last]);
+  useEffect(() => {
+    if (playing && cursor !== null && cursor >= last) setPlaying(false);
+  }, [playing, cursor, last]);
   const live = body !== null && body.day === istToday() && isNseMarketHours();
   const message = (e: unknown) => (e instanceof Error ? e.message : t("tickLab.requestFailed"));
 
@@ -69,6 +90,8 @@ export function TickLab() {
     setError(null);
     setResult(null);
     setBody(null);
+    setCursor(null);
+    setPlaying(false);
     const next: RunBody = {
       day, top_k: Number(topK), capital: Number(capital), slippage_bps: Number(slippage), flip, scan_time: "09:45",
       // The server takes the two levels as a pair; the form requires both or neither.
@@ -138,13 +161,42 @@ export function TickLab() {
       {result && (
         <>
           <section aria-label={t("tickLab.summary")} className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            <Tile label={t("tickLab.pnl")} value={money(result.pnl)} className={signed(result.pnl)} />
-            <Tile label={t("tickLab.pnlPct")} value={`${result.pnl_pct.toFixed(3)}%`} className={signed(result.pnl)} />
-            <Tile label={t("tickLab.trades")} value={result.trades} />
-            <Tile label={t("tickLab.fees")} value={money(result.fees)} />
+            {replaying
+              ? <Tile label={t("tickLab.pnlAt", { time: fillClock(minutes[cursor].time) })} value={money(minutes[cursor].pnl)} className={signed(minutes[cursor].pnl)} />
+              : <Tile label={t("tickLab.pnl")} value={money(result.pnl)} className={signed(result.pnl)} />}
+            <Tile label={t("tickLab.pnlPct")} value={replaying ? DASH : `${result.pnl_pct.toFixed(3)}%`} className={replaying ? undefined : signed(result.pnl)} />
+            <Tile label={t("tickLab.trades")} value={replaying ? DASH : result.trades} />
+            <Tile label={t("tickLab.fees")} value={replaying ? DASH : money(result.fees)} />
             <Tile label={t("tickLab.capitalPerStock")} value={money(result.capital_per_stock)} />
             <Tile label={t("tickLab.candidates")} value={result.candidates} />
           </section>
+
+          {last > 0 && (
+            <div role="group" aria-label={t("tickLab.replay")} className={cn(CARD, "flex flex-wrap items-center gap-3 p-3")}>
+              <button
+                type="button"
+                className="h-9 w-20 rounded-md bg-primary text-sm font-medium text-primary-foreground"
+                onClick={() => { if (!playing && !replaying) setCursor(0); setPlaying(!playing); }}
+              >
+                {playing ? t("tickLab.pause") : t("tickLab.play")}
+              </button>
+              <button type="button" className={cn(INPUT, "px-3")} aria-label={t("tickLab.stepBack")} onClick={() => { setPlaying(false); setCursor(Math.max((cursor ?? last) - 1, 0)); }}>‹</button>
+              <button type="button" className={cn(INPUT, "px-3")} aria-label={t("tickLab.stepForward")} onClick={() => { setPlaying(false); setCursor(Math.min((cursor ?? last) + 1, last)); }}>›</button>
+              <input
+                type="range" className="min-w-40 flex-1" aria-label={t("tickLab.seek")}
+                min={0} max={last} value={cursor ?? last}
+                onChange={(e) => setCursor(Number(e.target.value))}
+              />
+              <span className="w-12 font-mono text-sm tabular-nums">{fillClock(minutes[cursor ?? last].time)}</span>
+              <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                {t("tickLab.speed")}
+                <select className={INPUT} value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
+                  {[1, 5, 15, 30].map((n) => <option key={n} value={n}>{t("tickLab.minPerSec", { n })}</option>)}
+                </select>
+              </label>
+              <button type="button" className={cn(INPUT, "px-3")} disabled={!replaying} onClick={() => { setPlaying(false); setCursor(null); }}>{t("tickLab.toEnd")}</button>
+            </div>
+          )}
 
           {result.picks.length === 0
             ? <p className="text-sm text-muted-foreground">{t("tickLab.noPicks")}</p>
@@ -175,8 +227,8 @@ export function TickLab() {
                         <td className={TD}>{p.or_width_pct.toFixed(2)}%</td>
                         <td className={cn(TD, signed(p.gap_pct))}>{pct(p.gap_pct)}</td>
                         <td className={TD}>{p.scan_price.toFixed(2)}</td>
-                        <td className={TD}>{p.trades}</td>
-                        <td className={cn(TD, "font-semibold", signed(p.pnl))}>{money(p.pnl)}</td>
+                        <td className={TD}>{now === null ? p.trades : DASH}</td>
+                        <PnlCell pick={p} now={now} />
                       </tr>
                     ))}
                   </tbody>
@@ -184,7 +236,7 @@ export function TickLab() {
               </div>
             )}
 
-          {pick && <PickDetail key={`${result.day}-${pick.symbol}`} day={result.day} pick={pick} live={live} tick={tick} />}
+          {pick && <PickDetail key={`${result.day}-${pick.symbol}`} day={result.day} pick={pick} live={live} tick={tick} now={now} />}
         </>
       )}
     </div>
@@ -200,26 +252,39 @@ function Tile({ label, value, className }: { label: string; value: ReactNode; cl
   );
 }
 
-/** The selected pick: its chart beside its fills. */
-function PickDetail({ day, pick, live, tick }: { day: string; pick: Pick; live: boolean; tick: number }) {
+/** A pick's P&L: the run's, or the server's figure for the minute on screen during a replay. */
+function PnlCell({ pick, now }: { pick: Pick; now: number | null }) {
+  const pnl = now === null ? pick.pnl : pointAt(pick.timeline, now)?.pnl;
+  return <td className={cn(TD, "font-semibold", pnl === undefined ? undefined : signed(pnl))}>{pnl === undefined ? DASH : money(pnl)}</td>;
+}
+
+/** The selected pick: its chart beside its fills. During a replay, only what had happened by *now*. */
+function PickDetail({ day, pick, live, tick, now }: { day: string; pick: Pick; live: boolean; tick: number; now: number | null }) {
   const { t } = useTranslation();
+  const point = now === null ? pick.timeline.at(-1) : pointAt(pick.timeline, now);
+  const pnl = now === null ? pick.pnl : point?.pnl;
+  // A per tick fill carries seconds, so it belongs to the minute it falls in.
+  const fills = now === null ? pick.fills : pick.fills.filter((f) => f.time < now + 60);
   return (
     <section aria-label={pick.symbol} className="grid gap-4 lg:grid-cols-3">
       <div className={cn(CARD, "p-3 lg:col-span-2")}>
         <div className="mb-2 flex items-baseline justify-between gap-3">
           <h2 className="text-lg font-semibold">{pick.symbol}</h2>
-          <span className={cn("font-mono text-sm font-semibold tabular-nums", signed(pick.pnl))}>{money(pick.pnl)}</span>
+          <span className="flex items-baseline gap-4 font-mono text-sm tabular-nums">
+            {point !== undefined && point.position !== 0 && <span className="text-muted-foreground">{t("tickLab.position", { qty: point.position })}</span>}
+            {pnl !== undefined && <span className={cn("font-semibold", signed(pnl))}>{money(pnl)}</span>}
+          </span>
         </div>
-        <PickChart day={day} pick={pick} live={live} tick={tick} />
+        <PickChart day={day} pick={pick} fills={fills} live={live} tick={tick} now={now} />
       </div>
       <div className={cn(CARD, "space-y-3 p-3")}>
         <h3 className="text-sm font-semibold">{t("tickLab.fills", { symbol: pick.symbol })}</h3>
-        {pick.fills.length === 0
+        {fills.length === 0
           ? <p className="text-sm text-muted-foreground">{t("tickLab.noFills")}</p>
           : <Table
               label={t("tickLab.fills", { symbol: pick.symbol })}
               head={[t("tickLab.time"), t("tickLab.side"), t("tickLab.price"), t("tickLab.qty"), t("tickLab.fee"), t("tickLab.reason")]}
-              rows={pick.fills.map((f) => [fillClock(f.time), <Side key="s" side={f.side} />, f.price.toFixed(2), f.qty, money(f.fee), (f.reason ?? "—").replace("_", " ")])}
+              rows={fills.map((f) => [fillClock(f.time), <Side key="s" side={f.side} />, f.price.toFixed(2), f.qty, money(f.fee), (f.reason ?? "—").replace("_", " ")])}
             />}
         {pick.rejected.length > 0 && (
           <>
@@ -264,7 +329,7 @@ function Table({ label, head, rows }: { label: string; head: string[]; rows: Rea
 }
 
 /** The pick's 1m session with its fills marked. */
-function PickChart({ day, pick, live, tick }: { day: string; pick: Pick; live: boolean; tick: number }) {
+function PickChart({ day, pick, fills, live, tick, now }: { day: string; pick: Pick; fills: Pick["fills"]; live: boolean; tick: number; now: number | null }) {
   const { t } = useTranslation();
   const [bars, setBars] = useState<PriceBar[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -290,13 +355,14 @@ function PickChart({ day, pick, live, tick }: { day: string; pick: Pick; live: b
   }, [live, pick.instrument]);
 
   const shown = useMemo(() => {
+    if (bars && now !== null) return bars.filter((b) => Number(b.time) <= now);
     const bar = live ? forming[barKey(pick.instrument, "1m")] : undefined;
     if (!bars || !bar) return bars;
     const last = bars.at(-1);
     if (last && Number(last.time) > Number(bar.time)) return bars; // history is already past it
     const next: PriceBar = { time: String(bar.time), open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume };
     return last && Number(last.time) === Number(bar.time) ? [...bars.slice(0, -1), next] : [...bars, next];
-  }, [bars, forming, live, pick.instrument]);
+  }, [bars, forming, live, now, pick.instrument]);
 
   if (error) return <p role="alert" className="text-sm text-danger">{t("tickLab.chartFailed", { message: error })}</p>;
   if (!shown) return <p className="text-sm text-muted-foreground">{t("tickLab.chartLoading")}</p>;
@@ -304,7 +370,7 @@ function PickChart({ day, pick, live, tick }: { day: string; pick: Pick; live: b
   return (
     <CandlestickChart
       data={shown}
-      markers={pick.fills.map((f) => ({ time: String(f.time - (f.time % 60)), side: f.side, price: Number(f.price.toFixed(2)) }))}
+      markers={fills.map((f) => ({ time: String(f.time - (f.time % 60)), side: f.side, price: Number(f.price.toFixed(2)) }))}
       height={440}
       hideRangeSelector
       serverIndicatorsOnly

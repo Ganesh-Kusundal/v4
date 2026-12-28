@@ -5144,7 +5144,9 @@ export interface components {
          * @description One fill; ``time`` is the chart's epoch seconds of the bar it filled on.
          *
          *     With ``tick_exits`` it is the tick inside that bar. ``reason`` is the
-         *     strategy's, or ``stop`` / ``target`` for a protective exit.
+         *     strategy's, or ``stop`` / ``target`` for a protective exit. On a pick's last
+         *     fill, ``eod_exit`` closes the position at the end of the day and ``open`` only
+         *     marks one still held when the bars stop before 15:14.
          */
         TickLabFill: {
             /** Fee */
@@ -5160,6 +5162,16 @@ export interface components {
              * @enum {string}
              */
             side: "BUY" | "SELL";
+            /** Time */
+            time: number;
+        };
+        /**
+         * TickLabMinute
+         * @description Net P&L at the close of the minute that starts at ``time``.
+         */
+        TickLabMinute: {
+            /** Pnl */
+            pnl: number;
             /** Time */
             time: number;
         };
@@ -5192,8 +5204,22 @@ export interface components {
             score: number;
             /** Symbol */
             symbol: string;
+            /** Timeline */
+            timeline: components["schemas"]["TickLabPickMinute"][];
             /** Trades */
             trades: number;
+        };
+        /**
+         * TickLabPickMinute
+         * @description ``pnl`` prices an open ``position`` (signed quantity) as if closed there.
+         */
+        TickLabPickMinute: {
+            /** Pnl */
+            pnl: number;
+            /** Position */
+            position: number;
+            /** Time */
+            time: number;
         };
         /** TickLabRejectedOrder */
         TickLabRejectedOrder: {
@@ -5254,6 +5280,8 @@ export interface components {
              * @default 3
              */
             top_k: number;
+            /** Until */
+            until?: string | null;
         };
         /**
          * TickLabRunResponse
@@ -5285,6 +5313,8 @@ export interface components {
             scan_time: string;
             /** Slippage Bps */
             slippage_bps: number;
+            /** Timeline */
+            timeline: components["schemas"]["TickLabMinute"][];
             /** Trades */
             trades: number;
         };
