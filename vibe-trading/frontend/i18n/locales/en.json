@@ -1843,6 +1843,7 @@
   },
   "tickLab": {
     "title": "Tick Lab",
+    "live": "Live: charts update as ticks arrive, and the run repeats every minute.",
     "day": "Day",
     "topK": "Stocks to pick",
     "capital": "Capital (₹)",
