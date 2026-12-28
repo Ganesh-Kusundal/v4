@@ -406,6 +406,12 @@ def _run_portfolio(body: LakePortfolioRequest) -> dict[str, Any]:
     curves: dict[str, list[dict[str, Any]]] = {}
     total_fees = 0.0
     capital = float(body.initial_capital)
+    # S9: split the capital over the symbols that actually have bars — the
+    # engine loop below skips the rest, so dividing by ``len(codes)`` seeded
+    # every tradable engine under the requested capital when any code was
+    # unavailable.
+    tradable = [code for code in codes if sources.get(code) != "unavailable"]
+    per_engine_capital = capital / len(tradable) if tradable else capital
     for sym in codes:
         sym_bars = series.get(sym) or []
         if not sym_bars:
@@ -416,7 +422,7 @@ def _run_portfolio(body: LakePortfolioRequest) -> dict[str, Any]:
             "sma_cross", instrument, {"fast": fast_ma, "slow": slow_ma}
         )
         try:
-            driver_result = _backtest_engine(capital / len(codes)).run(
+            driver_result = _backtest_engine(per_engine_capital).run(
                 strategy, candles
             )
         except ValueError as exc:

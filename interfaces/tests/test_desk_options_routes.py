@@ -8,6 +8,8 @@ through HTTP, and the unbound router must answer 503, never invent a desk.
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -16,17 +18,17 @@ from typing import Any
 import pytest
 
 fastapi = pytest.importorskip("fastapi")
+httpx = pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient  # noqa: E402
 from tradex_application.desk import Candidate, MarketEvidence  # noqa: E402
 from tradex_application.desk.proposals import Desk, DeskCandidate  # noqa: E402
-from tradex_application.desk.workspace import DeskState  # noqa: E402
 from tradex_application.orders import build_bracket_request  # noqa: E402
 from tradex_domain.enums import OrderStatus  # noqa: E402
 from tradex_domain.execution import OrderReceipt  # noqa: E402
 from tradex_domain.risk_budget import UNBOUNDED, RiskLimits  # noqa: E402
 from tradex_domain.value_objects import OrderId  # noqa: E402
-from tradex_interfaces.desk_store import StoreBinding
+from tradex_interfaces.desk_store import StoreBinding  # noqa: E402
 from tradex_interfaces.routes.desk import create_desk_router  # noqa: E402
 from tradex_interfaces.routes.options import router as options_router  # noqa: E402
 
@@ -312,3 +314,84 @@ def test_desk_state_and_heatmap_routes(desk_client: TestClient) -> None:
     body = synced.json()
     assert body["as_of"] == "2026-12-14"
     assert body["sectors"][0]["sector"] == "Bank"
+
+
+# -- cancel off the event loop (audit M7) -------------------------------------
+
+#: How long the venue-cancel stub waits for the heartbeat before concluding
+#: the loop is wedged. Only ever spent on a FAILING run — in a passing build
+#: the heartbeat releases it in a fraction of a millisecond.
+_CANCEL_BUDGET_SECONDS = 5.0
+
+
+def test_desk_cancel_does_not_block_the_loop(monkeypatch) -> None:
+    """A slow venue cancel must not stall the event loop (audit M7).
+
+    ``cancel_order`` calls the same synchronous venue surface ``confirm``
+    wraps in ``asyncio.to_thread``; a cancel can block for seconds, and the
+    loop it blocks is the one every other route (and ``/ws/stream``) runs on.
+    The invariant is behavioural, not structural: while the venue call is
+    parked, a heartbeat task on the *same* loop must still get to run.
+
+    Determinism mirrors ``test_chart_backtest_off_loop``: the stub parks on a
+    ``threading.Event`` and times out on its *own thread's* clock (a loop-side
+    ``wait_for`` could never fire while the defect holds), and the heartbeat
+    advances on bare ``asyncio.sleep(0)`` after spinning until the stub
+    reports it has been entered, so no tick can land before the request is in
+    flight.
+    """
+    from fastapi import FastAPI
+
+    ticks = 0
+    observed: list[int] = []
+    entered = threading.Event()
+    release = threading.Event()
+
+    class _SlowVenueDesk:
+        def cancel(self, order_id: Any, idempotency_key: Any = None) -> Any:
+            nonlocal ticks
+            before = ticks  # captured before the signal, so no tick lands early
+            entered.set()
+            release.wait(_CANCEL_BUDGET_SECONDS)
+            # Read on the worker's own thread: what the loop managed while
+            # this was parked. Zero means the loop never got a slice.
+            observed.append(ticks - before)
+            return SimpleNamespace(status=SimpleNamespace(value="CANCELLED"))
+
+    app = FastAPI()
+    app.include_router(create_desk_router(_SlowVenueDesk(), binding=StoreBinding(_LIMITS)))
+
+    async def heartbeat() -> None:
+        nonlocal ticks
+        while not entered.is_set():
+            # Spin without blocking, so a free loop can still get here.
+            await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        ticks += 1
+        release.set()
+
+    async def scenario() -> httpx.Response:
+        transport = httpx.ASGITransport(app=app)
+        beat = asyncio.create_task(heartbeat())
+        try:
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://testserver"
+            ) as client:
+                return await client.post(
+                    "/api/desk/orders/O1/cancel", json={"idempotency_key": "k1"}
+                )
+        finally:
+            await beat
+
+    response = asyncio.run(scenario())
+
+    assert observed, (
+        "the route never called Desk.cancel — the heartbeat test would have "
+        "passed without exercising the defect"
+    )
+    assert observed[0] > 0, (
+        "the event loop was blocked for the whole venue cancel: confirm wraps "
+        "the same class of call in to_thread because it can block for seconds"
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["status"].upper() == "CANCELLED"

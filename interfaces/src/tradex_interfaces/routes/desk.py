@@ -302,7 +302,12 @@ def create_desk_router(
     async def cancel_order(
         order_id: str, body: DeskCancelRequest
     ) -> DeskCancelResponse:
-        result = _desk().cancel(order_id, idempotency_key=body.idempotency_key)
+        # Venue cancel is synchronous and can block for seconds — the same
+        # surface confirm wraps in to_thread one route above: keep it off the
+        # event loop so /ws/stream and the other routes stay live (M7).
+        result = await asyncio.to_thread(
+            _desk().cancel, order_id, idempotency_key=body.idempotency_key
+        )
         status = getattr(result, "status", None)
         return DeskCancelResponse(
             order_id=order_id,

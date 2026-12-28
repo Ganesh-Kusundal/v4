@@ -648,3 +648,100 @@ def test_safety_flow_against_real_engine(tmp_path):
     resp = client.post("/api/safety/live-orders", json={"action": "arm"})
     assert resp.status_code == 200, resp.text
     assert resp.json()["orders_allowed"] is True
+
+
+# --------------------------------------------------------------------------
+# S7 — the report route builds off the event loop
+# --------------------------------------------------------------------------
+
+#: How long the report stub waits for the heartbeat before concluding the
+#: loop is wedged. Only ever spent on a FAILING run — in a passing build the
+#: heartbeat releases it in a fraction of a millisecond.
+_REPORT_BUDGET_SECONDS = 5.0
+
+#: The six keys ``SafetyReport.to_wire`` emits (a minimal valid report body).
+_REPORT_WIRE: dict = {
+    "feed": {},
+    "unknown_orders": [],
+    "reconciliation": {
+        "last_checked_at": None,
+        "totals_by_severity": {},
+        "refusing_severities": [],
+        "refusing": 0,
+    },
+    "strategies": [],
+    "boot_refused": False,
+    "reconciliation_checked": False,
+}
+
+
+def test_safety_report_builds_off_the_event_loop(monkeypatch):
+    """A slow journal replay must not stall the loop (audit S7).
+
+    ``build_safety_report`` replays the whole event store (and may read the
+    venue); the sibling safety routes already wrap that class of call in
+    ``asyncio.to_thread``. The invariant is behavioural: while the report is
+    stuck, a heartbeat task on the *same* loop must still get to run.
+    Determinism mirrors ``test_chart_backtest_off_loop`` — the stub parks on a
+    threading.Event timed on its own thread, so a wedged loop fails the
+    assertion instead of hanging the test.
+    """
+    import asyncio
+    import threading
+
+    httpx = pytest.importorskip("httpx")
+    import tradex_interfaces.safety as safety_module
+    from tradex_interfaces.routes.safety import router
+
+    ticks = 0
+    observed: list[int] = []
+    entered = threading.Event()
+    release = threading.Event()
+
+    def _blocking_build(session):
+        nonlocal ticks
+        before = ticks  # captured before the signal, so no tick lands early
+        entered.set()
+        release.wait(_REPORT_BUDGET_SECONDS)
+        # Read on the worker's own thread: what the loop managed while the
+        # replay was parked. Zero means the loop never got a slice.
+        observed.append(ticks - before)
+        return SimpleNamespace(to_wire=lambda: dict(_REPORT_WIRE))
+
+    monkeypatch.setattr(safety_module, "build_safety_report", _blocking_build)
+
+    async def heartbeat() -> None:
+        nonlocal ticks
+        while not entered.is_set():
+            # Spin without blocking, so a free loop can still get here.
+            await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        ticks += 1
+        release.set()
+
+    async def scenario() -> httpx.Response:
+        app = FastAPI()
+        app.state.session = _FakeSession()
+        app.include_router(router)
+        transport = httpx.ASGITransport(app=app)
+        beat = asyncio.create_task(heartbeat())
+        try:
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://testserver"
+            ) as client:
+                return await client.get("/api/safety/report")
+        finally:
+            await beat
+
+    response = asyncio.run(scenario())
+
+    assert observed, (
+        "the route never called build_safety_report — the heartbeat test "
+        "would have passed without exercising the defect"
+    )
+    assert observed[0] > 0, (
+        "the event loop was blocked for the whole safety-report build: the "
+        "full journal replay runs on the same loop as /ws/stream"
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["boot_refused"] is False
