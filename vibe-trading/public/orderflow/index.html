@@ -1164,6 +1164,8 @@ const priceDigits = () => Math.max(2, -Math.floor(Math.log10(TICK)));
 /* The rules run in this page only, to test them: nothing here calls the server or a broker.
    One position at a time, filled at the bid or ask just seen, so every trade pays the spread. */
 const SC_COOLDOWN_S = 30, SC_MAX_TRADES = 20, SC_MIN_IMBALANCE = 0.2;
+// A wider spread than this eats most of the stop at the moment of entry.
+const SC_MAX_SPREAD_TICKS = 2;
 
 function toggleScalper(){
   const err = document.getElementById('scError');
@@ -1238,6 +1240,9 @@ function stepScalper(snap){
   if(lastTrade && lastTrade.exit_t + SC_COOLDOWN_S > now)
     return say(`waiting: cooldown, ${Math.ceil(lastTrade.exit_t + SC_COOLDOWN_S - now)}s left`);
   if(s.bid >= s.ask) return say('waiting: the bid is not below the ask');
+  const spread = Math.round((s.ask - s.bid) / TICK);
+  if(spread > SC_MAX_SPREAD_TICKS)
+    return say(`waiting: the spread is ${spread} ticks, at most ${SC_MAX_SPREAD_TICKS} allowed`);
   if(!delta) return say('waiting: delta 60s is zero');
   const but = `waiting: delta 60s is ${delta > 0 ? 'positive' : 'negative'} (${side}) but`;
   if(sign * imbalance < SC_MIN_IMBALANCE)
