@@ -54,6 +54,9 @@ export function WatchlistSizerTab({
   const activeTrades = watchlist.filter((c) => c.status === "ACTIVE_TRADE");
   const guardrails = computed.guardrails;
   const [proposalById, setProposalById] = useState<Record<string, IntradayOrderProposal>>({});
+  // S12: keyed on stock id — several proposals can be visible at once, so the
+  // guard disables every Confirm button while one confirmation is pending.
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
 
   const handlePlanFieldChange = (
     candidate: StockCandidate,
@@ -292,14 +295,20 @@ export function WatchlistSizerTab({
                     <div className="mt-2 flex gap-2">
                       <button
                         type="button"
+                        disabled={confirmingId !== null}
                         onClick={async () => {
-                          const ok = await onConfirmTrade(proposal.token);
-                          if (ok) {
-                            setProposalById((prev) => {
-                              const next = { ...prev };
-                              delete next[stock.id];
-                              return next;
-                            });
+                          setConfirmingId(stock.id);
+                          try {
+                            const ok = await onConfirmTrade(proposal.token);
+                            if (ok) {
+                              setProposalById((prev) => {
+                                const next = { ...prev };
+                                delete next[stock.id];
+                                return next;
+                              });
+                            }
+                          } finally {
+                            setConfirmingId(null);
                           }
                         }}
                         className="rounded-md bg-success px-3 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90"
