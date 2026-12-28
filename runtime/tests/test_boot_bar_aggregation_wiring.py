@@ -21,16 +21,19 @@ Negative controls (each fails when its fix is removed):
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
+import pytest
 from tradex_config.schema import AppConfig
 from tradex_domain import Candle
 from tradex_domain.enums import ExchangeId, Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.market import Quote
 from tradex_domain.value_objects import Price, Quantity
+from tradex_runtime.session_close import SessionCloseFlush
 from tradex_runtime.startup import boot
 
 from trading.tests.risk_support import app_config, permissive_risk
@@ -196,6 +199,34 @@ def test_boot_starts_the_session_close_flush() -> None:
     assert [
         t for t in threading.enumerate() if t.name == "session-close-flush"
     ] == [], "the session-close flush survived session.stop()"
+
+
+def test_boot_close_flush_follows_session_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Boot must pass the session clock into SessionCloseFlush (M3).
+
+    Same shape as the negative controls above: the component takes a clock, but
+    the composition root never handed it one, so the 15:30 decision read the
+    wall instead of the session clock. ``_boot_tail`` imports the caller inside
+    the function (``from tradex_runtime.session_close import SessionCloseFlush``),
+    so the patch target is the source module — an attribute set on ``startup``
+    would shadow a name the call never reads.
+    """
+    captured: dict[str, object] = {}
+    real = SessionCloseFlush
+
+    def spy(flush: Callable[[], Any], **kwargs: Any) -> SessionCloseFlush:
+        captured.update(kwargs)
+        return real(flush, **kwargs)
+
+    monkeypatch.setattr("tradex_runtime.session_close.SessionCloseFlush", spy)
+    # Booted the same way test_boot_starts_the_session_close_flush does.
+    session, _ = _boot_with_strategy()
+    try:
+        assert captured.get("clock") is not None, (
+            "boot must wire the session clock into the 15:30 close flush"
+        )
+    finally:
+        session.stop()
 
 
 def test_a_bar_closes_only_when_the_next_bucket_starts() -> None:

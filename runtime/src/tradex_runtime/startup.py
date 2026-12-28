@@ -1879,7 +1879,7 @@ def _boot_tail(
     if bar_aggregator is not None:
         from tradex_runtime.session_close import SessionCloseFlush
 
-        session_close = SessionCloseFlush(bar_aggregator.flush)
+        session_close = SessionCloseFlush(bar_aggregator.flush, clock=clock)
         _register_day_task("session_close", session_close)
 
     # AC-10 / lane 2f: prove at boot that the order gate actually fires, so
