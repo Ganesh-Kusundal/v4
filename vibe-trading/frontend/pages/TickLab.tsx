@@ -194,7 +194,8 @@ export function TickLab() {
           <span className={cn("rounded px-2 py-0.5 text-xs font-medium", paper.status === "error" ? "bg-danger/15 text-danger" : paperActive ? "bg-success/15 text-success" : "bg-muted text-muted-foreground")}>
             {paper.status.replaceAll("_", " ")}
           </span>
-          <span className="text-muted-foreground">{paper.message}</span>
+          {/* Missed bars or a quiet feed make the paper result unreliable: the server says so in the message. */}
+          <span className={paper.health && (paper.health.stale || paper.health.missed_minutes > 0 || paper.health.dropped_quotes > 0) ? "font-medium text-warning" : "text-muted-foreground"}>{paper.message}</span>
           {view === "run" && <button type="button" className="ml-auto underline" onClick={() => setView("paper")}>{t("tickLab.paperShow")}</button>}
         </div>
       )}
