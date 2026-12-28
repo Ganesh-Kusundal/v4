@@ -304,7 +304,7 @@ function PickChart({ day, pick, live, tick }: { day: string; pick: Pick; live: b
   return (
     <CandlestickChart
       data={shown}
-      markers={pick.fills.map((f) => ({ time: String(f.time - (f.time % 60)), side: f.side, price: f.price }))}
+      markers={pick.fills.map((f) => ({ time: String(f.time - (f.time % 60)), side: f.side, price: Number(f.price.toFixed(2)) }))}
       height={440}
       hideRangeSelector
       serverIndicatorsOnly
