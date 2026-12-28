@@ -2,6 +2,7 @@ import { Suspense, lazy, type ComponentType } from "react";
 import { createBrowserRouter } from "react-router";
 import { RouteErrorBoundary } from "@/components/common/RouteErrorBoundary";
 import { Layout } from "@/components/layout/Layout";
+import { StandaloneLayout } from "@/components/layout/StandaloneLayout";
 
 const CHUNK_RELOAD_KEY = "vt-chunk-reload-path";
 
@@ -147,7 +148,6 @@ export const router = createBrowserRouter([
           { path: "/research-artifacts", element: wrap(ResearchArtifacts) },
           { path: "/backtesting-lab", element: wrap(BacktestingLab) },
           { path: "/tick-lab", element: wrap(TickLab) },
-          { path: "/order-flow", element: wrap(OrderFlow) },
           { path: "/intraday-edge", element: wrap(IntradayEdge) },
           { path: "/portfolio", element: wrap(Portfolio) },
           { path: "/settings", element: wrap(Settings) },
@@ -155,11 +155,14 @@ export const router = createBrowserRouter([
           { path: "/compare", element: wrap(Compare) },
           { path: "/correlation", element: wrap(Correlation) },
           { path: "/options", element: wrap(OptionsLab) },
-
-
-
         ],
       },
     ],
+  },
+  {
+    // Its own full page, outside the sidebar shell; the menu links here.
+    element: <StandaloneLayout />,
+    errorElement: <RouteErrorBoundary />,
+    children: [{ path: "/order-flow", element: wrap(OrderFlow) }],
   },
 ]);
