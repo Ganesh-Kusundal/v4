@@ -9,7 +9,7 @@ minute of the next one.
              ``entry_start`` until 14:00
     first    the day's first entry never goes against its own candle: a long on
              a red candle waits for a green one while the trend still agrees
-    exit     the opposite flip, or the 15:24 decision at the end of the day
+    exit     the opposite flip, or the end of the day: decided at 15:14, filled at the 15:15 open
     reverse  after a flip exit, unless the closed trade lost money
     caps     four trades a day, three once one has lost; none after the day's
              loss reaches ``max_daily_loss_pct`` of the capital
@@ -45,7 +45,7 @@ _BUCKET_MINUTES = 5
 _SESSION_START = time(9, 15)
 _LAST_MINUTE = time(15, 29)
 _ENTRY_END = time(14, 0)
-_TIME_EXIT = time(15, 20)
+_TIME_EXIT = time(15, 10)  # the 15:10 bar closes at 15:14, so the exit fills at the 15:15 open
 _MIN_BARS = 100  # 5-minute bars before the first entry, earlier days included
 _MIN_BARS_TODAY = 10  # before a time exit
 #: Bounds the work per decision; 20 sessions, twice what the day run feeds.

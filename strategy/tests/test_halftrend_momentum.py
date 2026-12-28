@@ -87,7 +87,7 @@ _DOWN, _UP = {"trend": "down", "level": 200.0}, {"trend": "up", "level": 50.0}
 
 def test_flip_fills_at_the_next_minute_and_the_day_ends_flat(monkeypatch) -> None:
     tape = _tape({"10:04": _DOWN}, monkeypatch)
-    assert _fills(tape) == [("10:05", "SELL", 100.0), ("15:25", "BUY", 100.0)]
+    assert _fills(tape) == [("10:05", "SELL", 100.0), ("15:15", "BUY", 100.0)]
 
 
 def test_quantity_is_whole_shares_of_the_capital_share(monkeypatch) -> None:
