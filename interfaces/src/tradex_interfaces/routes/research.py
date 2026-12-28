@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid
+from collections import deque
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -48,14 +49,23 @@ _INVALID_SOURCES = {"synthetic", "unavailable", "unknown", "local_sim"}
 #: Completed-run records the run store keeps (S10).
 _RUNS_CAP = 200
 
-#: The per-point series a completed record stops holding (S10): one point per
-#: candle each, the dominant term in the run store's growth — a lab session
-#: accumulates runs for the life of the process, each carrying tens of
-#: thousands of curve points nothing re-reads. Everything else the payload
-#: carries (metrics, trades, round trips, the drawdown and calendar
-#: summaries, the driver facts) stays, so the run-detail UI and the
-#: report-worthy gate read the same fields as before — minus the series, plus
-#: the one number the UI read off the curve (``final_equity``).
+#: Completed runs whose record still carries its full result, curves included
+#: (S10 review): the run-detail charts and the Compare overlays read the
+#: per-point series off the runs a session is still looking at, so the
+#: freshest completions keep serving them. Each completion past the window
+#: summarizes the oldest retained record in place — the store still stops
+#: growing its curves, while the run list itself stays complete.
+_COMPLETED_CURVE_RETENTION = 50
+
+#: The per-point series a completed record stops holding once it ages out of
+#: ``_COMPLETED_CURVE_RETENTION`` (S10): one point per candle each, the
+#: dominant term in the run store's growth — a lab session accumulates runs
+#: for the life of the process, each carrying tens of thousands of curve
+#: points. Everything else the payload carries (metrics, trades, round trips,
+#: the drawdown and calendar summaries, the driver facts) stays, so the
+#: run-detail UI and the report-worthy gate read the same fields as before —
+#: minus the series, plus the one number the UI read off the curve
+#: (``final_equity``).
 _PER_POINT_SERIES_KEYS = ("equity_curve", "benchmark_curve")
 
 
@@ -320,6 +330,9 @@ def create_research_router(session: Any | None = None) -> APIRouter:
     router = APIRouter(prefix="/api/research", tags=["research"])
     runs: dict[str, dict[str, Any]] = {}
     lock = threading.Lock()
+    # S10 review: completed run ids in completion order, trimmed to the
+    # retention window — the records still holding their per-point series.
+    curve_retained: deque[str] = deque()
 
     def _execute(record: dict[str, Any], spec: Any) -> None:
         try:
@@ -328,16 +341,28 @@ def create_research_router(session: Any | None = None) -> APIRouter:
             else:
                 result = _execute_backtested(spec)
             record["result"] = result
-            record["status"] = "completed"
         except Exception as exc:  # a failed run is a result, not a 500
             record["error"] = {"code": "run_failed", "message": str(exc)}
             record["status"] = "failed"
+        else:
+            # S10 review: the newest completions keep their curves; each
+            # completion past the window summarizes the oldest retained
+            # record in place — the same per-point-series drop, only deferred
+            # past the window. Under the store lock, so a reader snapshots a
+            # store that is never mid-trim; and before this run reads as
+            # completed, so a settled poll never overlaps an elder's
+            # summarize. An id evicted by the run cap meanwhile just drops
+            # out of the trim.
+            if isinstance(result, dict):
+                with lock:
+                    curve_retained.append(record["run_id"])
+                    while len(curve_retained) > _COMPLETED_CURVE_RETENTION:
+                        stale = runs.get(curve_retained.popleft())
+                        if stale is not None and isinstance(stale.get("result"), dict):
+                            stale["result"] = _summarized_result(stale["result"])
+            record["status"] = "completed"
         record["finished_at"] = datetime.now(UTC).isoformat()
         record["report_worthy"] = _is_report_worthy(record)
-        if record["status"] == "completed" and isinstance(record.get("result"), dict):
-            # S10: the store holds completed runs for the life of the process;
-            # keep the summary, not one curve point per candle.
-            record["result"] = _summarized_result(record["result"])
 
     @router.post(
         "/runs",

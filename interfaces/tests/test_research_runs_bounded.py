@@ -1,16 +1,19 @@
-"""Research run records keep summaries, not per-point curves (audit S10).
+"""Research run records stay fresh, then summarize (audit S10).
 
 ``create_research_router`` kept every completed run's full ``result`` —
 including ``equity_curve``/``benchmark_curve`` at one point per candle — in a
 process-local dict that nothing bounded: a lab session accumulates runs until
 the process dies, each holding tens of thousands of curve points.
 
-The contracts pinned here (the ``runs`` dict is closure-local, so both go
+The contracts pinned here (the ``runs`` dict is closure-local, so all go
 through the HTTP surface with the drivers stubbed to finish instantly):
 
-* a completed record keeps its metadata and a summarized result — no
-  per-point curve, metrics and driver facts intact — so read-backs and
-  previews stay honest about what the run produced;
+* a completed run inside the retention window keeps its full result — the
+  per-point series the run-detail charts and the Compare overlays read, plus
+  every summary field — so recent runs never lose their charts;
+* each completion past the window summarizes the oldest retained record in
+  place: the per-point series goes, the metrics and driver facts and the one
+  number the UI read off the curve (``final_equity``) stay;
 * the dict is capped with oldest-first eviction: once the cap is crossed the
   oldest records go, the newest stay readable.
 """
@@ -29,11 +32,13 @@ from tradex_interfaces.routes import research as research_module  # noqa: E402
 from tradex_interfaces.routes.research import _RUNS_CAP, create_research_router  # noqa: E402
 
 _RUNS = _RUNS_CAP
+_POINTS = 20_000
 
 
-def _stub_backtested_result(points: int = 20_000) -> dict[str, Any]:
+def _stub_backtested_result(points: int = _POINTS) -> dict[str, Any]:
     """The wire shape ``_execute_backtested`` produces (report=True), with the
-    equity curve at one point per candle — the part S10 stops storing."""
+    equity curve at one point per candle — the part S10 stops storing once a
+    run ages out of the retention window."""
     return {
         "metrics": {
             "total_return": 0.12,
@@ -101,27 +106,28 @@ def _submit(client: TestClient) -> str:
     return resp.json()["run_id"]
 
 
-def test_completed_run_record_drops_equity_curve(client: TestClient) -> None:
+def test_retained_run_keeps_its_curves_and_summary(client: TestClient) -> None:
     run_id = _submit(client)
     record = _poll(client, run_id)
     assert record["status"] == "completed", record.get("error")
 
     result = record["result"]
     assert isinstance(result, dict)
-    assert "equity_curve" not in result  # the 20,000-point series is gone
-    assert "benchmark_curve" not in result  # the other per-point series too
-    # ... but the summary the UI reads survives: the final mark the curve used
-    # to end on, the metrics, and the driver facts
-    assert result["final_equity"] == pytest.approx(119_999.0)
+    # Inside the retention window the record is the full driver payload: the
+    # per-point series the run-detail charts and Compare overlays read is
+    # still stored, one point per candle.
+    assert len(result["equity_curve"]) == _POINTS
+    assert len(result["benchmark_curve"]) == _POINTS
+    # ...along with everything else the payload carried.
     assert result["metrics"]["net_profit"] == 123.0
     assert result["trades"] and result["trades"][0]["side"] == "BUY"
     assert result["source"] == "datalake"
-    assert result["bars_used"] == 20_000
+    assert result["bars_used"] == _POINTS
     assert record["finished_at"] is not None
     assert record["report_worthy"] is True
 
 
-def test_preview_keeps_metrics_and_reports_an_empty_curve(client: TestClient) -> None:
+def test_preview_serves_the_retained_curve(client: TestClient) -> None:
     run_id = _submit(client)
     record = _poll(client, run_id)
     assert record["status"] == "completed"
@@ -130,8 +136,50 @@ def test_preview_keeps_metrics_and_reports_an_empty_curve(client: TestClient) ->
     assert preview.status_code == 200, preview.text
     body = preview.json()
     assert body["metrics"]["net_profit"] == 123.0
-    assert body["equity_curve"] == []  # no curve stored to serve
+    assert len(body["equity_curve"]) == _POINTS  # the curve is still stored
     assert body["report_worthy"] is True
+
+
+def test_curves_are_summarized_only_past_the_retention_window(
+    client: TestClient, monkeypatch
+) -> None:
+    # The window is a module constant, so the test drives the overflow with a
+    # handful of stub completions instead of the production 50.
+    monkeypatch.setattr(research_module, "_COMPLETED_CURVE_RETENTION", 2)
+    # One run settles before the next is submitted: completion order — the
+    # order the window trims in — is then submission order, deterministically.
+    run_ids = []
+    for _ in range(5):
+        run_id = _submit(client)
+        run_ids.append(run_id)
+        assert _poll(client, run_id)["status"] == "completed"
+    # Re-read the store once every completion has settled: a snapshot taken
+    # when an elder settled predates the completions that go on to summarize
+    # it.
+    records = [client.get(f"/api/research/runs/{rid}").json() for rid in run_ids]
+
+    # The most recent completions keep their per-point series...
+    for record in records[-2:]:
+        result = record["result"]
+        assert len(result["equity_curve"]) == _POINTS
+        assert len(result["benchmark_curve"]) == _POINTS
+    # ...the older ones were summarized in place: the series goes, the final
+    # mark and the rest of the summary stay.
+    for record in records[:-2]:
+        result = record["result"]
+        assert "equity_curve" not in result
+        assert "benchmark_curve" not in result
+        assert result["final_equity"] == pytest.approx(119_999.0)
+        assert result["metrics"]["net_profit"] == 123.0
+        assert result["trades"] and result["trades"][0]["side"] == "BUY"
+
+    # The read-back surfaces follow the record: a summarized elder's preview
+    # is honest about no longer holding a curve, a retained one still draws.
+    elder = client.get(f"/api/research/runs/{records[0]['run_id']}/preview").json()
+    assert elder["metrics"]["net_profit"] == 123.0
+    assert elder["equity_curve"] == []
+    fresh = client.get(f"/api/research/runs/{records[-1]['run_id']}/preview").json()
+    assert len(fresh["equity_curve"]) == _POINTS
 
 
 def test_runs_dict_is_capped(client: TestClient) -> None:
