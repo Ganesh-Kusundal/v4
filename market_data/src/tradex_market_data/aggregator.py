@@ -81,7 +81,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -390,6 +390,7 @@ class BarAggregator:
         self._bucket: _Bucket | None = None
         self._source: str = BarSource.LIVE.value
         self._disposed = False
+        self._day_total: tuple[date, float] | None = None
         self._provisional_default = bool(provisional)
         self._provisional = bool(provisional)
         self._has_streamed_bucket = False
@@ -532,10 +533,15 @@ class BarAggregator:
         self,
         ts_ist: datetime,
         price: Decimal | float,
-        volume: Decimal | float | None,
+        volume: Decimal | float | None = None,
         source: str = "live",
+        *,
+        day_volume: Decimal | float | None = None,
     ) -> None:
         """Feed one trade print (IST-naive timestamp like the datalake).
+
+        ``volume`` is what this print traded; a broker quote carries the day's
+        running total instead, and passes it as ``day_volume``.
 
         ``source`` rides on every frame this quote emits so a consumer can
         tell broker ticks from synthetic replay ticks.
@@ -548,6 +554,8 @@ class BarAggregator:
             return
         p = float(price)
         v = float(volume) if volume is not None else 0.0
+        if day_volume is not None:
+            v = self._traded_since_last(ts_ist.date(), float(day_volume))
         start = bucket_start(ts_ist, self._seconds)
         now = self._now()
 
@@ -614,6 +622,19 @@ class BarAggregator:
         ):
             self._last_forming_emit = now
             self._emit(closed=False)
+
+    def _traded_since_last(self, day: date, total: float) -> float:
+        """Turn the day's running total into what traded since the last quote."""
+        # shortcut: after a feed gap the gap's volume lands in the next bar, split
+        # it from history if a strategy starts reading live bar volume.
+        last = self._day_total
+        if last is None or day > last[0]:
+            self._day_total = (day, total)
+            return 0.0
+        if day < last[0]:
+            return 0.0
+        self._day_total = (day, max(last[1], total))
+        return max(0.0, total - last[1])
 
     # ------------------------------------------------------- late-tick revision
 
@@ -1235,7 +1256,7 @@ class SessionBarAggregator:
         aggregator.on_quote(
             to_ist_naive(quote.timestamp),
             quote.ltp.value,
-            quote.volume.value if quote.volume is not None else None,
+            day_volume=quote.volume.value if quote.volume is not None else None,
         )
 
     # -- the seam the caller owns -------------------------------------------

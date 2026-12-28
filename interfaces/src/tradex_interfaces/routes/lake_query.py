@@ -2129,6 +2129,26 @@ async def lake_query(body: LakeQueryRequest) -> Any:
     return _lake_response(await asyncio.to_thread(_run_query, sql, limit))
 
 
+def latest_breadth() -> dict[str, Any] | None:
+    """The latest session's breadth row, or ``None`` when there is none to show.
+
+    Same window as the desk's breadth card, so both read one cached scan. A
+    failed scan must not take the whole overview page down with it.
+    """
+    import duckdb
+
+    dma, days = 20, 10
+    try:
+        rows = _cached_lake_call(
+            ("breadth", str(_ohlcv_base_path()), dma, days),
+            lambda: _run_breadth(dma, days),
+        )["rows"]
+    except (duckdb.Error, OSError, RuntimeError, ValueError):
+        logger.warning("breadth scan failed", exc_info=True)
+        return None
+    return rows[0] if rows else None
+
+
 @router.post(
     "/breadth",
     response_model=LakeBreadthResponse,

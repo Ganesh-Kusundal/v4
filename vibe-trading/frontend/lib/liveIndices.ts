@@ -29,7 +29,7 @@ export interface LiveIndexItem {
   symbol: string;
   last: number;
   prev_close: number;
-  change_1d_pct: number;
+  change_1d_pct: number | null;
 }
 
 export interface LiveIndexQuote {
@@ -43,9 +43,17 @@ export function overlayLiveIndex<T extends LiveIndexItem>(
   quote: LiveIndexQuote | undefined,
 ): T {
   if (!quote) return item;
-  // Server values only: the quote's own change % when the stream sent one,
-  // otherwise the REST overview value. Never derived from ltp/prevClose.
-  return { ...item, last: quote.ltp, change_1d_pct: quote.changePct ?? item.change_1d_pct };
+  // Server values only, never derived from ltp/prevClose. Without a change of
+  // its own the quote gets none: the overview's belongs to an older price.
+  return { ...item, last: quote.ltp, change_1d_pct: quote.changePct ?? null };
+}
+
+/** The same rule for the Intraday Edge benchmark figures. */
+export function overlayBenchmark<T extends { last: number; changePct: number | null }>(
+  base: T,
+  quote: LiveIndexQuote | undefined,
+): T {
+  return quote ? { ...base, last: quote.ltp, changePct: quote.changePct ?? null } : base;
 }
 
 /** REST overview polling cadence while the live socket is not `live`. */

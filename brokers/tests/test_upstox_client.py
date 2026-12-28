@@ -581,9 +581,21 @@ class TestMarketData:
     def test_get_quote_without_prev_close(self):
         row = dict(self._V3_QUOTE_ROW)
         row.pop("prev_close_price")
+        row.pop("net_change")
         client, _, _ = _make_client([{"data": {"NSE_EQ:RELIANCE": row}}])
         # A missing vendor field must stay None, not collapse to Price(0).
         assert client.get_quote(_equity()).prev_close is None
+
+    @pytest.mark.parametrize(
+        ("net_change", "expected"),
+        [(9.5, Decimal("2490.5")), (-9.5, Decimal("2509.5")), (0, None), (None, None), ("", None)],
+    )
+    def test_index_prev_close_comes_from_the_net_change(self, net_change, expected):
+        """Index rows leave the close empty; a zero change may be a placeholder."""
+        row = {**self._V3_QUOTE_ROW, "prev_close_price": None, "net_change": net_change}
+        client, _, _ = _make_client([{"data": {"NSE_EQ:RELIANCE": row}}])
+        prev_close = client.get_quote(_equity()).prev_close
+        assert (prev_close and prev_close.value) == expected
 
     def test_get_quote_missing_volume_stays_none_and_zero_stays_zero(self):
         missing_row = dict(self._V3_QUOTE_ROW)

@@ -77,8 +77,9 @@ class TestRestrictionsEndpoint:
         assert "2026-12-10" in body["exDates"]
         assert "core" in body["source"]
 
-    def test_trade_to_trade_series_maps_yes(self):
-        resp = _client([_equity("TINY", "T")]).get("/api/market/restrictions/NSE:TINY")
+    @pytest.mark.parametrize("series", ["T", "BE", "BZ", "ST", "SZ"])
+    def test_delivery_only_series_maps_yes(self, series):
+        resp = _client([_equity("TINY", series)]).get("/api/market/restrictions/NSE:TINY")
 
         assert resp.status_code == 200
         assert resp.json()["isT2T"] == "yes"

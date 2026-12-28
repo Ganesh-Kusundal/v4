@@ -69,10 +69,12 @@ const SECTOR_KEYWORDS: Record<string, string[]> = {
   it: ["it ", "it services", "software", "tech"],
   pharma: ["pharma", "health"],
   auto: ["auto"],
-  fmcg: ["fmcg", "consumer", "staples"],
+  fmcg: ["fmcg", "consumer goods", "staples"],
   metals: ["metal", "mining", "steel"],
-  energy: ["energy", "power", "oil", "telecom", "infra"],
+  energy: ["energy", "power"],
   realty: ["realty", "real estate"],
+  "oil & gas": ["oil"],
+  infrastructure: ["infra", "construction", "telecom"],
 };
 
 function signedPct(value: number | null | undefined): string {
@@ -80,7 +82,7 @@ function signedPct(value: number | null | undefined): string {
   return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
 }
 
-function resolveSectorForItem(
+export function resolveSectorForItem(
   cleanSymbol: string,
   itemSector: string,
   sectors: SectorRow[],
@@ -92,16 +94,16 @@ function resolveSectorForItem(
   }
   const lower = itemSector.trim().toLowerCase();
   if (!lower) return null;
-  for (const sec of sectors) {
-    const secKey = sec.sector.trim().toLowerCase();
-    if (lower.includes(secKey)) return sec;
-    const hints = SECTOR_KEYWORDS[secKey];
-    if (hints?.some((h) => lower.includes(h))) return sec;
-  }
-  return null;
+  // A sector named in the industry wins over a keyword: "Financial Services"
+  // is its own index, though Banking's keywords match it too.
+  return (
+    sectors.find((sec) => lower.includes(sec.sector.trim().toLowerCase())) ??
+    sectors.find((sec) => matchesHeatmapSector(cleanSymbol, itemSector, sec)) ??
+    null
+  );
 }
 
-function matchesHeatmapSector(
+export function matchesHeatmapSector(
   cleanSymbol: string,
   itemSector: string,
   selectedSector: SectorRow,

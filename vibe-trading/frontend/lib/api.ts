@@ -556,7 +556,7 @@ export interface MarketIndexSummary {
   color: string;
   last: number;
   prev_close: number;
-  change_1d_pct: number;
+  change_1d_pct: number | null;
   change_period_pct: number;
   high: number;
   low: number;
@@ -594,10 +594,12 @@ export interface MarketOverviewResponse {
     banknifty_vol_20d: Array<number | null>;
     median_vol: number | null;
   };
+  /** Stocks up and down in the session `as_of`; `total` is 0 when there is no count. */
   breadth: {
     advancers: number;
     decliners: number;
     total: number;
+    as_of?: string | null;
     avg_vol_pct: number | null;
     vix_level: number | null;
     regime: "Risk-On" | "Balanced" | "Defensive" | null;

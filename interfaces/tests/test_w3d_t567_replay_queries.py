@@ -516,20 +516,21 @@ def test_two_live_subscribers_share_one_aggregator_volume_once() -> None:
             })
             assert ws.receive_json()["type"] == "subscribed_bars"
 
-        publish(base + timedelta(seconds=5), 100, 10)
-        publish(base + timedelta(seconds=30), 101, 5)
-        publish(base + timedelta(minutes=1, seconds=5), 102, 1)  # closes 10:00
+        # A quote's volume is the day's running total.
+        publish(base + timedelta(seconds=5), 100, 1000)
+        publish(base + timedelta(seconds=30), 101, 1015)
+        publish(base + timedelta(minutes=1, seconds=5), 102, 1016)  # closes 10:00
 
         closed1 = receive_closed(ws1, base)
-        assert closed1["volume"] == 15.0, closed1  # bug: 30 (fed by both)
+        assert closed1["volume"] == 15.0, closed1
 
         # Detach ws1: ws2 still receives bars exactly once.
         ws1.send_json({"type": "unsubscribe_bars", "bars": ["NSE:TEST|1m"]})
         receive_type(ws1, "unsubscribed_bars")  # forming bars may precede the ack
-        publish(base + timedelta(minutes=1, seconds=30), 103, 7)
-        publish(base + timedelta(minutes=2, seconds=5), 104, 1)  # closes 10:01
+        publish(base + timedelta(minutes=1, seconds=30), 103, 1023)
+        publish(base + timedelta(minutes=2, seconds=5), 104, 1024)  # closes 10:01
         closed2 = receive_closed(ws2, base + timedelta(minutes=1))
-        # 10:01 bucket: closing quote of 10:00 (vol 1) + vol 7, counted once.
+        # 10:01 bucket: 1 from the quote that closed 10:00, then 7, counted once.
         assert closed2["volume"] == 8.0, closed2
 
 

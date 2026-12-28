@@ -662,6 +662,14 @@ class TestMarketData:
         # A missing vendor field must stay None, not collapse to Price(0).
         assert client.get_quote(_equity()).prev_close is None
 
+    @pytest.mark.parametrize(("net_change", "expected"), [(120.5, Decimal("23879.5")), (0, None)])
+    def test_index_prev_close_comes_from_the_net_change(self, net_change, expected):
+        """Index rows carry no close; a zero change may be a placeholder."""
+        row = {"last_price": 24000.0, "net_change": net_change}
+        client, _, _ = _make_client([{"data": {"IDX_I": {"13": row}}}])
+        prev_close = client.get_quote(_index()).prev_close
+        assert (prev_close and prev_close.value) == expected
+
     def test_get_quote_missing_volume_stays_none_and_zero_stays_zero(self):
         client, _, _ = _make_client([
             {"data": {"NSE_EQ": {"2885": {"last_price": 2500.0}}}},

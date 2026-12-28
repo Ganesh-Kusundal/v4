@@ -49,6 +49,7 @@ from tradex_brokers.common.provider_common import (
     first_mapping,
     instrument_from_id,
     parse_timestamp,
+    previous_close,
     provider_key,
     unwrap_data,
 )
@@ -333,7 +334,9 @@ class UpstoxApiClient(OrdersMixin, PortfolioMixin, MarketDataMixin, AlertsMixin,
             ltp=_as_price(row.get("last_price", row.get("ltp"))),
             bid=_as_price(bids[0].get("price")) if bids else None,
             ask=_as_price(asks[0].get("price")) if asks else None,
-            prev_close=_as_price(prev_raw) if prev_raw not in (None, "") else None,
+            prev_close=previous_close(
+                prev_raw, row.get("last_price", row.get("ltp")), row.get("net_change")
+            ),
             volume=volume,
             open_interest=open_interest,
             ohlc=ohlc_obj,

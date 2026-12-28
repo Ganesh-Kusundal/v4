@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import struct
 import time
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock
 
+import pytest
 from tradex_domain.instruments import Equity
 from tradex_domain.value_objects import InstrumentId
 from tradex_domain.wire import InstrumentRegistry
@@ -161,22 +163,15 @@ class TestParseTickFrame:
         assert SEGMENT_EXCHANGE[2] == "NFO"
         assert SEGMENT_EXCHANGE[4] == "BSE"
 
-    def test_ltt_ist_wall_emitted_as_utc(self):
-        """Dhan LTT wall numbers are IST; Quote consumers need real UTC."""
-        from datetime import UTC, datetime
-        from zoneinfo import ZoneInfo
-
-        ist = ZoneInfo("Asia/Kolkata")
-        wall = datetime(2026, 9, 22, 19, 35, 10)
-        # Wire epoch: same wall components stamped as if they were UTC.
-        epoch = int(wall.replace(tzinfo=UTC).timestamp())
-        row = parse_tick_frame(
-            struct.pack("<BHBIfI", 2, 0, 5, 569900, 8680.0, epoch)
-        )
+    @pytest.mark.parametrize("clock_ahead", [timedelta(0), timedelta(hours=5, minutes=30)])
+    def test_ltt_is_the_trade_time_on_either_dhan_clock(self, clock_ahead):
+        """Dhan sent the IST wall clock until 19 Nov 2026 and real UTC since."""
+        traded = datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=10)
+        epoch = int((traded + clock_ahead).timestamp())
+        row = parse_tick_frame(struct.pack("<BHBIfI", 2, 0, 1, 2885, 1322.9, epoch))
         assert row is not None
-        expect = wall.replace(tzinfo=ist).astimezone(UTC).isoformat()
-        assert row["last_trade_time"] == expect
-        assert row["timestamp"] == expect
+        assert row["last_trade_time"] == traded.isoformat()
+        assert row["timestamp"] == traded.isoformat()
 
 
 # ---------------------------------------------------------------------------
@@ -266,6 +261,27 @@ class TestBackendDispatch:
         backend.feed_raw(CAPTURED_PREV_CLOSE)
         backend.feed_raw(_oi())
         assert received == []
+
+    def test_quotes_carry_the_previous_close_dhan_sent_that_day(self, monkeypatch):
+        """Dhan sends the close once, on subscribe; every later price needs it."""
+        now = datetime(2026, 12, 28, 6, 0, tzinfo=UTC)
+        clock = MagicMock(wraps=datetime)
+        clock.now.side_effect = lambda tz=None: now.astimezone(tz)
+        monkeypatch.setattr("tradex_brokers.dhan.ws_streams.datetime", clock)
+        backend = self._backend(with_bare_alias=True)
+        received = []
+        self._register_handler(backend, lambda q: received.append(q.prev_close))
+
+        backend.feed_raw(_ticker())
+        backend.feed_raw(_prev_close(prev_close=1280.0))
+        backend.feed_raw(_ticker())
+        backend.feed_raw(_ticker())
+        assert received[0] is None
+        assert [close.value for close in received[1:]] == [Decimal("1280.0")] * 2
+
+        now += timedelta(days=1)  # yesterday's close is now two sessions old
+        backend.feed_raw(_ticker())
+        assert received[-1] is None
 
 
 # ---------------------------------------------------------------------------

@@ -12,6 +12,7 @@ from tradex_domain.timeframe import interval_seconds
 from tradex_market_data.aggregator import (
     BarAggregator,
     BarFrame,
+    RevisedBar,
     bucket_start,
 )
 
@@ -459,3 +460,24 @@ class TestSessionOpenAnchor:
         agg.on_quote(last_of_first, Decimal("110"), Decimal("1"))
         agg.on_quote(self.OPENING + timedelta(hours=1), Decimal("120"), Decimal("1"))
         assert [f.time for f in c.closed_frames] == [_chart_time(self.OPENING)]
+
+
+def test_a_running_day_total_adds_only_what_traded_since_the_last_quote():
+    """A live quote carries the day's volume so far, not the size of one trade."""
+    c = _Collector()
+    agg = _agg(collector=c)
+    for at, total in [
+        (_ist(2026, 7, 15, 10, 0, 1), 1_000_000),  # starting point, adds nothing
+        (_ist(2026, 7, 15, 10, 0, 20), 1_000_050),
+        (_ist(2026, 7, 15, 10, 0, 30), None),  # a price-only packet
+        (_ist(2026, 7, 15, 10, 0, 40), 1_000_080),
+        (_ist(2026, 7, 15, 10, 1, 1), 1_000_100),
+        (_ist(2026, 7, 15, 10, 0, 59), 1_000_090),  # late, already inside the 100
+        (_ist(2026, 7, 15, 10, 1, 30), 1_000_130),
+        (_ist(2026, 7, 16, 9, 15, 1), 2_000_000),  # a new day starts over
+        (_ist(2026, 7, 16, 9, 15, 30), 2_000_007),
+    ]:
+        agg.on_quote(at, Decimal("100"), day_volume=total)
+    agg.flush()
+    closed = [f for f in c.frames if not isinstance(f, RevisedBar) and f.closed]
+    assert [f.volume for f in closed] == [80, 50, 7]

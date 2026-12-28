@@ -50,18 +50,24 @@ def _qty(value: Any) -> float | None:
     return float(value.value) if value is not None else None
 
 
+def change_pct(quote: Quote) -> float | None:
+    """The day change from the quote's own price pair, or ``None`` without one."""
+    ltp, prev = _price(quote.ltp), _price(quote.prev_close)
+    if ltp is None or not prev:
+        return None
+    return round(((ltp - prev) / prev) * 100.0, 4)
+
+
 def quote_payload(quote: Quote, broker: str) -> dict[str, Any]:
     ohlc = quote.ohlc
-    ltp_val = _price(quote.ltp)
-    prev_val = _price(quote.prev_close)
     payload: dict[str, Any] = {
         "instrument": str(quote.instrument.instrument_id),
-        "ltp": ltp_val,
+        "ltp": _price(quote.ltp),
         "bid": _price(quote.bid),
         "ask": _price(quote.ask),
         "volume": _qty(quote.volume),
         "oi": _qty(quote.open_interest),
-        "prev_close": prev_val,
+        "prev_close": _price(quote.prev_close),
         "ohlc": (
             {
                 "open": _price(ohlc.open),
@@ -75,8 +81,9 @@ def quote_payload(quote: Quote, broker: str) -> dict[str, Any]:
         "ts": to_epoch_ms(quote.timestamp) if quote.timestamp is not None else None,
         "broker": broker,
     }
-    if ltp_val is not None and prev_val is not None and prev_val > 0:
-        payload["change_pct"] = round(((ltp_val - prev_val) / prev_val) * 100.0, 4)
+    change = change_pct(quote)
+    if change is not None:
+        payload["change_pct"] = change
     meta = getattr(quote, "metadata", None)
     if isinstance(meta, dict):
         if isinstance(meta.get("greeks"), dict):

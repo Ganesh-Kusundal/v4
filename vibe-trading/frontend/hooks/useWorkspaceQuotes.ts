@@ -18,7 +18,7 @@ const lastNseClose = (now = Date.now()): number => {
 };
 
 const DOWN_POLL_MS = 5_000;
-// Stream frames carry no change %, so it is read again while live to keep it beside a moving price.
+// Stream frames may carry no change %, so it is read again while live to keep it beside a moving price.
 const LIVE_REFRESH_MS = 30_000;
 
 /** Stream prices over batch quotes, whichever arrived last. `asOf` is epoch milliseconds, null when unknown. */

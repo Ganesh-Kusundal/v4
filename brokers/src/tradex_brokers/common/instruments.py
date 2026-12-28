@@ -66,6 +66,19 @@ def as_price(value: object, default: str = "0") -> Price:
     return Price(value=as_decimal(str(value)))
 
 
+def previous_close(close: object, last_price: object, net_change: object) -> Price | None:
+    """The vendor's previous close, or ``None`` when the row does not say.
+
+    Both vendors leave the close out of index rows but still send the change
+    since it. A zero change is not used: it may be a placeholder.
+    """
+    if close not in (None, ""):
+        return as_price(close)
+    change = as_decimal(str(net_change or 0))
+    previous = as_price(last_price).value - change
+    return Price(value=previous) if change and previous > 0 else None
+
+
 def canonical_size_str(value: object) -> str:
     """Normalize a master size field (lot/tick size) to its canonical text form.
 

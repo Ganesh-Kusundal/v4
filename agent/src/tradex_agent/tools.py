@@ -601,7 +601,12 @@ def market_overview_tiles(*, range_input: str = "3M", market: str = "IN") -> dic
 
     from tradex_agent.services import bound
 
-    return compute(bound("overview_loader"), range_input=range_input, market_input=market)
+    return compute(
+        bound("overview_loader"),
+        range_input=range_input,
+        market_input=market,
+        stock_breadth=_lake().latest_breadth,
+    )
 
 
 def get_market_news(

@@ -166,8 +166,13 @@ def get_market_overview(
     range_input: str = "3M",
     market_input: str = "IN",
     quotes: Mapping[str, CandidateQuote] | None = None,
+    stock_breadth: Callable[[], Mapping[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
-    """Port of ``getMarketOverview(range, market)`` over an injected loader."""
+    """Port of ``getMarketOverview(range, market)`` over an injected loader.
+
+    ``stock_breadth`` returns the latest session's advance/decline row for NSE
+    stocks. Without one the breadth counts are zero: index tiles are not breadth.
+    """
     range_name = range_input if range_input in OVERVIEW_RANGES else "3M"
     market = "GLOBAL" if market_input.strip().upper() == "GLOBAL" else "IN"
     target_days = OVERVIEW_RANGES[range_name]
@@ -356,11 +361,7 @@ def get_market_overview(
     live_indices = [
         x for x in indices if x["symbol"] not in excluded and _is_live(x["source"])
     ]
-    live_sectors = [s for s in sectors if _is_live(s["source"])]
-    tracked = len(live_indices) + len(live_sectors)
-    advancers = sum(
-        1 for x in live_indices if x["change_period_pct"] > 0
-    ) + sum(1 for s in live_sectors if s["return_period_pct"] > 0)
+    stocks = (stock_breadth() if stock_breadth and market == "IN" else None) or {}
     avg_vol = (
         _r2(sum(x["ann_vol_pct"] for x in live_indices) / len(live_indices))
         if live_indices
@@ -405,9 +406,10 @@ def get_market_overview(
             "median_vol": _r2(median_vol) if median_vol is not None else None,
         },
         "breadth": {
-            "advancers": advancers,
-            "decliners": tracked - advancers,
-            "total": tracked,
+            "advancers": stocks.get("advances", 0),
+            "decliners": stocks.get("declines", 0),
+            "total": stocks.get("total_symbols", 0),
+            "as_of": stocks.get("date"),
             "avg_vol_pct": avg_vol,
             "vix_level": vix_level,
             "regime": regime,
@@ -433,11 +435,19 @@ _HEATMAP_SECTORS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("Banking", "^NSEBANK", ("SBIN", "HDFCBANK", "ICICIBANK", "AXISBANK", "KOTAKBANK")),
     ("IT", "^CNXIT", ("INFY", "TCS", "WIPRO", "HCLTECH")),
     ("Pharma", "^CNXPHARMA", ("SUNPHARMA", "CIPLA", "DRREDDY")),
-    ("Auto", "^CNXAUTO", ("TATAMOTORS", "MARUTI")),
+    ("Auto", "^CNXAUTO", ("TMPV", "MARUTI", "M&M")),
     ("FMCG", "^CNXFMCG", ("ITC", "HINDUNILVR")),
     ("Metals", "^CNXMETAL", ("TATASTEEL", "HINDALCO", "JSWSTEEL")),
-    ("Energy", "^CNXENERGY", ("RELIANCE", "NTPC", "LT")),
-    ("Realty", "^CNXREALTY", ("DLF",)),
+    ("Energy", "^CNXENERGY", ("RELIANCE", "NTPC", "POWERGRID")),
+    ("Realty", "^CNXREALTY", ("DLF", "GODREJPROP", "OBEROIRLTY")),
+    ("Financial Services", "FINNIFTY", ("BAJFINANCE", "BAJAJFINSV", "SHRIRAMFIN")),
+    ("PSU Banks", "NIFTY PSU BANK", ("SBIN", "BANKBARODA", "PNB", "CANBK")),
+    ("Healthcare", "NIFTY HEALTHCARE", ("APOLLOHOSP", "MAXHEALTH", "FORTIS")),
+    ("Oil & Gas", "NIFTY OIL AND GAS", ("ONGC", "BPCL", "IOC")),
+    ("Consumer Durables", "NIFTY CONSR DURBL", ("TITAN", "HAVELLS", "DIXON")),
+    ("Media", "NIFTY MEDIA", ("ZEEL", "SUNTV", "PVRINOX")),
+    ("Infrastructure", "NIFTYINFRA", ("LT", "BHARTIARTL", "ULTRACEMCO")),
+    ("Defence", "NIFTY IND DEFENCE", ("HAL", "BEL", "BDL")),
 )
 
 

@@ -31,7 +31,7 @@ const overview = {
   performance_series: { dates: [], series: {} },
   sectors: [],
   volatility_series: { dates: [], nifty_vol_20d: [], banknifty_vol_20d: [], median_vol: null },
-  breadth: { advancers: 1, decliners: 1, total: 2, avg_vol_pct: 12, vix_level: 14, regime: "Risk-On" },
+  breadth: { advancers: 188, decliners: 308, total: 500, as_of: "2026-12-24", avg_vol_pct: 12, vix_level: 14, regime: "Risk-On" },
 } as unknown as MarketOverviewResponse;
 
 const snapshot = {
@@ -65,6 +65,21 @@ describe("Dashboard numbers", () => {
     expect(vix.getByText("+4.50%").parentElement).toHaveClass("text-danger");
     expect(vix.getByText("-8.75%")).toHaveClass("text-success");
     expect(screen.getByText(/3M regime/)).toBeInTheDocument();
+  });
+
+  it("counts stocks up and down for the latest session, and shows no count when there is none", async () => {
+    const { unmount } = show();
+    expect(await screen.findByText("188 up · 308 down")).toBeInTheDocument();
+    expect(screen.getByText(/of 500 stocks, 2026-12-24/)).toBeInTheDocument();
+    unmount();
+
+    // An undated count is the old one, over a dozen indices: not stocks.
+    mocked.getMarketOverview.mockResolvedValue({
+      ...overview, breadth: { ...overview.breadth, advancers: 9, decliners: 3, total: 12, as_of: undefined },
+    });
+    show();
+    expect(await screen.findByText(/3M regime/)).toBeInTheDocument();
+    expect(screen.queryByText(/ up · /)).not.toBeInTheDocument();
   });
 
   it("shows the portfolio without waiting for the market, and says when it is still loading", async () => {

@@ -86,14 +86,108 @@ def test_overview_no_data_regime_is_null() -> None:
     assert payload["breadth"]["total"] == 0
 
 
+#: A row of the lake breadth scan (``lake_query._run_breadth``).
+_BREADTH_ROW = {
+    "date": "2026-12-24",
+    "total_symbols": 500,
+    "above_dma": 210,
+    "pct_above_dma": 42.0,
+    "advances": 188,
+    "declines": 308,
+}
+
+
+def _counts(breadth: dict[str, Any]) -> tuple[Any, ...]:
+    return tuple(breadth[k] for k in ("advancers", "decliners", "total", "as_of"))
+
+
+def test_overview_breadth_counts_stocks_not_index_tiles() -> None:
+    payload = get_market_overview(_loader, stock_breadth=lambda: _BREADTH_ROW)
+    assert _counts(payload["breadth"]) == (188, 308, 500, "2026-12-24")
+
+
+def test_overview_breadth_is_empty_without_a_stock_count() -> None:
+    # Live index tiles are present here; they are not breadth.
+    for payload in (
+        get_market_overview(_loader),
+        get_market_overview(_loader, stock_breadth=lambda: None),
+        # NSE stocks say nothing about the global page.
+        get_market_overview(
+            lambda s, d: (_bars(), "yahoo"),
+            market_input="GLOBAL",
+            stock_breadth=lambda: _BREADTH_ROW,
+        ),
+    ):
+        assert _counts(payload["breadth"]) == (0, 0, 0, None)
+
+
+def test_latest_breadth_is_the_newest_row_and_survives_a_failed_scan(monkeypatch) -> None:
+    import duckdb
+    from tradex_interfaces.routes import lake_query
+
+    def answer(result: Any) -> Any:
+        def scan(dma: int, days: int) -> dict[str, Any]:
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        monkeypatch.setattr(lake_query, "_run_breadth", scan)
+        lake_query._invalidate_lake_cache()
+        return lake_query.latest_breadth()
+
+    older = {**_BREADTH_ROW, "date": "2026-12-23"}
+    assert answer({"ok": True, "rows": [_BREADTH_ROW, older]}) == _BREADTH_ROW
+    assert answer({"ok": False, "error": "empty_datalake", "rows": []}) is None
+    assert answer(OSError("partition replaced while reading")) is None
+    assert answer(duckdb.IOException("no files found")) is None
+    lake_query._invalidate_lake_cache()
+
+
+def test_app_route_and_chat_tool_share_the_stock_breadth(monkeypatch) -> None:
+    from tradex_agent import services, tools
+    from tradex_interfaces.fastapi_app import create_app
+    from tradex_interfaces.routes import lake_query, market_overview
+
+    monkeypatch.setattr(lake_query, "latest_breadth", lambda: _BREADTH_ROW)
+    monkeypatch.setattr(market_overview, "datalake_loader", _loader)
+    services._resolved.pop("overview_loader", None)
+    try:
+        page = TestClient(create_app()).get("/api/market/overview").json()
+        chat = tools.market_overview_tiles()
+    finally:
+        services._resolved.pop("overview_loader", None)
+    assert _counts(page["breadth"]) == (188, 308, 500, "2026-12-24")
+    assert chat["breadth"] == page["breadth"]
+
+
 def test_heatmap_service_sectors() -> None:
     result = compute_indian_heatmap(_loader)
     assert result.payload["market"] == "IN"
-    assert len(result.payload["sectors"]) == 8
-    assert len(result.sectors) == 8
+    names = [s["sector"] for s in result.payload["sectors"]]
+    assert names == [s.sector for s in result.sectors]
+    assert len(set(names)) == 16
     banking = result.payload["sectors"][0]
     assert banking["sector"] == "Banking"
     assert banking["status"] in ("Strong", "Mixed", "Weak")
+
+
+def test_every_heatmap_index_is_kept_in_the_lake() -> None:
+    from tradex_application.market_overview import _HEATMAP_SECTORS
+    from tradex_interfaces.routes.market_overview import _LAKE_ALIASES
+    from tradex_market_data.paths import BENCHMARK_SYMBOLS
+
+    lake = {_LAKE_ALIASES.get(sym, sym.replace(" ", "")) for _, sym, _ in _HEATMAP_SECTORS}
+    assert lake - set(BENCHMARK_SYMBOLS) == set()
+
+
+def test_every_sector_peer_is_a_current_nifty_500_stock() -> None:
+    from tradex_application.desk.workspace import _DEFAULT_SECTORS
+    from tradex_application.market_overview import _HEATMAP_SECTORS
+    from tradex_domain.universe import load_universe
+
+    peers = {p for *_, names in _HEATMAP_SECTORS for p in names}
+    peers |= {p for s in _DEFAULT_SECTORS for p in s.liquid_peers}
+    assert peers - {inst.symbol for inst in load_universe("nifty500")} == set()
 
 
 # -- routes ------------------------------------------------------------------

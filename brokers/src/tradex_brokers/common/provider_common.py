@@ -29,6 +29,7 @@ from tradex_brokers.common.instruments import (
     instrument_from_id,
     option_chain_from_master,
     parse_date,
+    previous_close,
     provider_key,
     resolve_instrument,
 )
@@ -163,6 +164,7 @@ __all__ = [
     "option_chain_from_master",
     "parse_date",
     "parse_timestamp",
+    "previous_close",
     "provider_key",
     "require_success",
     "resolve_instrument",

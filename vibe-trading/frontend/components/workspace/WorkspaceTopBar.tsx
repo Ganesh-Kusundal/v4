@@ -211,7 +211,8 @@ function MarketStrip({ quotes }: { quotes: Record<string, LiveQuote> }) {
     const row = market?.indices.find((index) => gatewayLiveIndexId(index.symbol) === id);
     const quote = quotes[id];
     const last = quote ? formatPoints(quote.ltp) : row && liveText(row, formatPoints(row.last));
-    const change = quote?.changePct == null ? row && liveText(row, formatChange(row.change_1d_pct)) : formatChange(quote.changePct);
+    // The overview's change belongs to its own, older price.
+    const change = quote ? formatChange(quote.changePct) : row && liveText(row, formatChange(row.change_1d_pct));
     return (
       <>
         <span>{last ?? UNKNOWN_TEXT}</span>

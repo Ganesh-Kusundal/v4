@@ -509,7 +509,7 @@ export function Dashboard() {
                 </div>
               ))
             : headlineIndices.map((item) => {
-                const DayArrow = item.change_1d_pct >= 0 ? TrendingUp : TrendingDown;
+                const DayArrow = (item.change_1d_pct ?? 0) >= 0 ? TrendingUp : TrendingDown;
                 const dayTone = changeTone(item.symbol, item.change_1d_pct);
                 const periodTone = changeTone(item.symbol, item.change_period_pct);
                 const isFocused = focusedSymbol === item.symbol;
@@ -573,7 +573,7 @@ export function Dashboard() {
                           )}
                         >
                           <span className="text-[11px] font-normal text-muted-foreground">1D</span>
-                          {!synthetic && <DayArrow className="h-3.5 w-3.5" aria-hidden="true" />}
+                          {!synthetic && item.change_1d_pct !== null && <DayArrow className="h-3.5 w-3.5" aria-hidden="true" />}
                           <span>{liveText(item, formatSignedPct(item.change_1d_pct, 2))}</span>
                         </div>
                         <div className="mt-0.5 text-[11px] text-muted-foreground">
@@ -955,13 +955,14 @@ export function Dashboard() {
             ) : null}
           </div>
 
-          {market && (
+          {market?.breadth.as_of && (
             <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-border/60 pt-3 text-xs text-muted-foreground">
               <span>
                 Breadth{" "}
                 <span className="font-mono tabular-nums font-medium text-foreground">
-                  {market.breadth.advancers} / {market.breadth.total} advancing
-                </span>
+                  {market.breadth.advancers} up · {market.breadth.decliners} down
+                </span>{" "}
+                of {market.breadth.total} stocks, {market.breadth.as_of}
               </span>
             </div>
           )}

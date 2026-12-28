@@ -39,6 +39,7 @@ import {
   type JournalEntry,
   type PositionPlan,
 } from "@/lib/intradayEdge";
+import { overlayBenchmark } from "@/lib/liveIndices";
 import { cn } from "@/lib/utils";
 import { toDisplaySymbol } from "../../shared/symbols.ts";
 
@@ -530,31 +531,11 @@ export function IntradayEdge() {
 
   const { state, computed } = workspace;
 
-  const liveHeatmapBenchmarks: IndianMarketHeatmapResponse["benchmarks"] | null = (() => {
-    const base = heatmap?.benchmarks ?? null;
-    if (!base) return null;
-    const niftyTick = liveQuotes["IDX:NIFTY"];
-    const sensexTick = liveQuotes["IDX:SENSEX"];
-    if (!niftyTick && !sensexTick) return base;
-    return {
-      nifty50:
-        base.nifty50 && niftyTick
-          ? {
-              ...base.nifty50,
-              last: niftyTick.ltp,
-              changePct: niftyTick.changePct ?? base.nifty50.changePct,
-            }
-          : base.nifty50,
-      sensex:
-        base.sensex && sensexTick
-          ? {
-              ...base.sensex,
-              last: sensexTick.ltp,
-              changePct: sensexTick.changePct ?? base.sensex.changePct,
-            }
-          : base.sensex,
-    };
-  })();
+  const benchmarks = heatmap?.benchmarks ?? null;
+  const liveHeatmapBenchmarks: IndianMarketHeatmapResponse["benchmarks"] | null = benchmarks && {
+    nifty50: overlayBenchmark(benchmarks.nifty50, liveQuotes["IDX:NIFTY"]),
+    sensex: overlayBenchmark(benchmarks.sensex, liveQuotes["IDX:SENSEX"]),
+  };
 
   const liveState: IntradayEdgeState = (() => {
     if (Object.keys(liveQuotes).length === 0) return state;

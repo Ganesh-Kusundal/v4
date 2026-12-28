@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -131,6 +132,23 @@ def _run_snapshot(broker: _BatchBroker, count: int) -> list:
 
     asyncio.run(_main())
     return sent
+
+
+@pytest.mark.parametrize(
+    ("prev_close", "expected"),
+    [("98", 2.0408), ("0", None), (None, None)],
+)
+def test_quote_frame_carries_the_change_with_the_price(prev_close, expected) -> None:  # noqa: ANN001
+    """A price without its own change ends up next to an older one on screen."""
+    inst = Equity.of("NSE", "RELIANCE")
+    conn = _WsClientSession(None, None, None, None, 16, None)
+    conn.wanted, conn.depth_mode = {inst.instrument_id: inst}, {}
+    conn.last_ltp, conn.dropped = {}, [0]
+    sent: list = []
+    conn._enqueue_tick = lambda frame: sent.append(frame) or 0
+    close = Price(Decimal(prev_close)) if prev_close else None
+    conn._send_quote(replace(_quote(inst), prev_close=close))
+    assert sent[0].get("change_pct") == expected
 
 
 def test_snapshot_uses_one_batch_call() -> None:

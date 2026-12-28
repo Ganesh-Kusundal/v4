@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   dashboardOverviewPollMs,
   gatewayLiveIndexId,
+  overlayBenchmark,
   overlayLiveIndex,
 } from "../liveIndices";
 
@@ -30,14 +31,27 @@ describe("overlayLiveIndex", () => {
     expect(out.change_1d_pct).toBe(2.5);
   });
 
-  it("keeps the REST change when the quote lacks changePct (never derived)", () => {
+  it("drops the REST change when the quote lacks changePct: it belongs to an older price", () => {
     const out = overlayLiveIndex(item, { ltp: 102 });
-    expect(out.change_1d_pct).toBe(0);
+    expect(out.change_1d_pct).toBeNull();
     expect(out.last).toBe(102);
   });
 
   it("passes the item through untouched without a quote", () => {
     expect(overlayLiveIndex(item, undefined)).toBe(item);
+  });
+});
+
+describe("overlayBenchmark", () => {
+  const base = { symbol: "NIFTY", last: 100, changePct: 0.1 };
+
+  it("shows the live price with its own change, or with none", () => {
+    expect(overlayBenchmark(base, { ltp: 99, changePct: -0.9 })).toEqual({ symbol: "NIFTY", last: 99, changePct: -0.9 });
+    expect(overlayBenchmark(base, { ltp: 99 })).toEqual({ symbol: "NIFTY", last: 99, changePct: null });
+  });
+
+  it("keeps the server pair without a live quote", () => {
+    expect(overlayBenchmark(base, undefined)).toBe(base);
   });
 });
 

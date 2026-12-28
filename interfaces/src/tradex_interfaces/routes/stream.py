@@ -43,6 +43,8 @@ from tradex_domain.market import Depth, Quote
 from tradex_domain.timeframe import to_timeframe
 from tradex_domain.timezones import IST_ZONE
 from tradex_domain.value_objects import InstrumentId
+from tradex_market_data.aggregator import RevisedBar
+from tradex_market_data.quotes import change_pct
 from tradex_runtime.replay_controller import (
     ReplayController,
     ReplayStartParams,
@@ -669,6 +671,9 @@ class _WsClientSession:
             "bid": str(quote.bid.value) if quote.bid is not None else None,
             "ask": str(quote.ask.value) if quote.ask is not None else None,
         }
+        change = change_pct(quote)
+        if change is not None:
+            frame["change_pct"] = change
         if quote.depth is not None and self.depth_mode.get(iid) != "off":
             frame["depth"] = {
                 "buy": _book_side(quote.depth.bids),
@@ -1073,6 +1078,10 @@ class _WsClientSession:
         # Replay bars deliberately do NOT come through here: the
         # controller frames its own SIM bars so it can track its own
         # bucket closure. This path is live bars only.
+        if isinstance(frame, RevisedBar):
+            # A late tick changed a bar that already closed. Clients re-read
+            # closed bars from history; an older bar here would move them back.
+            return
         self.dropped[0] += self._track_drop(self._enqueue_tick({
             "type": "bar",
             "instrument": frame.instrument,
@@ -1162,7 +1171,7 @@ class _WsClientSession:
             price = quote.ltp.value
             volume = quote.volume.value if quote.volume is not None else None
             try:
-                agg.on_quote(ts_ist, price, volume)
+                agg.on_quote(ts_ist, price, day_volume=volume)
             except Exception:
                 log.exception("bar aggregation failed for %s", iid)
 

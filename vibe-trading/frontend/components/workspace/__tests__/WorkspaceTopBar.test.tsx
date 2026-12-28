@@ -177,6 +177,8 @@ it("keeps the market strip, with dashes, after a failed read", async () => {
     render(bar({ quotes: { "IDX:NIFTY": { instrument: "IDX:NIFTY", ltp: 24100.5 } as Props["quotes"][string] } }));
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByText("13.50")).toBeInTheDocument();
+    // The overview's change belongs to the overview's older price.
+    expect(screen.getByText("Nifty 50").parentElement).toHaveTextContent("Nifty 5024,100.50—");
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(screen.queryByText("13.50")).toBeNull();
     expect(screen.getByText("VIX").parentElement).toHaveTextContent("VIX——");

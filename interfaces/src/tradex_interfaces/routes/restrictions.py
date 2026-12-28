@@ -32,8 +32,8 @@ def set_corporate_action_store(store: CorporateActionStore) -> None:
     corporate_action_store = store
 
 
-_T2T_SERIES = {"T", "T2T", "TS"}
-_MAIN_BOARD_SERIES = {"EQ", "BE", "BZ", "BL"}
+#: Delivery only, no intraday: BE and BZ on the main board, ST and SZ for SMEs.
+_T2T_SERIES = {"T", "T2T", "TS", "BE", "BZ", "ST", "SZ"}
 
 
 def _meta_value(instrument: Any, *names: str) -> Any:
@@ -65,7 +65,7 @@ def _t2t_state(series: str | None, instrument: Any) -> str:
         return "yes"
     if series in _T2T_SERIES:
         return "yes"
-    if series in _MAIN_BOARD_SERIES:
+    if series == "EQ":
         return "no"
     return "unknown"
 

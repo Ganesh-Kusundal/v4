@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable
+from typing import Any
 
 from fastapi import APIRouter
 from tradex_application.desk.indicators import Bar
@@ -42,6 +43,7 @@ _LAKE_ALIASES = {
     "^CNXFMCG": "NIFTYFMCG",
     "^CNXMETAL": "NIFTYMETAL",
     "^CNXENERGY": "NIFTYENERGY",
+    "^CNXREALTY": "NIFTYREALTY",
 }
 
 #: The app binds the market graph's Yahoo client here (``_wire_compat``);
@@ -131,6 +133,7 @@ def mark_overview_cache_stale() -> None:
 def create_market_overview_router(
     *,
     loader: SeriesLoader | None = None,
+    stock_breadth: Callable[[], dict[str, Any] | None] | None = None,
     state_provider: StateProvider | None = None,
     state_sink: StateSink | None = None,
     state_lock: asyncio.Lock | None = None,
@@ -148,7 +151,9 @@ def create_market_overview_router(
             overview_cache,
             overview_flights,
             (range, market),
-            lambda: get_market_overview(load, range_input=range, market_input=market),
+            lambda: get_market_overview(
+                load, range_input=range, market_input=market, stock_breadth=stock_breadth
+            ),
             overview_ttl,
         )
 

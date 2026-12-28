@@ -206,7 +206,7 @@ class TestSubscribeBarsContract:
             bus.publish(Quote(
                 instrument=Equity.of("NSE", "TEST"),
                 ltp=Price(Decimal("106")),
-                volume=Quantity(Decimal("2")),
+                volume=Quantity(Decimal("1000000")),
                 timestamp=base + timedelta(seconds=30),
             ))
             time_deadline = time.monotonic() + 3
@@ -219,15 +219,22 @@ class TestSubscribeBarsContract:
             assert frames["1m"]["open"] == 100
             assert frames["1m"]["high"] == 106
             assert frames["1m"]["close"] == 106
-            assert frames["1m"]["volume"] == 12
+            # The feed sends the day's total: the first one only sets the start.
+            assert frames["1m"]["volume"] == 10
             assert frames["1m"]["closed"] is False
             assert frames["1m"]["provisional"] is False
             assert frames["5m"]["open"] == 106
             assert frames["5m"]["provisional"] is True
             bus.publish(Quote(
                 instrument=Equity.of("NSE", "TEST"),
+                ltp=Price(Decimal("106")),
+                volume=Quantity(Decimal("1000050")),
+                timestamp=base + timedelta(seconds=40),
+            ))
+            bus.publish(Quote(
+                instrument=Equity.of("NSE", "TEST"),
                 ltp=Price(Decimal("103")),
-                volume=Quantity(Decimal("1")),
+                volume=Quantity(Decimal("1000060")),
                 timestamp=base + timedelta(seconds=65),
             ))
             deadline = time.monotonic() + 3
@@ -245,7 +252,7 @@ class TestSubscribeBarsContract:
             assert closed["open"] == 100
             assert closed["high"] == 106
             assert closed["close"] == 106
-            assert closed["volume"] == 12
+            assert closed["volume"] == 60
 
     def test_missing_current_bucket_marks_first_live_frame_provisional(self):
         import time
@@ -1331,6 +1338,51 @@ class TestOnBarFrameIntegrityHook:
         frame = mock_feed.on_bar_frame.call_args[0][0]
         assert frame.closed is True
         assert frame.source == "live"
+
+    def test_late_tick_for_a_closed_bar_is_not_streamed(self, caplog):
+        """A correction to a closed bar neither fails nor sends the client back in time."""
+        import time
+        from datetime import timedelta
+        from decimal import Decimal
+        from zoneinfo import ZoneInfo
+
+        from tradex_domain.instruments import Equity
+        from tradex_domain.market import Quote
+        from tradex_domain.value_objects import Price
+
+        bus = ReactiveBus()
+        session = MagicMock()
+        session.state = "READY"
+        session.bus = bus
+        app = create_app(session=session)
+        base = datetime(2026, 7, 15, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+
+        with TestClient(app).websocket_connect("/api/stream") as ws:
+            ws.send_json({
+                "type": "subscribe_bars",
+                "bars": [{"instrument": "NSE:LATETICK", "interval": "1m"}],
+            })
+            assert ws.receive_json()["type"] == "subscribed_bars"
+
+            # 10:00:50 arrives after 10:01:05 has closed the 10:00 bar.
+            for price, seconds in ((100, 5), (101, 65), (105, 50), (102, 125)):
+                bus.publish(Quote(
+                    instrument=Equity.of("NSE", "LATETICK"),
+                    ltp=Price(Decimal(price)),
+                    timestamp=base + timedelta(seconds=seconds),
+                ))
+                time.sleep(0.05)
+
+            bars = []
+            while not bars or bars[-1]["close"] != 102:
+                msg = ws.receive_json()
+                if msg["type"] == "bar":
+                    bars.append(msg)
+
+        assert "shared bar frame subscriber failed" not in caplog.text
+        assert [b["time"] for b in bars] == sorted(b["time"] for b in bars)
+        # The two real closes only: a correction would count as an out-of-order bar.
+        assert session.market_feed.on_bar_frame.call_count == 2
 
     def test_forming_bar_does_not_call_market_feed_on_bar_frame(self):
         """Forming (open) bars must not trigger on_bar_frame."""

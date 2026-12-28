@@ -14,6 +14,7 @@ import json
 import logging
 import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from datetime import date, datetime
 from typing import Any
 
 from tradex_domain import build_depth
@@ -25,6 +26,7 @@ from tradex_domain.errors import (
 from tradex_domain.execution import Order, Position
 from tradex_domain.instruments import Instrument
 from tradex_domain.market import Depth, Quote
+from tradex_domain.timezones import IST_ZONE
 from tradex_domain.value_objects import InstrumentId
 
 from tradex_brokers.common.ws_reconnect import AutoReconnectMixin
@@ -274,6 +276,7 @@ class DhanMarketDataStreamBackend(_DhanLedgerFeedMixin, AutoReconnectMixin):
             provider_key=self._registry.provider_key
         )
         self._instrument_cache: dict[str, Instrument] = {}
+        self._prev_closes: dict[InstrumentId, tuple[date, float]] = {}
         self._ws: Any | None = None
         self._closing = False
         self._state_lock = threading.RLock()
@@ -377,11 +380,9 @@ class DhanMarketDataStreamBackend(_DhanLedgerFeedMixin, AutoReconnectMixin):
     def _dispatch_row(self, row: dict[str, Any]) -> None:
         """Build a Quote from a REST-shaped row and fan out to handlers.
 
-        Only frames carrying an LTP (ticker/quote/full) produce quotes; OI and
-        prev-close frames have no price update and are skipped.
+        Only frames carrying an LTP (ticker/quote/full) produce quotes. Dhan sends
+        the previous close once, on subscribe, so it is kept for that day's quotes.
         """
-        if "last_price" not in row:
-            return
         security_id = row.get("security_id")
         if security_id is None:
             return
@@ -390,6 +391,14 @@ class DhanMarketDataStreamBackend(_DhanLedgerFeedMixin, AutoReconnectMixin):
         )
         if instrument is None:
             return
+        today = datetime.now(IST_ZONE).date()
+        if row.get("prev_close"):
+            self._prev_closes[instrument.instrument_id] = (today, row["prev_close"])
+        if "last_price" not in row:
+            return
+        day, prev_close = self._prev_closes.get(instrument.instrument_id, (None, None))
+        if day == today:
+            row = {**row, "prev_close": prev_close}
         quote = row_to_quote(instrument, row, provider="dhan")
         fan_out_handlers(self._quote_handlers, quote, logger=log)
 

@@ -737,6 +737,7 @@ def create_app(
 
     # -- Wave 4a routes (W4A T5/T7/T8; INT registration at merge) --------------
     from tradex_interfaces.routes.artifacts import router as artifacts_router
+    from tradex_interfaces.routes.lake_query import latest_breadth
     from tradex_interfaces.routes.market_overview import (
         create_market_overview_router,
     )
@@ -822,6 +823,7 @@ def create_app(
         create_desk_router(_desk, binding=_desk_binding, evidence=_desk_evidence)
     )
     app.include_router(create_market_overview_router(
+            stock_breadth=latest_breadth,
             state_provider=(lambda: _desk_binding.get()[0]) if _desk_binding else None,
             state_sink=(lambda s: _desk_binding.set(s, bump=False)) if _desk_binding else None,
             state_lock=_desk_binding.lock if _desk_binding else None,

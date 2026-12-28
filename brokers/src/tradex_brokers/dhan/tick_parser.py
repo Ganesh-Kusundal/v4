@@ -26,7 +26,7 @@ so the shared ``_row_to_quote`` mapper can consume them unchanged.
 from __future__ import annotations
 
 import struct
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from tradex_domain.timezones import IST_ZONE as _IST
@@ -87,8 +87,8 @@ def _assert_wire_codes_match_segments() -> dict[int, str]:
 #: ``.get(code)`` returns ``None`` for an unknown code (e.g. 6) — unchanged.
 SEGMENT_EXCHANGE: dict[int, str] = _assert_wire_codes_match_segments()
 
-#: Dhan LTT is IST wall-clock seconds encoded as a Unix timestamp (as if UTC).
-#: Zone from the shared domain timezone module.
+#: How far this machine's clock may lag Dhan's before a trade time reads as future.
+_CLOCK_SLACK = timedelta(minutes=5)
 
 #: Struct layout per Dhan binary message type (header + payload fields).
 _TICKER = struct.Struct("<BHBIfI")  # type, len, seg, secid, ltp, ltt
@@ -112,18 +112,21 @@ _MSG_TYPES = {
 
 
 def _epoch_to_iso(epoch: int) -> str:
-    """Convert a Dhan LTT epoch to ISO 8601 UTC.
+    """Convert a Dhan LTT epoch to ISO 8601 UTC, whichever clock Dhan used.
 
-    Measured live (NSE + MCX): the wire integer is IST wall clock encoded as a
-    Unix timestamp *as if* those components were UTC. Reading it as UTC leaves
-    ``Quote.timestamp`` ~5.5h in the future and breaks mark freshness.
+    Dhan sent the IST wall clock encoded as if it were UTC (measured live in
+    September 2026) and changed to real UTC in late November without saying so.
+    A trade cannot be in the future, so a number that is can only be the IST clock.
     """
     try:
-        # ponytail: one shared decode — all frame types call this
-        wall = datetime.fromtimestamp(epoch, tz=UTC).replace(tzinfo=None)
-        return wall.replace(tzinfo=_IST).astimezone(UTC).isoformat()
+        traded = datetime.fromtimestamp(epoch, tz=UTC)
     except (OverflowError, OSError, ValueError):
         return datetime.now(UTC).isoformat()
+    # shortcut: an IST-clock trade over 5.5h old reads 5.5h late,
+    # drop this branch once Dhan documents UTC.
+    if traded > datetime.now(UTC) + _CLOCK_SLACK:
+        traded = traded.replace(tzinfo=_IST).astimezone(UTC)
+    return traded.isoformat()
 
 
 def _depth_rows(raw: bytes) -> dict[str, list[dict[str, Any]]]:
