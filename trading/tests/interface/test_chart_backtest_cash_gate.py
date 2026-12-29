@@ -173,12 +173,28 @@ class TestTheRouteArmsTheCashGate:
 
     def test_the_route_reports_signals_it_could_not_fill(self) -> None:
         """A signal on the final bar is unfilled, and the response says so
-        rather than quietly returning a trade count that does not add up."""
-        resp = _post(_client())
+        rather than quietly returning a trade count that does not add up.
+
+        The window is cut at a bar the strategy entered on. Run to the lake's
+        newest bar instead and the count is whatever that bar happens to do: it
+        read 1 on 2026-12-29, when the newest bar carried a signal.
+        """
+        client = _client()
+        resp = _post(client)
         assert resp.status_code == 200, resp.text
-        metrics = resp.json()["metrics"]
-        assert "num_unfilled" in metrics
-        assert metrics["num_unfilled"] == 0
+        entry = next(
+            t for t in resp.json()["trades"]
+            if t["reason"].startswith("breakout") and not t["rejected"]
+        )
+        # A daily bar is stamped at the start of its IST day, and an entry fills
+        # on the bar after its signal: one second earlier ends the window on the
+        # signal bar, a day later takes in the whole bar it filled on.
+        on_signal_bar = _post(client, to=entry["time"] - 1).json()["metrics"]
+        on_fill_bar = _post(client, to=entry["time"] + 86_399).json()["metrics"]
+
+        assert on_signal_bar["num_unfilled"] == 1
+        assert on_fill_bar["num_unfilled"] == 0
+        assert on_fill_bar["num_trades"] > on_signal_bar["num_trades"]
 
 
 class TestAnUnaffordableRunIsA422:
