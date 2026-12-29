@@ -92,10 +92,12 @@ import logging
 import os
 import shutil
 import threading
-from dataclasses import dataclass
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
@@ -166,6 +168,21 @@ _QUARANTINE_METRIC = "datalake_quarantine_total"
 #: different corrupt files for the same symbol in the same second cannot
 #: resolve to one destination and one of the files be overwritten.
 _quarantine_lock = threading.Lock()
+
+#: Threads for the per-partition read and write of one upsert. Parquet decode,
+#: encode and fsync release the GIL, so a one-minute batch of 520 symbols is
+#: not one long serial pass that a busy server starves.
+_PARTITION_WORKERS = 8
+
+
+def _map_partitions(fn: Callable[[Any], Any], items: list[Any]) -> list[Any]:
+    """``[fn(i) for i in items]``, in order, on threads when there are many."""
+    if len(items) < 2 * _PARTITION_WORKERS:
+        return [fn(item) for item in items]
+    with ThreadPoolExecutor(
+        max_workers=_PARTITION_WORKERS, thread_name_prefix="lake-partition"
+    ) as pool:
+        return list(pool.map(fn, items))
 
 # ponytail: calendar constants single-sourced (domain/market_calendar.py); keep
 # local aliases so this module's grep for _MARKET_OPEN still hits.
@@ -311,6 +328,9 @@ class _MergeOutcome:
     conflicts: int = 0
     #: How many rows were written.
     written: int = 0
+    #: Set by the append path: the whole partition to write, already in Arrow.
+    #: ``merged`` is then only the rows to add.
+    table: pa.Table | None = None
 
 
 def market_session_mask(ts: pd.Series) -> pd.Series:
@@ -674,6 +694,7 @@ class ParquetStorage:
         # lake_lock is held for the whole call, so no other writer can
         # interleave between this scan and the write phase.
         pending: list[tuple[str, int, int, Path, str, _MergeOutcome]] = []
+        jobs: list[tuple[str, int, int, Path, Path, str, pd.DataFrame]] = []
         for symbol in accepted["symbol"].unique():
             symbols.add(str(symbol))
             sub = accepted[accepted["symbol"] == symbol]
@@ -691,44 +712,54 @@ class ParquetStorage:
                     / f"month={int(month):02d}"
                 )
                 parquet_file = partition_dir / "data.parquet"
-
                 partition_key = f"{symbol}/{year}/{int(month):02d}"
-                lock = self._get_partition_lock(partition_key)
-                with lock:
-                    existing_table = self._read_partition(partition_dir)
-                    existing = (
-                        self._as_ingest_frame(existing_table)
-                        if existing_table is not None
-                        else None
-                    )
-                    outcome = self._merge_partition(
-                        existing, grp, conflict=conflict, symbol=str(symbol)
-                    )
-                duplicates += outcome.duplicates
-                conflicts += outcome.conflicts
-                if outcome.duplicates:
-                    duplicate_counts[str(symbol)] = (
-                        duplicate_counts.get(str(symbol), 0) + outcome.duplicates
-                    )
-                if outcome.conflicts:
-                    conflict_symbols.add(str(symbol))
-                    conflict_counts[str(symbol)] = (
-                        conflict_counts.get(str(symbol), 0) + outcome.conflicts
-                    )
-                    reasons[REASON_CONFLICT] = (
-                        reasons.get(REASON_CONFLICT, 0) + outcome.conflicts
-                    )
-                    # The refused observation is evidence of what the vendor
-                    # sent, so it is kept — with its reason — in the
-                    # quarantine instead of being dropped on the floor.
-                    name = self._quarantine_refused(
-                        outcome.refused, REASON_CONFLICT
-                    )
-                    if name:
-                        quarantined.append(name)
-                pending.append(
-                    (partition_key, year, int(month), parquet_file, str(symbol), outcome)
+                jobs.append(
+                    (partition_key, year, int(month), partition_dir, parquet_file,
+                     str(symbol), grp)
                 )
+
+        def merge_one(job: tuple[Any, ...]) -> _MergeOutcome:
+            partition_key, _year, _month, partition_dir, _file, symbol, grp = job
+            with self._get_partition_lock(partition_key):
+                existing_table = self._read_partition(partition_dir)
+                if existing_table is not None:
+                    appended = self._merge_append(
+                        existing_table, grp, conflict=conflict, symbol=symbol
+                    )
+                    if appended is not None:
+                        return appended
+                existing = (
+                    self._as_ingest_frame(existing_table)
+                    if existing_table is not None
+                    else None
+                )
+                return self._merge_partition(
+                    existing, grp, conflict=conflict, symbol=symbol
+                )
+
+        for job, outcome in zip(jobs, _map_partitions(merge_one, jobs), strict=True):
+            partition_key, year, month, _dir, parquet_file, symbol, _grp = job
+            duplicates += outcome.duplicates
+            conflicts += outcome.conflicts
+            if outcome.duplicates:
+                duplicate_counts[symbol] = (
+                    duplicate_counts.get(symbol, 0) + outcome.duplicates
+                )
+            if outcome.conflicts:
+                conflict_symbols.add(symbol)
+                conflict_counts[symbol] = (
+                    conflict_counts.get(symbol, 0) + outcome.conflicts
+                )
+                reasons[REASON_CONFLICT] = (
+                    reasons.get(REASON_CONFLICT, 0) + outcome.conflicts
+                )
+                # The refused observation is evidence of what the vendor
+                # sent, so it is kept — with its reason — in the
+                # quarantine instead of being dropped on the floor.
+                name = self._quarantine_refused(outcome.refused, REASON_CONFLICT)
+                if name:
+                    quarantined.append(name)
+            pending.append((partition_key, year, month, parquet_file, symbol, outcome))
 
         if conflicts and conflict == CONFLICT_REJECT:
             # Nothing has been written yet, so "stored rows unchanged" is
@@ -758,17 +789,26 @@ class ParquetStorage:
 
         # Phase 2: write. Only reached when every partition merged cleanly
         # (or the policy is REPLACE, where conflicts were merged in).
-        for partition_key, year, month, parquet_file, symbol, outcome in pending:
-            if not outcome.merged.empty and outcome.written:
-                parquet_file.parent.mkdir(parents=True, exist_ok=True)
-                lock = self._get_partition_lock(partition_key)
-                with lock:
-                    self._write_atomic(outcome.merged, parquet_file)
-                written += outcome.written
-                log.info(
-                    "upsert: symbol=%s %d-%02d — %d new rows",
-                    symbol, year, month, outcome.written,
+        to_write = [
+            item for item in pending if not item[5].merged.empty and item[5].written
+        ]
+
+        def write_one(item: tuple[Any, ...]) -> None:
+            partition_key, _year, _month, parquet_file, _symbol, outcome = item
+            parquet_file.parent.mkdir(parents=True, exist_ok=True)
+            with self._get_partition_lock(partition_key):
+                self._write_atomic(
+                    outcome.merged if outcome.table is None else outcome.table,
+                    parquet_file,
                 )
+
+        _map_partitions(write_one, to_write)
+        for _key, year, month, _file, symbol, outcome in to_write:
+            written += outcome.written
+            log.info(
+                "upsert: symbol=%s %d-%02d — %d new rows",
+                symbol, year, month, outcome.written,
+            )
 
         for symbol, count in sorted(duplicate_counts.items()):
             self._count(_INGEST_DUPLICATE_METRIC, int(count), symbol=symbol)
@@ -928,6 +968,43 @@ class ParquetStorage:
                 continue
             keep.append(pos)
         return df.iloc[keep], duplicates
+
+    def _merge_append(
+        self,
+        stored: pa.Table,
+        incoming: pd.DataFrame,
+        *,
+        conflict: str,
+        symbol: str,
+    ) -> _MergeOutcome | None:
+        """The merge when no stored row shares a timestamp with *incoming*.
+
+        That is every live one-minute write. No stored key can collide, so the
+        stored month never becomes a pandas frame: converting it back and forth
+        was most of the cost of a write. ``None`` means "not this case" and the
+        caller runs the full merge.
+        """
+        stamps = stored.schema.field("timestamp").type
+        if not pa.types.is_timestamp(stamps) or stamps.tz is not None:
+            return None
+        try:
+            wanted = pa.array(pd.to_datetime(incoming["timestamp"]), type=stamps)
+            if pc.any(pc.is_in(stored["timestamp"], value_set=wanted)).as_py():
+                return None
+            outcome = self._merge_partition(
+                None, incoming, conflict=conflict, symbol=symbol
+            )
+            if not outcome.written:
+                return outcome
+            added = pa.Table.from_pandas(outcome.to_write, preserve_index=False)
+            if set(added.column_names) != set(stored.column_names):
+                return None
+            table = pa.concat_tables(
+                [stored, added.select(stored.column_names).cast(stored.schema)]
+            )
+        except (pa.ArrowException, TypeError, ValueError):
+            return None  # an unusual frame: the full merge decides
+        return replace(outcome, table=table)
 
     def _merge_partition(
         self,
@@ -1162,7 +1239,7 @@ class ParquetStorage:
             reasons[str(reason)] = int(count)
         return accepted, refused, reasons
 
-    def _write_atomic(self, df: pd.DataFrame, path: Path) -> None:
+    def _write_atomic(self, df: pd.DataFrame | pa.Table, path: Path) -> None:
         """Write *df* atomically via tmp+replace to avoid torn reads."""
         # thread id in tmp name: two threads upserting the same partition
         # must not collide on the tmp file (pid alone is not enough).
@@ -1170,7 +1247,10 @@ class ParquetStorage:
             path.parent /
             f".tmp-{path.name}.{os.getpid()}.{threading.get_ident()}"
         )
-        table = pa.Table.from_pandas(df, preserve_index=False)
+        table = (
+            df if isinstance(df, pa.Table)
+            else pa.Table.from_pandas(df, preserve_index=False)
+        )
         pq.write_table(table, str(tmp), use_dictionary=False)
         # fsync the tmp file before the rename and the parent dir after
         # it (Task 20 item 4): without both, a crash/OS failure can lose
