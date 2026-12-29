@@ -25,24 +25,28 @@ def test_paper_creates_session() -> None:
     """TradingSession.paper() should create a TradingSession instance."""
     session = TradingSession.paper(config=_CFG, broker_id="PAPER")
     assert isinstance(session, TradingSession)
+    session.stop()
 
 
 def test_paper_default_broker_id() -> None:
     """TradingSession.paper() default broker_id should be 'PAPER'."""
     session = TradingSession.paper(config=_CFG, broker_id="PAPER")
     assert session.broker_id == BrokerId.PAPER
+    session.stop()
 
 
 def test_paper_custom_broker_id() -> None:
     """TradingSession.paper(broker_id='DHAN') should set custom broker_id."""
     session = TradingSession.paper(config=_CFG, broker_id="DHAN")
     assert session.broker_id == BrokerId.DHAN
+    session.stop()
 
 
 def test_paper_returns_ready_session() -> None:
     """paper() factory returns a READY session (mirrors live()/boot())."""
     session = TradingSession.paper(config=_CFG, broker_id="PAPER")
     assert session.state == SessionState.READY
+    session.stop()
 
 
 def test_paper_start_is_idempotent() -> None:
@@ -51,6 +55,7 @@ def test_paper_start_is_idempotent() -> None:
     assert session.state == SessionState.READY
     session.start()
     assert session.state == SessionState.READY
+    session.stop()
 
 
 def test_paper_stop_transitions_to_stopped() -> None:
@@ -65,6 +70,7 @@ def test_paper_mode_is_paper() -> None:
     """Paper session should have mode='paper'."""
     session = TradingSession.paper(config=_CFG, broker_id="PAPER")
     assert session.mode == "paper"
+    session.stop()
 
 
 # ---------------------------------------------------------------------------
