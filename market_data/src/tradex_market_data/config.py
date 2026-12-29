@@ -93,7 +93,7 @@ class GatewayConfig:
     halt_after_seconds: float = 60.0
     # C12 timing budget. These rows and the two above are one table: they are
     # reviewed together and validated against each other in ``validate``. Socket
-    # liveness (ping 10s/10s) and the adapter reconnect ladder are deliberately
+    # liveness (ping 10s/30s) and the adapter reconnect ladder are deliberately
     # absent — the broker layer owns those, and mirroring them here would put a
     # second copy of a timer where the review found too many already.
     switch_delays_seconds: tuple[float, ...] = (10.0, 20.0, 40.0, 60.0)

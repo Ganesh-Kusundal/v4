@@ -76,7 +76,7 @@ def test_default_ws_factory_sends_ping_and_timeout(
     assert len(recorded_connect) == 1
     call = recorded_connect[0]
     assert call["ping_interval"] == WS_PING_INTERVAL == 10.0
-    assert call["ping_timeout"] == WS_PING_TIMEOUT == 10.0
+    assert call["ping_timeout"] == WS_PING_TIMEOUT == 30.0
 
 
 @pytest.mark.parametrize(

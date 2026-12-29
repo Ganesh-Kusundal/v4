@@ -499,6 +499,16 @@ def cmd_serve(args: Any, runtime: Any = None) -> int:
     Live brokers always boot their own session from the environment; the
     explicit CLI invocation is the confirmation gate.
     """
+    # `kill -USR1 <pid>` writes every thread's stack to the server log: the
+    # only way to see what a stalled server is doing without stopping it.
+    import faulthandler  # noqa: PLC0415
+    import signal  # noqa: PLC0415
+
+    if hasattr(signal, "SIGUSR1"):
+        try:
+            faulthandler.register(signal.SIGUSR1, all_threads=True)
+        except (OSError, ValueError):  # stderr is not a real file (captured)
+            pass
     # F15 split-brain guard: --workers>1/--reload spawn child processes that
     # each boot their OWN session (independent paper books, rate limits and
     # feed state) while sharing the runtime files and datalake, so orders
