@@ -741,3 +741,44 @@ def test_live_write_finishes_while_a_sync_waits_on_the_broker(tmp_path) -> None:
     syncer.join(timeout=10)
     assert not syncer.is_alive()
     assert set(store.symbols()) == {"X", "Y"}
+
+
+class _LateOpenBroker:
+    """Serves every minute from *first* on: the stock did not trade before it."""
+
+    rate_limiter = None
+
+    def __init__(self, first: datetime) -> None:
+        self._first = first
+
+    def history(self, inst, timeframe, start, end):
+        return _full_series(inst, self._first, END)
+
+
+def test_a_day_missing_only_minutes_before_the_first_trade_converges() -> None:
+    """3MINDIA, 2026-12-29: first trade 09:18, so no venue has 09:15-09:17.
+    The day used to be refused whole and retried forever."""
+    store = _MemStore()
+    svc = SyncService(
+        _LateOpenBroker(START.replace(minute=18)), store, SyncConfig(timeframe="1m")
+    )
+
+    report = svc.converge([_eq("X")], START, END)
+
+    assert report.failed == {}
+    assert report.converged is True
+    stored = pd.to_datetime(pd.concat(store.frames)["timestamp"])
+    assert stored.min() == START.replace(minute=18)
+
+
+def test_a_day_that_starts_long_after_the_open_is_still_refused() -> None:
+    """A response that begins at 09:45 is a cut-short answer, not a late trade."""
+    store = _MemStore()
+    svc = SyncService(
+        _LateOpenBroker(START.replace(minute=45)), store, SyncConfig(timeframe="1m")
+    )
+
+    report = svc.converge([_eq("X")], START, END)
+
+    assert report.failed == {"X": "partial_response"}
+    assert store.frames == []

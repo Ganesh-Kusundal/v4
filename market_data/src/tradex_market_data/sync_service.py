@@ -31,7 +31,7 @@ from tradex_domain.market_calendar import (
     to_ist_naive,
 )
 
-from tradex_market_data.gap_detector import GapDetector, GapScan
+from tradex_market_data.gap_detector import GapDetector, GapScan, late_opens
 from tradex_market_data.lake_writer import _require_conflict_policy
 from tradex_market_data.parallel_fetcher import (
     ParallelHistoryFetcher,
@@ -386,12 +386,14 @@ class SyncService:
 
         Compared in IST-naive minutes. A post-market phantom cannot stand in
         for a session minute, and a hole with both endpoints but a missing
-        middle does not pass.
+        middle does not pass. Minutes before a late first trade are not
+        servable: no venue has them.
         """
         have = {
             to_ist_naive(c.timestamp).replace(second=0, microsecond=0)
             for c in series.candles
         }
+        late = late_opens(have)
         required = 0
         for start, end in ranges:
             t = start.replace(second=0, microsecond=0)
@@ -402,6 +404,9 @@ class SyncService:
                     and t.date() not in holidays
                     and MARKET_OPEN <= t.time() <= self._last_1m
                 ):
+                    if t.date() in late and t < late[t.date()]:
+                        t += _STEP
+                        continue
                     required += 1
                     if t not in have:
                         return False

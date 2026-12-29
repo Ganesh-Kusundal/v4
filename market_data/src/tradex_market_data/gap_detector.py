@@ -47,6 +47,30 @@ _MARKET_CLOSE = MARKET_CLOSE
 #: Last 1-minute stamp Dhan's NSE intraday endpoint returns.
 _DHAN_LAST_1M = BROKER_LIMITS.dhan_last_1m
 
+#: A day whose first bar is no later than this simply had no trade before it:
+#: no venue has those minutes (3MINDIA, 2026-12-29: first trade 09:18 on both
+#: brokers). shortcut: a later first bar is still treated as missing data, so a
+#: stock that really opens after 09:30 keeps being re-requested; raise this, or
+#: record venue-confirmed absences, if that shows up.
+_LATE_OPEN_LIMIT = time(9, 30)
+
+
+def late_opens(stamps: Iterable[datetime]) -> dict[date, datetime]:
+    """Per day, the first bar, for the days whose first trade came late.
+
+    Minutes before it are not holes. Stamps are IST-naive.
+    """
+    first: dict[date, datetime] = {}
+    for stamp in stamps:
+        day = stamp.date()
+        if day not in first or stamp < first[day]:
+            first[day] = stamp
+    return {
+        day: stamp
+        for day, stamp in first.items()
+        if _MARKET_OPEN < stamp.time() <= _LATE_OPEN_LIMIT
+    }
+
 
 def _session_grid(
     start: datetime,
@@ -265,6 +289,25 @@ class GapDetector:
             # Clock edges, not the first and last stamp of this slice. A scan
             # that stops at 10:00 must still be able to fetch 10:00.
             open_edges = frozenset(t for t in expected if t.time() == _MARKET_OPEN)
+            # Minutes before a late first trade are an open-edge shortfall, not
+            # a hole. Only for a day this slice sees from its open: in a slice
+            # that starts mid-morning the first stored bar proves nothing.
+            late = {
+                day: first for day, first in late_opens(existing_set).items()
+                if datetime.combine(day, _MARKET_OPEN) in open_edges
+            }
+            before_trade = [
+                t for t in missing if t.date() in late and t < late[t.date()]
+            ]
+            if before_trade:
+                unseen = set(before_trade)
+                missing = [t for t in missing if t not in unseen]
+                if not missing:
+                    return _SymbolScan(
+                        symbol=symbol, instrument=inst, gaps=[], edge_only=True,
+                        open_missing=True, close_missing=False,
+                        sub_threshold_stamps=0,
+                    )
             close_edges = frozenset(
                 t for t in expected
                 # the source's own ceiling: Upstox serves to 15:29, Dhan to 15:14
@@ -366,4 +409,4 @@ class GapDetector:
         return rng[0] if rng else None
 
 
-__all__ = ["GapDetector", "GapScan"]
+__all__ = ["GapDetector", "GapScan", "late_opens"]
