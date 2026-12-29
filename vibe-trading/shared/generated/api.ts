@@ -4169,6 +4169,7 @@ export interface components {
             };
             /** Fetched At */
             fetched_at: string;
+            gap?: components["schemas"]["NseOpeningGap"] | null;
             /**
              * Schema Version
              * @default 1.0.0
@@ -4183,7 +4184,20 @@ export interface components {
              * View
              * @enum {string}
              */
-            view: "summary" | "opening" | "closing" | "indices" | "valuation" | "corporate-actions";
+            view: "summary" | "opening" | "closing" | "indices" | "valuation" | "corporate-actions" | "quote";
+        };
+        /**
+         * NseOpeningGap
+         * @description Read from one NSE quote: whether it shows today's open yet, and the gap to the last close.
+         */
+        NseOpeningGap: {
+            /** Pct */
+            pct: number | null;
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "pre-open" | "open" | "none";
         };
         /**
          * OptionChainResponse
@@ -8171,14 +8185,14 @@ export interface operations {
     nse_market_api_market_nse__view__get: {
         parameters: {
             query?: {
-                /** @description Stock, for corporate-actions. */
+                /** @description Stock, for corporate-actions and quote. */
                 symbol?: string | null;
                 /** @description NSE index, for valuation. */
                 index?: string;
             };
             header?: never;
             path: {
-                view: "summary" | "opening" | "closing" | "indices" | "valuation" | "corporate-actions";
+                view: "summary" | "opening" | "closing" | "indices" | "valuation" | "corporate-actions" | "quote";
             };
             cookie?: never;
         };

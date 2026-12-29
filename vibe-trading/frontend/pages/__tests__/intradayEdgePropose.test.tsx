@@ -9,6 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Toaster } from "sonner";
 import { IntradayEdge } from "@/pages/IntradayEdge";
+import { api } from "@/lib/api";
 import {
   fetchIntradayBreadth,
   fetchIndianHeatmap,
@@ -190,5 +191,19 @@ describe("IntradayEdge propose flow (M2: save before propose)", () => {
 
     await waitFor(() => expect(screen.getByText(/unable to save/i)).toBeInTheDocument());
     expect(proposeIntradayOrder).not.toHaveBeenCalled();
+  });
+});
+
+describe("IntradayEdge watchlist tab", () => {
+  it("asks NSE about the watchlist stocks only when the pre-open check is pressed", async () => {
+    const ask = vi
+      .spyOn(api, "getNseMarket")
+      .mockResolvedValue({ source: "NSE", view: "quote", data: {}, gap: { phase: "none", pct: null } } as never);
+    const user = userEvent.setup();
+    renderPage();
+    await openWatchlistTab(user);
+    expect(ask).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Check watchlist with NSE" }));
+    expect(ask).toHaveBeenCalledWith("quote", expect.anything(), "SBIN");
   });
 });

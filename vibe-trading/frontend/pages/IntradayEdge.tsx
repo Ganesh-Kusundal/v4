@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { IntradayChartSidecar } from "@/components/intraday/IntradayChartSidecar";
 import { LiveDeskView } from "@/components/intraday/LiveDeskView";
 import { ProcessJournalTab } from "@/components/intraday/ProcessJournalTab";
+import { NsePreOpenCheck } from "@/components/intraday/NsePreOpenCheck";
 import { WatchlistSizerTab } from "@/components/intraday/WatchlistSizerTab";
 import { useLiveQuotes, type LiveTickQuote } from "@/hooks/useLiveQuotes";
 import { isNseMarketHours, useSmartPolling } from "@/hooks/useSmartPolling";
@@ -761,6 +762,8 @@ export function IntradayEdge() {
           onOpenWatchlist={() => setActiveTab("watchlist")}
         />
       )}
+
+      {activeTab === "watchlist" && <NsePreOpenCheck symbols={[...watchlistSymbols]} />}
 
       {activeTab === "watchlist" && (
         <WatchlistSizerTab

@@ -14,9 +14,9 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query
-from tradex_market_data.nse_mcp import SERVERS, NseError
+from tradex_market_data.nse_mcp import SERVERS, NseError, opening_gap
 
-from tradex_interfaces.contracts import NseMarketResponse, NseView
+from tradex_interfaces.contracts import NseMarketResponse, NseOpeningGap, NseView
 
 router = APIRouter(prefix="/api/market/nse", tags=["market"])
 
@@ -27,6 +27,7 @@ _QUESTIONS: dict[NseView, tuple[str, str]] = {
     "indices": ("live", "cm_get_live_indices"),
     "valuation": ("eod", "get_index_valuation"),
     "corporate-actions": ("eod", "get_corporate_actions"),
+    "quote": ("live", "cm_get_stock_quote"),
 }
 
 #: Its own threads: NSE can take 25 seconds to give up, and the shared pool serves
@@ -39,7 +40,9 @@ async def nse_market(
     view: NseView,
     symbol: Annotated[
         str | None,
-        Query(pattern=r"^[A-Za-z0-9&-]{1,20}$", description="Stock, for corporate-actions."),
+        Query(
+            pattern=r"^[A-Za-z0-9&-]{1,20}$", description="Stock, for corporate-actions and quote."
+        ),
     ] = None,
     index: Annotated[
         str,
@@ -49,9 +52,9 @@ async def nse_market(
     args: dict[str, Any] = {}
     if view == "valuation":
         args = {"indexName": index, "months": 60}
-    elif view == "corporate-actions":
+    elif view in ("corporate-actions", "quote"):
         if symbol is None:
-            raise HTTPException(status_code=422, detail="corporate-actions needs a symbol")
+            raise HTTPException(status_code=422, detail=f"{view} needs a symbol")
         args = {"symbol": symbol.upper()}
     server, tool = _QUESTIONS[view]
     try:
@@ -69,9 +72,14 @@ async def nse_market(
         ) from error
     if "error" in data:  # how NSE answers a name it does not know
         raise HTTPException(status_code=404 if args else 502, detail=str(data["error"]))
+    gap = None
+    if view == "quote":
+        phase, pct = opening_gap(data)
+        gap = NseOpeningGap(phase=phase, pct=pct)
     return NseMarketResponse(
         source="NSE",
         view=view,
         fetched_at=datetime.fromtimestamp(answer["at"], UTC).isoformat(),
         data=data,
+        gap=gap,
     )

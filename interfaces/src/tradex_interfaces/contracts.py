@@ -976,7 +976,16 @@ class IndianHeatmapResponse(VersionedResponse):
     sectors: list[dict[str, Any]]
 
 
-NseView = Literal["summary", "opening", "closing", "indices", "valuation", "corporate-actions"]
+NseView = Literal[
+    "summary", "opening", "closing", "indices", "valuation", "corporate-actions", "quote"
+]
+
+
+class NseOpeningGap(BaseModel):
+    """Read from one NSE quote: whether it shows today's open yet, and the gap to the last close."""
+
+    phase: Literal["pre-open", "open", "none"]
+    pct: float | None
 
 
 class NseMarketResponse(VersionedResponse):
@@ -986,6 +995,7 @@ class NseMarketResponse(VersionedResponse):
     view: NseView
     fetched_at: str
     data: dict[str, Any]
+    gap: NseOpeningGap | None = None  # the quote view only
 
 
 # ---------------------------------------------------------------------------
@@ -1669,6 +1679,7 @@ __all__ = [
     "MarketOverviewResponse",
     "IndianHeatmapResponse",
     "NseMarketResponse",
+    "NseOpeningGap",
     "ResearchArtifactCreate",
     "ResearchArtifactRevision",
     "ResearchArtifactListResponse",

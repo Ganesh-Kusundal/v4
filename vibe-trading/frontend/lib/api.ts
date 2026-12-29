@@ -930,8 +930,8 @@ export const api = {
     ),
 
   /** NSE's own figures, asked by the backend. NSE's terms: for information, never polled. */
-  getNseMarket: (view: NseMarket["view"], signal?: AbortSignal) =>
-    getJson<NseMarket>(`/api/market/nse/${view}`, { signal }),
+  getNseMarket: (view: NseMarket["view"], signal?: AbortSignal, symbol?: string) =>
+    getJson<NseMarket>(`/api/market/nse/${view}${qs({ symbol })}`, { signal }),
 
   getYahooQuote: async (symbol: string, market: MarketScope = "GLOBAL", signal?: AbortSignal) => {
     const [exchange, sym] = symbol.includes(":") ? symbol.split(":", 2) : [market === "IN" ? "NSE" : "NASDAQ", symbol];

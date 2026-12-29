@@ -4974,6 +4974,16 @@
             "title": "Fetched At",
             "type": "string"
           },
+          "gap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NseOpeningGap"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "schema_version": {
             "default": "1.0.0",
             "title": "Schema Version",
@@ -4991,7 +5001,8 @@
               "closing",
               "indices",
               "valuation",
-              "corporate-actions"
+              "corporate-actions",
+              "quote"
             ],
             "title": "View",
             "type": "string"
@@ -5004,6 +5015,37 @@
           "data"
         ],
         "title": "NseMarketResponse",
+        "type": "object"
+      },
+      "NseOpeningGap": {
+        "description": "Read from one NSE quote: whether it shows today's open yet, and the gap to the last close.",
+        "properties": {
+          "pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pct"
+          },
+          "phase": {
+            "enum": [
+              "pre-open",
+              "open",
+              "none"
+            ],
+            "title": "Phase",
+            "type": "string"
+          }
+        },
+        "required": [
+          "phase",
+          "pct"
+        ],
+        "title": "NseOpeningGap",
         "type": "object"
       },
       "OptionChainResponse": {
@@ -12870,14 +12912,15 @@
                 "closing",
                 "indices",
                 "valuation",
-                "corporate-actions"
+                "corporate-actions",
+                "quote"
               ],
               "title": "View",
               "type": "string"
             }
           },
           {
-            "description": "Stock, for corporate-actions.",
+            "description": "Stock, for corporate-actions and quote.",
             "in": "query",
             "name": "symbol",
             "required": false,
@@ -12891,7 +12934,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Stock, for corporate-actions.",
+              "description": "Stock, for corporate-actions and quote.",
               "title": "Symbol"
             }
           },

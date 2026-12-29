@@ -13,7 +13,11 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from typing import Any
+from datetime import datetime
+from datetime import time as clock
+from typing import Any, Literal
+
+from tradex_domain.market_calendar import IST, is_trading_day
 
 from tradex_market_data.cache import SingleFlight, TTLCache, cached_call
 
@@ -131,6 +135,35 @@ def read_frame(body: str, wanted: int) -> dict[str, Any]:
         if line[:5] == "data:" and line[5:].strip()
     )
     return next(frame for frame in frames if frame.get("id") == wanted)
+
+
+def opening_gap(quote: dict[str, Any]) -> tuple[Literal["pre-open", "open", "none"], float | None]:
+    """Whether one ``cm_get_stock_quote`` answer shows today's open yet, and its gap in percent.
+
+    Worked out from the open and the last close, because NSE's own ``change`` fields are
+    still the day before's until trading starts. Until the pre-open result (09:08) the
+    whole quote is the day before's, so it gets no gap.
+    """
+    try:
+        stock = quote["stock"]
+        asked = datetime.fromisoformat(quote["updatedAt"]).astimezone(IST)
+        opened, last_close = float(stock["openPrice"]), float(stock["preClosePrice"])
+    except (KeyError, TypeError, ValueError):
+        return "none", None
+    if opened <= 0 or last_close <= 0:
+        return "none", None
+    traded_today = str(stock.get("latestTimestamp"))[:10] == asked.date().isoformat()
+    # The pre-open auction fills at one price, so the day's range is that price alone.
+    pre_open = (
+        is_trading_day(asked.date())
+        and clock(9, 8) <= asked.time() < clock(9, 15)
+        and opened == stock.get("highPrice") == stock.get("lowPrice")
+    )
+    if not (traded_today or pre_open):
+        return "none", None
+    return ("open" if traded_today else "pre-open"), round(
+        (opened - last_close) / last_close * 100, 2
+    )
 
 
 SERVERS = {name: Nse(name) for name in URLS}

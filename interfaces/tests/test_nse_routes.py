@@ -58,6 +58,7 @@ def client():
             ("eod", "get_index_valuation", {"indexName": "Nifty Bank", "months": 60}),
         ),
         ("corporate-actions?symbol=m%26m", ("eod", "get_corporate_actions", {"symbol": "M&M"})),
+        ("quote?symbol=reliance", ("live", "cm_get_stock_quote", {"symbol": "RELIANCE"})),
     ],
 )
 def test_each_view_is_one_question_to_nse(client, nse, path, question) -> None:
@@ -71,7 +72,13 @@ def test_each_view_is_one_question_to_nse(client, nse, path, question) -> None:
 
 @pytest.mark.parametrize(
     "path",
-    ["force_gc", "corporate-actions", "corporate-actions?symbol=A/B", "valuation?index=%3Cb%3E"],
+    [
+        "force_gc",
+        "corporate-actions",
+        "corporate-actions?symbol=A/B",
+        "quote",
+        "valuation?index=%3Cb%3E",
+    ],
 )
 def test_anything_else_is_refused_before_nse_is_asked(client, nse, path) -> None:
     assert client.get(f"/api/market/nse/{path}").status_code == 422
@@ -95,6 +102,26 @@ def test_a_failure_says_why_instead_of_passing_as_data(
     response = client.get(f"/api/market/nse/{path}")
     assert response.status_code == status
     assert detail in response.json()["detail"]
+
+
+def test_a_quote_carries_the_opening_gap_and_no_other_view_does(client, nse) -> None:
+    nse.answer = json.dumps(
+        {
+            "updatedAt": "2026-12-29T03:42:32.698690835Z",
+            "stock": {
+                "openPrice": 1231.0,
+                "highPrice": 1231.0,
+                "lowPrice": 1231.0,
+                "preClosePrice": 1230.4,
+                "latestTimestamp": "2026-12-28 16:00:27",
+            },
+        }
+    )
+    assert client.get("/api/market/nse/quote?symbol=RELIANCE").json()["gap"] == {
+        "phase": "pre-open",
+        "pct": 0.05,
+    }
+    assert client.get("/api/market/nse/summary").json()["gap"] is None
 
 
 def test_the_app_serves_it(nse) -> None:
