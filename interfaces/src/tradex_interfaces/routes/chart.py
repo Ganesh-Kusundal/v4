@@ -208,7 +208,9 @@ def _backtest_engine(initial_capital: Any = None, **limits: Any) -> Any:
 
     if isinstance(initial_capital, dict):
         initial_capital = initial_capital.get("initial_capital")
-    capital = int(initial_capital) if initial_capital else int(DEFAULT_INITIAL_CAPITAL)
+    capital = (
+        Decimal(str(initial_capital)) if initial_capital else DEFAULT_INITIAL_CAPITAL
+    )
     # ``limits``: risk_limits / max_order_value / risk_fraction from a run spec.
     return build_backtest_engine(BacktestConfig(initial_capital=capital), **limits)
 

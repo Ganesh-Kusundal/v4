@@ -83,6 +83,20 @@ def test_all_tradable_splits_over_every_code(stub_lake) -> None:
     assert result["final_equity"] == pytest.approx(300_000)
 
 
+def test_fractional_capital_is_not_truncated(stub_lake) -> None:
+    """Capital rides the engine seam as Decimal, not through float division
+    and an int() truncation: 100_001 split over three flat strategies ends
+    at the full requested capital, not at int(100_001/3) * 3 = 99_999."""
+    result = _run_portfolio(
+        LakePortfolioRequest(
+            codes=["RELIANCE.NS", "TCS.NS", "HDFCBANK.NS"],
+            initial_capital=100_001,
+            days=252,
+        )
+    )
+    assert result["final_equity"] == pytest.approx(100_001, abs=0.001)
+
+
 def test_no_tradable_codes_does_not_divide_by_zero(stub_lake, monkeypatch) -> None:
     """Every requested code unavailable: the route degrades to the empty
     answer at the requested capital, never a ZeroDivisionError."""

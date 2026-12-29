@@ -16,6 +16,7 @@ import asyncio
 import math
 import re
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
@@ -190,8 +191,6 @@ def _load_daily_bars(
 
 def _daily_candles(bars: list[dict[str, Any]], instrument: Any) -> list[Any]:
     """Lake daily bar dicts -> domain D1 candles for the backtest driver."""
-    from decimal import Decimal
-
     from tradex_domain.enums import Timeframe
     from tradex_domain.market import OHLC, Candle
     from tradex_domain.value_objects import Price, Quantity
@@ -405,11 +404,12 @@ def _run_portfolio(body: LakePortfolioRequest) -> dict[str, Any]:
     results: dict[str, Any] = {}
     curves: dict[str, list[dict[str, Any]]] = {}
     total_fees = 0.0
-    capital = float(body.initial_capital)
+    capital = Decimal(str(body.initial_capital))
     # S9: split the capital over the symbols that actually have bars — the
     # engine loop below skips the rest, so dividing by ``len(codes)`` seeded
     # every tradable engine under the requested capital when any code was
-    # unavailable.
+    # unavailable. The split stays Decimal so a fractional capital is not
+    # truncated at the engine seam.
     tradable = [code for code in codes if sources.get(code) != "unavailable"]
     per_engine_capital = capital / len(tradable) if tradable else capital
     for sym in codes:
@@ -451,7 +451,7 @@ def _run_portfolio(body: LakePortfolioRequest) -> dict[str, Any]:
         },
         "results": results,
         "equity_curve": combined,
-        "final_equity": combined[-1]["equity"] if combined else capital,
+        "final_equity": combined[-1]["equity"] if combined else float(capital),
         "total_fees": round(total_fees, 2),
     }
 
