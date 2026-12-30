@@ -369,11 +369,10 @@ disk and nothing reads it. The strategy engine, `BacktestEngine`,
 Two consequences. `tradex serve` wires strategies only in live, from
 `TRADEX_STRATEGY_IDS`; a paper serve now runs no strategy (rule sets were the only
 way it could). And **nothing checks a validation report before a strategy trades
-live**: the rule-set loader was the only caller of `is_promotable`, so the
-promotion status on the trading-status surface is a display, not a gate.
+live**: the rule-set loader was the only caller of `is_promotable`, and the
+trading-status surface no longer shows a promotion status (removed 2026-12-31).
 Walk-forward, optimisation and validation report generation were removed on
-2026-12-26 too: the report store and the status display stay, but nothing writes
-reports, so a strategy without an old stored report reads `not_evaluated`.
+2026-12-26 too: the report store stays, but nothing writes reports.
 
 
 ---
