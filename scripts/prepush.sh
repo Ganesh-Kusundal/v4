@@ -1,5 +1,5 @@
 #!/bin/sh
-# The same gates CI runs, minus the full suite: about six minutes (mypy is most of it).
+# The fast gates from quality-gate.yml, run before a push.
 set -e
 uv run --no-sync python scripts/ruff_ratchet.py
 uv run --no-sync python scripts/mypy_ratchet.py
