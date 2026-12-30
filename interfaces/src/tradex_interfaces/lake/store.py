@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from tradex_market_data.cache import SingleFlight, TTLCache, cached_call
+from tradex_market_data.paths import datalake_root
 
 CACHE_TTL_S = 300.0
 CACHE_MAXSIZE = 256
@@ -39,17 +40,11 @@ def json_safe(value: Any) -> Any:
 
 
 def ohlcv_base_path() -> Path:
-    override = os.environ.get("TRADEX_DATALAKE_ROOT", "").strip()
-    if override:
-        return Path(override) / "ohlcv"
-    return Path(__file__).resolve().parents[4] / "data" / "ohlcv"
+    return datalake_root() / "ohlcv"
 
 
 def data_root() -> Path:
-    override = os.environ.get("TRADEX_DATALAKE_ROOT", "").strip()
-    if override:
-        return Path(override)
-    return Path(__file__).resolve().parents[4] / "data"
+    return datalake_root()
 
 
 def normalize_lake_symbol(raw: str) -> str:

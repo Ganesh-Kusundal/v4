@@ -743,3 +743,15 @@ def test_safety_report_builds_off_the_event_loop(monkeypatch):
     )
     assert response.status_code == 200, response.text
     assert response.json()["boot_refused"] is False
+
+
+def test_a_dry_run_does_not_finish_a_running_gap_sync() -> None:
+    from tradex_interfaces.lake import gap_sync
+
+    gap_sync.reset_gap_sync_job_for_tests()
+    gap_sync._gap_sync_job["status"] = "running"
+    try:
+        gap_sync.record_report({"ok": True, "dry_run": True})
+        assert gap_sync.gap_sync_status()["status"] == "running"
+    finally:
+        gap_sync.reset_gap_sync_job_for_tests()

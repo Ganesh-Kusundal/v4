@@ -174,8 +174,13 @@ def reset_gap_sync_job_for_tests() -> None:
         )
 
 
-def record_report(report: dict[str, Any]) -> None:
+def record_report(report: dict[str, Any], *, finished: bool = False) -> None:
+    """Settle the job from a report; only the worker may finish a running job."""
     with _gap_sync_lock:
+        if _gap_sync_job["status"] == "running" and not finished:
+            return
+        if finished:
+            _gap_sync_job["finished_at"] = store.now().isoformat()
         _gap_sync_job["last_report"] = report
         if report.get("ok") is True:
             _gap_sync_job["status"] = "completed"
@@ -192,17 +197,7 @@ def _gap_sync_worker(args: dict[str, Any]) -> None:
         report = run_gap_sync(args)
     except Exception as exc:  # converge failures settle as a failed job
         report = {"ok": False, "error": "gap_sync_failed", "detail": str(exc)}
-    with _gap_sync_lock:
-        _gap_sync_job["finished_at"] = store.now().isoformat()
-        _gap_sync_job["last_report"] = report
-        if report.get("ok") is True:
-            _gap_sync_job["status"] = "completed"
-            _gap_sync_job["last_error"] = None
-        else:
-            _gap_sync_job["status"] = "failed"
-            _gap_sync_job["last_error"] = str(
-                report.get("detail") or report.get("error") or "gap_sync_failed"
-            )
+    record_report(report, finished=True)
 
 
 def start_background(args: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
