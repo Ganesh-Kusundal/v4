@@ -19,14 +19,14 @@ BUY, SELL = OrderSide.BUY, OrderSide.SELL
 LEGS = {"stop_loss_price": 95.0, "target_price": 120.0}
 
 
-def _bar(i: int, price: float, *, low: float | None = None, vol: int = 100) -> Candle:
+def _bar(i: int, price: float, *, low: float | None = None, vol: int = 100, day: int = 0) -> Candle:
     def p(v: float) -> Price:
         return Price(Decimal(str(v)))
 
     return Candle(
         instrument=INST, timeframe=Timeframe.M1,
         ohlc=OHLC(open=p(price), high=p(price), low=p(low or price), close=p(price)),
-        volume=Quantity(Decimal(vol)), timestamp=T0 + timedelta(minutes=i),
+        volume=Quantity(Decimal(vol)), timestamp=T0 + timedelta(days=day, minutes=i),
     )
 
 
@@ -119,3 +119,11 @@ def test_a_stop_beside_a_resting_strategy_exit_never_goes_short() -> None:
     )
     assert sum(_signed(result)) == 0.0
     assert min(accumulate(_signed(result))) == 0.0
+
+
+def test_a_resting_bracket_entry_fills_on_past_its_own_stop_or_target() -> None:
+    for gap in (94, 125):
+        result = _run(
+            {0: (BUY, 20, LEGS)}, [_bar(0, 100), _bar(1, 100), _bar(2, gap), _bar(3, gap)],
+        )
+        assert _signed(result)[:2] == [10.0, 10.0]

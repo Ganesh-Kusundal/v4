@@ -13,7 +13,7 @@ import logging
 import threading
 import uuid
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Final, Protocol, runtime_checkable
@@ -263,12 +263,14 @@ class SimulatedFillSource(FillModel):
             return None
         order, request, filled = entry
         remaining = request.quantity.value - filled
-        derived = replace(
-            request,
-            quantity=Quantity(value=remaining),
-            price=price,
-            reference_timestamp=reference_timestamp,
-        )
+        # A plain request: the market may have moved past a bracket's own legs, and
+        # BracketOrderRequest refuses to be priced there.
+        derived = OrderRequest(**{
+            **{f.name: getattr(request, f.name) for f in fields(OrderRequest)},
+            "quantity": Quantity(value=remaining),
+            "price": price,
+            "reference_timestamp": reference_timestamp,
+        })
         fillable = self._fillable_quantity(derived)
         if fillable.value <= 0:
             return None
