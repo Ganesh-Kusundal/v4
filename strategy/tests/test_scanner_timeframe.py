@@ -21,13 +21,14 @@ is a bar that was recorded.  The other four —
 ``test_cache_key_separates_timeframes`` — build their engine on the local
 ``_RecordingMarket`` (which returns no candles at all) and read no lake, so
 they assert on any checkout, recorded data or not.
+
+One exception: ``test_a_scan_that_reads_no_market_data_is_an_explicit_error``
+seeds synthetic bars into a scratch lake (``short_lake`` in ``conftest.py``).
 """
 
 from __future__ import annotations
 
-import importlib.util
-from datetime import UTC, date, datetime, timedelta
-from pathlib import Path
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from tradex_domain import (
@@ -39,7 +40,6 @@ from tradex_domain import (
     Timeframe,
 )
 from tradex_domain.timezones import IST_ZONE
-from tradex_market_data.parquet_storage import ParquetStorage
 from tradex_strategy.core.scanner import ScannerEngine
 
 # The decision-clock API (``ScannerClockUnavailableError``,
@@ -123,21 +123,6 @@ def _lake(symbols: list[str], start: datetime, end: datetime):
 
     _recorded_lake_or_skip()
     return BulkPrefetchMarketProvider(symbols, start, end)
-
-
-def _seed_short_lake(tmp_path, monkeypatch) -> None:
-    """Point the datalake at five RELIANCE sessions ending 2026-06-30.
-
-    The real lake keeps growing, so it cannot promise that a window is empty.
-    """
-    script = Path(__file__).resolve().parents[2] / "trading/scripts/seed_e2e_datalake.py"
-    spec = importlib.util.spec_from_file_location("seed_e2e_datalake", script)
-    assert spec is not None and spec.loader is not None
-    seed = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(seed)
-    days = seed._session_days(date(2026, 6, 30), 5)
-    ParquetStorage(tmp_path).upsert(seed._bars("RELIANCE", days, seed.DEFAULT_SEED))
-    monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(tmp_path))
 
 
 def _digest(results) -> list[tuple]:
@@ -323,9 +308,8 @@ def test_a_scan_with_no_decision_clock_is_an_explicit_error() -> None:
     assert "no decision clock" in str(excinfo.value)
 
 
-def test_a_scan_that_reads_no_market_data_is_an_explicit_error(
-    tmp_path, monkeypatch
-) -> None:
+@pytest.mark.usefixtures("short_lake")
+def test_a_scan_that_reads_no_market_data_is_an_explicit_error() -> None:
     """A window the lake does not cover is an error, not an empty.
 
     2027-01-15 is past the last seeded session (2026-06-30), so there is
@@ -334,7 +318,6 @@ def test_a_scan_that_reads_no_market_data_is_an_explicit_error(
     from tradex_strategy.core.scanner import ScannerDataUnavailableError
 
     outside = datetime(2027, 1, 15, 15, 30)
-    _seed_short_lake(tmp_path, monkeypatch)
     market = _lake(
         ["RELIANCE"],
         outside - timedelta(days=60),

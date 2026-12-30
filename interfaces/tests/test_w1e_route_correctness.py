@@ -19,14 +19,15 @@ fastapi = pytest.importorskip("fastapi")
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-# --------------------------------------------------------------------------
-# Fakes implementing the W1A brief engine interface
-# --------------------------------------------------------------------------
-
 
 @pytest.fixture(autouse=True)
 def _no_real_env_file(tmp_path, monkeypatch):
     monkeypatch.setattr("tradex_interfaces.lake.gap_sync.ENV_FILE", tmp_path / "absent.env")
+
+
+# --------------------------------------------------------------------------
+# Fakes implementing the W1A brief engine interface
+# --------------------------------------------------------------------------
 
 
 class _FakeEngine:

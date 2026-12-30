@@ -23,18 +23,18 @@ Nothing here invents a price, a volume or a timestamp.  Every bar asserted on
 comes from the recorded datalake.  The only injected thing is a *failing
 dependency* (a provider whose ``history()`` raises), which is not synthetic
 market data: it fabricates no bar, it withholds one.
+
+One exception: ``test_an_all_dead_universe_still_raises`` seeds synthetic bars
+into a scratch lake (``short_lake`` in ``conftest.py``).
 """
 
 from __future__ import annotations
 
-import importlib.util
-from datetime import date, datetime, timedelta
-from pathlib import Path
+from datetime import datetime, timedelta
 
 import pytest
 from tradex_domain import Condition, Equity, ScannerDefinition
 from tradex_domain.errors import SDKError
-from tradex_market_data.parquet_storage import ParquetStorage
 from tradex_strategy.core.scanner import ScannerEngine
 
 # The coverage/availability API is imported *inside* the cases that use it, so
@@ -76,21 +76,6 @@ def _lake(symbols: list[str]):
 
     _recorded_lake_or_skip()
     return BulkPrefetchMarketProvider(symbols, *_WINDOW)
-
-
-def _seed_short_lake(tmp_path, monkeypatch) -> None:
-    """Point the datalake at five RELIANCE sessions ending 2026-06-30.
-
-    The real lake keeps growing, so it cannot promise that a window is empty.
-    """
-    script = Path(__file__).resolve().parents[2] / "trading/scripts/seed_e2e_datalake.py"
-    spec = importlib.util.spec_from_file_location("seed_e2e_datalake", script)
-    assert spec is not None and spec.loader is not None
-    seed = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(seed)
-    days = seed._session_days(date(2026, 6, 30), 5)
-    ParquetStorage(tmp_path).upsert(seed._bars("RELIANCE", days, seed.DEFAULT_SEED))
-    monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(tmp_path))
 
 
 def _engine(market, *, strict: bool = True) -> ScannerEngine:
@@ -167,7 +152,8 @@ def test_one_instrument_with_data_does_not_hide_a_dead_one() -> None:
     assert coverage["symbols_read_failed"] == []
 
 
-def test_an_all_dead_universe_still_raises(tmp_path, monkeypatch) -> None:
+@pytest.mark.usefixtures("short_lake")
+def test_an_all_dead_universe_still_raises() -> None:
     """The behaviour the T07 suite already pinned, kept intact.
 
     **This case passed before the fix as well** — it is a regression guard
@@ -181,7 +167,6 @@ def test_an_all_dead_universe_still_raises(tmp_path, monkeypatch) -> None:
     outside = datetime(2027, 1, 15, 15, 30)
     from tradex_market_data.market_provider import BulkPrefetchMarketProvider
 
-    _seed_short_lake(tmp_path, monkeypatch)
     engine = ScannerEngine(
         BulkPrefetchMarketProvider(["RELIANCE"], outside - timedelta(days=60), outside),
         min_call_interval=0.0,
