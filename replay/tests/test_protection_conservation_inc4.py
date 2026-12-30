@@ -108,14 +108,24 @@ def _sells(result) -> list[dict]:
     return [f for f in result.fills if f["side"] == "SELL"]
 
 
+class _RefuseFirstSell(RiskManager):
+    """Refuses exactly the first SELL, so the protective exit is rejected once."""
+
+    refused = False
+
+    def check(self, request, **kwargs):
+        if request.side is OrderSide.SELL and not self.refused:
+            self.refused = True
+            return False
+        return super().check(request, **kwargs)
+
+
 def test_rejected_protective_exit_restores_protection() -> None:
     """The stop-out submit is risk-rejected; the position must stay protected
     and exit on a later pierce instead of being left naked (Finding 11)."""
-    # Barrier: one order per minute. Entry fills at bar1 (09:16). The
-    # protective exit submits at bar2 (09:17) inside the same minute window
-    # and is rejected. Bar3 is a fresh minute: exposure to a still-armed
-    # stop must produce the exit then.
-    risk = RiskManager(max_orders_per_minute=1)
+    # The protective exit at bar2 is refused; bar3 still pierces the stop, so
+    # a still-armed bracket must produce the exit then.
+    risk = _RefuseFirstSell()
     candles = _entry_candles() + [
         _candle(3, 95, 96, 90, 93, 1000),
         _candle(4, 93, 94, 92, 93, 1000),
