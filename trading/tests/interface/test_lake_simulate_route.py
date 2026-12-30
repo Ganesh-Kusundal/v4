@@ -168,7 +168,7 @@ class TestLakeSimulateRoute:
 
     def test_unavailable_strategies_are_rejected(self, _lake):
         """breakout_channel/bollinger_reversion have no driver factory."""
-        from tradex_interfaces.routes.lake_simulator import (
+        from tradex_interfaces.lake.simulator import (
             VALID_STRATEGIES,
             SimulateValidationError,
             sanitize_simulate_params,

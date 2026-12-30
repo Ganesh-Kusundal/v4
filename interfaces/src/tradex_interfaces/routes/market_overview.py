@@ -99,11 +99,11 @@ def _yahoo_bars(symbol: str, days: int) -> list[Bar]:
 
 def datalake_loader(symbol: str, days: int) -> tuple[list[Bar], str]:
     """Daily bars for ``symbol``: the lake first, Yahoo when the lake has none."""
-    from tradex_interfaces.routes.lake_simulator import _load_daily_bars
+    from tradex_interfaces.lake import daily_bars
 
     # Lake partitions carry no spaces: "NIFTY IT" is stored as NIFTYIT.
     lake_symbol = _LAKE_ALIASES.get(symbol, symbol.replace(" ", ""))
-    rows = _load_daily_bars(lake_symbol, days, None)
+    rows = daily_bars.load_daily_bars(lake_symbol, days, None)
     bars = [
         Bar(
             time=str(row["time"]),

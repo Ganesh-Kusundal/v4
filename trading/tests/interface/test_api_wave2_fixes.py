@@ -21,7 +21,7 @@ from tradex_interfaces.lake.intraday_backtest import (  # noqa: E402
     run_intraday_screener_backtest,
 )
 from tradex_interfaces.routes import lake_query  # noqa: E402
-from tradex_interfaces.routes.lake_simulator import _align_equity_curves  # noqa: E402
+from tradex_interfaces.lake.simulator import align_equity_curves  # noqa: E402
 
 
 # (1) screener -------------------------------------------------------------
@@ -312,13 +312,13 @@ def _curve(times):
 def test_portfolio_with_different_dates_is_aligned_by_date():
     a = list(range(1, 21))
     b = a[5:]  # B starts 5 sessions later; tail positions match, dates are shared
-    out = _align_equity_curves({"A": _curve(a), "B": _curve(b)})
+    out = align_equity_curves({"A": _curve(a), "B": _curve(b)})
     assert [p["time"] for p in out] == b
 
 
 def test_portfolio_with_gapped_dates_uses_only_common_dates():
     a = list(range(1, 21))
     b = [d for d in a if d != 10]
-    out = _align_equity_curves({"A": _curve(a), "B": _curve(b)})
+    out = align_equity_curves({"A": _curve(a), "B": _curve(b)})
     assert 10 not in [p["time"] for p in out]
     assert len(out) == 19

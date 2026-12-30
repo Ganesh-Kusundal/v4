@@ -300,7 +300,7 @@ def test_feed_status_payload_allows_when_engine_allows():
 
 
 def test_simulator_rejects_unknown_symbol_and_strategy():
-    from tradex_interfaces.routes.lake_simulator import (
+    from tradex_interfaces.lake.simulator import (
         SimulateValidationError,
         sanitize_simulate_params,
     )

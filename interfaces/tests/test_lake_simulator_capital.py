@@ -17,10 +17,8 @@ from datetime import date, timedelta
 from typing import Any
 
 import pytest
-from tradex_interfaces.routes.lake_simulator import (
-    LakePortfolioRequest,
-    _run_portfolio,
-)
+from tradex_interfaces.lake.simulator import run_portfolio
+from tradex_interfaces.routes.lake_simulator import LakePortfolioRequest
 
 
 def _flat_bars(symbol: str, count: int = 60) -> list[dict[str, Any]]:
@@ -53,13 +51,13 @@ def stub_lake(monkeypatch) -> dict[str, int]:
         return _flat_bars(symbol_raw.removesuffix(".NS"))
 
     monkeypatch.setattr(
-        "tradex_interfaces.routes.lake_simulator._load_daily_bars", _load
+        "tradex_interfaces.lake.daily_bars.load_daily_bars", _load
     )
     return calls
 
 
 def test_unavailable_codes_do_not_shrink_capital(stub_lake) -> None:
-    result = _run_portfolio(
+    result = run_portfolio(
         LakePortfolioRequest(
             codes=["RELIANCE.NS", "TCS.NS", "BOGUS.NS"],
             initial_capital=300_000,
@@ -75,7 +73,7 @@ def test_unavailable_codes_do_not_shrink_capital(stub_lake) -> None:
 
 
 def test_all_tradable_splits_over_every_code(stub_lake) -> None:
-    result = _run_portfolio(
+    result = run_portfolio(
         LakePortfolioRequest(
             codes=["RELIANCE.NS", "TCS.NS"], initial_capital=300_000
         )
@@ -87,7 +85,7 @@ def test_fractional_capital_is_not_truncated(stub_lake) -> None:
     """Capital rides the engine seam as Decimal, not through float division
     and an int() truncation: 100_001 split over three flat strategies ends
     at the full requested capital, not at int(100_001/3) * 3 = 99_999."""
-    result = _run_portfolio(
+    result = run_portfolio(
         LakePortfolioRequest(
             codes=["RELIANCE.NS", "TCS.NS", "HDFCBANK.NS"],
             initial_capital=100_001,
@@ -101,10 +99,10 @@ def test_no_tradable_codes_does_not_divide_by_zero(stub_lake, monkeypatch) -> No
     """Every requested code unavailable: the route degrades to the empty
     answer at the requested capital, never a ZeroDivisionError."""
     monkeypatch.setattr(
-        "tradex_interfaces.routes.lake_simulator._load_daily_bars",
+        "tradex_interfaces.lake.daily_bars.load_daily_bars",
         lambda *args, **kwargs: [],
     )
-    result = _run_portfolio(
+    result = run_portfolio(
         LakePortfolioRequest(codes=["BOGUS.NS"], initial_capital=50_000)
     )
     assert result["equity_curve"] == []

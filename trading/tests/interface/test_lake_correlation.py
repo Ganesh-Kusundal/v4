@@ -19,7 +19,7 @@ fastapi = pytest.importorskip("fastapi")
 
 from fastapi.testclient import TestClient  # noqa: E402
 from tradex_interfaces.fastapi_app import create_app  # noqa: E402
-from tradex_interfaces.routes.lake_simulator import compute_correlation  # noqa: E402
+from tradex_interfaces.lake.simulator import compute_correlation  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 

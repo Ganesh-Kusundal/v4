@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from tradex_application.desk.indicators import Bar
-from tradex_interfaces.routes import lake_simulator, market_overview
+from tradex_interfaces.routes import market_overview
 
 _ROW = {"time": "2026-12-11", "open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 0}
 _YAHOO = [Bar(time="2026-12-11", open=1, high=1, low=1, close=90.0, volume=0)]
@@ -16,7 +16,7 @@ def _lake(monkeypatch, held: set[str]) -> list[str]:
         asked.append(symbol)
         return [_ROW] if symbol in held else []
 
-    monkeypatch.setattr(lake_simulator, "_load_daily_bars", load)
+    monkeypatch.setattr("tradex_interfaces.lake.daily_bars.load_daily_bars", load)
     return asked
 
 
