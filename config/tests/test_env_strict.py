@@ -102,3 +102,15 @@ def test_execution_config_normalises_strategy_ids() -> None:
 
     cfg = ExecutionConfig(strategy_ids=(" a ", "b", "a"))
     assert cfg.strategy_ids == ("a", "b")
+
+
+def test_load_env_file_does_not_overwrite_exported_variable(monkeypatch, tmp_path) -> None:
+    import os
+
+    from tradex_config.env import load_env_file
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("TRADEX_TEST_KEY=from_file\n")
+    monkeypatch.setenv("TRADEX_TEST_KEY", "from_env")
+    load_env_file(env_file)
+    assert os.environ["TRADEX_TEST_KEY"] == "from_env"

@@ -530,3 +530,15 @@ def test_no_raw_broker_name_comparisons() -> None:
     pattern = re.compile(r"""(==|!=)\s*["'](dhan|upstox|paper)["']""")
     bad = _scan_hits(pattern)
     assert not bad, "raw broker-name comparison; use BrokerId:\n" + "\n".join(bad)
+
+
+def test_env_writes_only_in_config_and_documented_exceptions() -> None:
+    """Only config/env.py may write os.environ, except uvicorn spawn and TRADEX_ENV_FILE."""
+    pattern = re.compile(r"os\.environ\[[^\]]+\]\s*=")
+    allowed_files = {
+        "config/src/tradex_config/env.py",
+        "interfaces/src/tradex_interfaces/fastapi_app.py",  # SERVE_* for uvicorn children
+        "interfaces/src/tradex_interfaces/cli.py",          # TRADEX_ENV_FILE for AC-17
+    }
+    bad = [h for h in _scan_hits(pattern) if h.split(":", 1)[0] not in allowed_files]
+    assert not bad, "os.environ write outside config/env.py:\n" + "\n".join(bad)

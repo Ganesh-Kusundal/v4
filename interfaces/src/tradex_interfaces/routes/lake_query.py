@@ -177,27 +177,6 @@ def _ohlcv_base_path() -> Path:
     return Path(__file__).resolve().parents[4] / "data" / "ohlcv"
 
 
-def _load_env_local() -> None:
-    """Load ``<repo>/.env.local`` without overwriting exported env vars.
-
-    The bridge loaded this file at process start; the core route does the
-    same so broker credentials configured there resolve identically. File
-    values are only ever read, never logged.
-    """
-    env_file = Path(__file__).resolve().parents[4] / ".env.local"
-    if not env_file.exists():
-        return
-    for raw_line in env_file.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, val = line.split("=", 1)
-        key = key.strip()
-        val = val.strip().strip("'\"")
-        if key and key not in os.environ:
-            os.environ[key] = val
-
-
 def _discover_existing_instruments(symbols_filter: list[str] | None) -> list:
     from tradex_domain.instruments import Equity
     from tradex_domain.universe import load_universe
@@ -238,7 +217,11 @@ def _run_gap_sync(args: dict[str, Any]) -> dict[str, Any]:
     Clamps, broker probe order and report fields are the contract the UI
     reads; they came from the retired bridge script and must not drift.
     """
-    _load_env_local()
+    from tradex_config.env import load_env_file
+
+    _env_file = Path(__file__).resolve().parents[4] / ".env.local"
+    if _env_file.exists():
+        load_env_file(_env_file)
     raw_symbols = args.get("symbols")
     symbols_filter = (
         [str(s) for s in raw_symbols if str(s).strip()]
