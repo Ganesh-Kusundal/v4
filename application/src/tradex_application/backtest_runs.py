@@ -50,6 +50,8 @@ class StrategyEntry:
 #: ``stop`` and optional ``target`` on entries and set ``reduce_only`` on exits;
 #: then add one entry here. A parameter's type is its default's type, so write
 #: float defaults as floats.
+#: A registry test also requires a ``StrategyDefinition`` per chart-offered id,
+#: imported and listed in ``__all__`` in that package's ``__init__.py``.
 STRATEGIES: dict[str, StrategyEntry] = {
     "sma_cross": StrategyEntry("SmaCrossStrategy", {"fast": 5, "slow": 20}),
     "mean_reversion": StrategyEntry("MeanReversionStrategy", {"period": 14}),
