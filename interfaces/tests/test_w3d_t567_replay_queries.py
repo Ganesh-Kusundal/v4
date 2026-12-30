@@ -64,6 +64,7 @@ class _Order:
     status = _Status()
     price = None
     trigger_price = None
+    trailing_jump = None
     quantity = _Quantity(Decimal("10"))
     side = OrderSide.BUY
     order_type = OrderType.LIMIT
