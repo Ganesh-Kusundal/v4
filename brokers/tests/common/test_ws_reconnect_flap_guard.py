@@ -5,7 +5,16 @@ from __future__ import annotations
 import threading
 import time
 
+import pytest
+
 from tradex_brokers.common.ws_reconnect import AutoReconnectMixin, WSReconnectManager
+
+
+@pytest.fixture(autouse=True)
+def _no_refusal_escalation(monkeypatch: pytest.MonkeyPatch) -> None:
+    # These tests pin the grace-period flap guard. The refusal rule (896ba3c9)
+    # is pinned in test_stream_reconnect_harness.py.
+    monkeypatch.setattr("tradex_brokers.common.ws_reconnect._REFUSED_SECONDS", 0.0)
 
 
 class _Sock:
