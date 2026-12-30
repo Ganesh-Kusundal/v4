@@ -126,6 +126,27 @@ def test_check_rejected() -> None:
     assert rm._last_deny_reason == "live_orders_disabled"
 
 
+def test_a_risk_refusal_logs_its_reason(caplog) -> None:
+    caplog.set_level("WARNING", logger="tradex_execution.risk")
+    assert RiskManager()._deny("order_value_limit") is False
+    assert "risk refused: order_value_limit" in caplog.text
+
+
+def test_a_failed_safety_flag_set_is_logged(caplog) -> None:
+    class ReadOnlyRisk:
+        @property
+        def live_orders_enabled(self) -> bool:  # no setter, so the set raises
+            return True
+
+    engine = _make_engine(risk_manager=ReadOnlyRisk())
+    caplog.clear()
+    engine._publish_live_orders_flag(False)
+    assert any(
+        r.levelname == "ERROR" and "live_orders_enabled=False" in r.getMessage()
+        for r in caplog.records
+    )
+
+
 # ===================================================================
 # Kill switch
 # ===================================================================

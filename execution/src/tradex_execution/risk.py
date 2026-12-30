@@ -1048,6 +1048,7 @@ class RiskManager:
         """Record a rejection and return ``False`` (caller returns it)."""
         self._rejected_count += 1
         self._last_deny_reason = reason
+        log.warning("risk refused: %s", reason)
         if self._metrics is not None:
             self._metrics.counter(f"orders.rejection_reason.{reason}").inc()
             # Emit gauges on deny too — a breached daily_loss/drawdown must

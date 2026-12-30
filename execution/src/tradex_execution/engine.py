@@ -641,14 +641,18 @@ class ExecutionEngine:
 
         A risk stand-in may refuse the set (frozen, or a double without the
         attribute). That must not undo an arm/disarm that is already
-        journaled, so the refusal is swallowed here and only here.
+        journaled, so the refusal is logged here, never raised.
         """
         if self._risk is None:
             return
         try:
             self._risk.live_orders_enabled = enabled
         except Exception:  # noqa: BLE001 — a risk double may refuse the set
-            pass
+            log.error(
+                "could not set live_orders_enabled=%s on the risk engine",
+                enabled,
+                exc_info=True,
+            )
 
     def _rebuild_safety_state(self) -> None:
         """Rebuild tripped/armed state from the journal's safety events (T2).
@@ -974,7 +978,6 @@ class ExecutionEngine:
                 self._release_reservation(reserved_cid)
                 raise
         if self._risk is not None and not risk_approved:
-            log.warning("Risk check failed for order")
             risk_rejected = True
             order = self._make_order(request, OrderStatus.REJECTED)
             self._order_manager.on_order_created(order)

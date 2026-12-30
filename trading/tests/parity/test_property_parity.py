@@ -49,7 +49,7 @@ _n_bars_st = st.integers(min_value=3, max_value=30)
 #:
 #: A ladder that needs more than this is not a parity input, and treating one as
 #: a parity input is what turned this module red: the backtest refuses the order
-#: (its risk manager answers ``Risk check failed``) or its cash ledger raises
+#: (its risk manager logs ``risk refused``) or its cash ledger raises
 #: ``FillCashRefused`` and the driver discards the whole run, while the reactive
 #: engine these tests wire carries no ledger at all and fills it. Both answers
 #: are correct — they answer *may this order be paid for*, not *what price does
