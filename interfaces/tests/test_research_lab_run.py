@@ -409,6 +409,13 @@ def test_a_risk_limit_refuses_orders_in_a_backtest(client):
     ({"sizing": {"risk_pct": 1}}, "risk_pct"),
     ({"universe": ["NSE:A", "NSE:B"]}, "one symbol"),
     ({"risk": {"max_daily_los_amt": 1}}, "unknown limit"),
+    ({"risk": {"max_order_value": -5}}, "max_order_value"),
+    ({"risk": {"max_drawdown_pct": "NaN"}}, "max_drawdown_pct"),
+    ({"risk": {"max_position_value": "Infinity"}}, "max_position_value"),
+    ({"risk": {"max_orders_per_minute": -2}}, "max_orders_per_minute"),
+    ({"risk": {"max_mark_age_seconds": "NaN"}}, "max_mark_age_seconds"),
+    ({"risk": {"max_mark_age_seconds": -1}}, "max_mark_age_seconds"),
+    ({"sizing": {"risk_fraction": 1.01}}, "risk_fraction"),
 ])
 def test_a_plan_with_ignored_settings_is_422(client, extra, named):
     resp = client.post(

@@ -208,6 +208,14 @@ def _as_naive_ist(value: Any) -> datetime | None:
     return value
 
 
+def _wire_number(value: Any) -> Decimal:
+    """*value* as a Decimal; anything that is not a number is NaN."""
+    try:
+        return Decimal(str(value))
+    except InvalidOperation:
+        return Decimal("NaN")
+
+
 def risk_limits_from_mapping(raw: Any) -> RiskLimits:
     """Build domain ``RiskLimits`` from its wire dict (or the default opt-out).
 
@@ -243,14 +251,24 @@ def risk_limits_from_mapping(raw: Any) -> RiskLimits:
             if f.name in REQUIRED_RISK_LIMITS:
                 raise ValueError(f"risk limit {f.name!r} cannot be null")
             kwargs[f.name] = None
-        elif f.name in _RISK_DECIMAL_FIELDS:
-            kwargs[f.name] = Decimal(str(value))
-        elif f.name == "max_orders_per_minute":
-            kwargs[f.name] = int(value)
-        elif f.name == "require_fresh_marks":
+            continue
+        if f.name == "require_fresh_marks":
             kwargs[f.name] = bool(value)
+            continue
+        number = _wire_number(value)
+        opted_out = number == UNBOUNDED and f.name != "max_mark_age_seconds"
+        if not (number.is_finite() and (number >= 0 or opted_out)):
+            raise ValueError(
+                f"risk {f.name} must be a number of 0 or more"
+                f"{'' if f.name == 'max_mark_age_seconds' else ' (-1 is unlimited)'}"
+                f", got {value!r}"
+            )
+        if f.name in _RISK_DECIMAL_FIELDS:
+            kwargs[f.name] = number
+        elif f.name == "max_orders_per_minute":
+            kwargs[f.name] = int(number)
         elif f.name == "max_mark_age_seconds":
-            kwargs[f.name] = float(value)
+            kwargs[f.name] = float(number)
     return RiskLimits(**kwargs)
 
 
@@ -286,12 +304,11 @@ def _checked_sizing(raw: Mapping[str, Any] | None) -> Any:
     for key, value in values.items():
         if value is None:
             continue
-        try:
-            number = Decimal(str(value))
-        except InvalidOperation:
-            number = Decimal("NaN")
+        number = _wire_number(value)
         if not (number.is_finite() and number > 0):
             raise ValueError(f"sizing {key} must be a positive number, got {value!r}")
+        if key == "risk_fraction" and number > 1:
+            raise ValueError(f"sizing risk_fraction must be at most 1, got {value!r}")
     return _freeze(_canonical_value(values))
 
 
