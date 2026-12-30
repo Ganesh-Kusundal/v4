@@ -318,7 +318,7 @@ class ReactiveStrategyEngine:
         merged = {**views, **overrides}
         return StrategyContext(**merged)
 
-    def _sizer_for(self, strategy_id: str) -> Any:
+    def _sizer_for(self, strategy_id: str, *, count_working: bool = True) -> Any:
         """The sizer, clamped so this strategy's exits never exceed what it holds."""
         if self._positions_provider is None:
             return self._sizer
@@ -345,7 +345,7 @@ class ReactiveStrategyEngine:
                 Decimal(0),
             )
 
-        return HeldClampSizer(self._sizer, held, working)
+        return HeldClampSizer(self._sizer, held, working if count_working else None)
 
     def pipeline_for(self, strategy_id: str) -> DecisionPipeline:
         return DecisionPipeline(
@@ -877,7 +877,11 @@ class ReactiveStrategyEngine:
             # the signal bar's close, a ``next_open`` order is sized against a
             # price it never got.
             inst_id = result.instrument.instrument_id
-            provisional = self._size(result, self._reference_price(event), strategy_id)
+            # Working orders wait for that re-size: an exit still filling now would
+            # refuse the reversal that follows it.
+            provisional = self._size(
+                result, self._reference_price(event), strategy_id, count_working=False,
+            )
             if provisional is None:
                 self.prune_signal_reason(correlation_id)
                 return
@@ -957,6 +961,7 @@ class ReactiveStrategyEngine:
 
     def _size(
         self, signal: Signal, price: Price | None, strategy_id: str,
+        *, count_working: bool = True,
     ) -> Quantity | None:
         """Ask the sizer for this signal's size, loudly if it cannot decide.
 
@@ -971,7 +976,9 @@ class ReactiveStrategyEngine:
                 strategy_id, getattr(signal, "reason", ""),
             )
             return None
-        decision = self._sizer_for(strategy_id).size(signal, reference_price=price)
+        decision = self._sizer_for(strategy_id, count_working=count_working).size(
+            signal, reference_price=price,
+        )
         if decision.quantity is None:
             log.error(
                 "%s: refused to size %s — %s",
