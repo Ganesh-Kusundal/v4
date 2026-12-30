@@ -6,7 +6,7 @@
     },
     "capture_command": "python trading/tests/interface/capture_lake_goldens.py intraday",
     "datalake_root": "/Users/apple/Downloads/v2-cleanup-remove-dead-temp-legacy-2026-07-31/v4/data",
-    "lake_query_sha256": "ba1eafa7eaf3a067452409ea7ff9e974220f46132334656715350cab62265816",
+    "lake_query_sha256": "4456cd6addc3d6d5089b4af4ea969058a8f9cffb4984f263acd98d5edef0137c",
     "pinned_as_of": "2026-09-30T20:00:00",
     "recorded_session": "2026-09-30",
     "synthetic_data": false
@@ -27,69 +27,69 @@
     "data_max_date": "2026-09-30",
     "equity_curve": [
       {
-        "drawdown": -0.00731,
-        "equity": 99268.61,
+        "drawdown": -0.00732,
+        "equity": 99268.42,
         "time": "2026-09-17"
       },
       {
         "drawdown": 0.0,
-        "equity": 102225.29,
+        "equity": 102224.06,
         "time": "2026-09-18"
       },
       {
         "drawdown": -0.02002,
-        "equity": 100178.41,
+        "equity": 100177.21,
         "time": "2026-09-21"
       },
       {
         "drawdown": -0.0262,
-        "equity": 99546.91,
+        "equity": 99545.72,
         "time": "2026-09-22"
       },
       {
         "drawdown": -0.02338,
-        "equity": 99835.16,
+        "equity": 99833.59,
         "time": "2026-09-23"
       },
       {
-        "drawdown": -0.01649,
-        "equity": 100539.16,
+        "drawdown": -0.0165,
+        "equity": 100537.19,
         "time": "2026-09-24"
       },
       {
-        "drawdown": -0.01927,
-        "equity": 100254.97,
+        "drawdown": -0.01928,
+        "equity": 100252.87,
         "time": "2026-09-25"
       },
       {
-        "drawdown": -0.0397,
-        "equity": 98166.92,
+        "drawdown": -0.03971,
+        "equity": 98164.87,
         "time": "2026-09-28"
       },
       {
-        "drawdown": -0.05128,
-        "equity": 96983.04,
+        "drawdown": -0.05129,
+        "equity": 96980.75,
         "time": "2026-09-29"
       },
       {
-        "drawdown": -0.05689,
-        "equity": 96409.74,
+        "drawdown": -0.0569,
+        "equity": 96407.44,
         "time": "2026-09-30"
       }
     ],
     "expected_last_closed_date": "2026-09-30",
     "has_gap": false,
     "metrics": {
-      "annual_return": -0.602,
+      "annual_return": -0.6023,
       "avg_trade_ret_pct": -0.36,
-      "final_value": 96409.74,
+      "final_value": 96407.44,
       "max_drawdown": -0.0569,
       "median_trade_ret_pct": -0.65,
       "profit_factor": 0.64,
-      "sharpe": -2.758,
+      "sharpe": -2.76,
       "total_return": -0.0359,
       "trade_count": 30,
-      "volatility": 0.2328,
+      "volatility": 0.2327,
       "win_rate": 0.3
     },
     "ok": true,
@@ -305,7 +305,7 @@
         "gap_pct": -0.41,
         "pre_ret_pct": -1.89,
         "rel_vol": 5.91,
-        "ret_pct": 1.11,
+        "ret_pct": 1.1,
         "side": "BUY",
         "symbol": "TRAVELFOOD"
       },
@@ -552,15 +552,15 @@
   },
   "screener": {
     "above_sma20_count": 83,
-    "advances": 235,
+    "advances": 236,
     "data_max_date": "2026-09-30",
     "declines": 234,
-    "evaluated_symbols": 476,
+    "evaluated_symbols": 477,
     "expected_last_closed_date": "2026-09-30",
     "has_gap": false,
     "lagging_symbols_count": 0,
     "ok": true,
-    "pct_above_sma20": 17.44,
+    "pct_above_sma20": 17.4,
     "rows": [
       {
         "atr14": 6.49,
@@ -569,7 +569,7 @@
         "change_basis": "last_bar",
         "day_change_pct": 10.48,
         "gap_pct": 0.21,
-        "high_52w": 280.9,
+        "high_52w": 259.7,
         "last_close": 212.34,
         "last_date": "2026-09-30",
         "last_open": 192.6,
@@ -589,7 +589,7 @@
         "change_basis": "last_bar",
         "day_change_pct": 13.71,
         "gap_pct": 0.56,
-        "high_52w": 189.5,
+        "high_52w": 186.44,
         "last_close": 116.25,
         "last_date": "2026-09-30",
         "last_open": 102.8,
@@ -649,7 +649,7 @@
         "change_basis": "last_bar",
         "day_change_pct": 1.49,
         "gap_pct": -0.84,
-        "high_52w": 412.9,
+        "high_52w": 400.8,
         "last_close": 265.2,
         "last_date": "2026-09-30",
         "last_open": 259.1,

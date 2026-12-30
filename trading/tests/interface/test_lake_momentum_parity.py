@@ -72,15 +72,15 @@ GOLDEN_DIR = Path(__file__).resolve().parent / "golden"
 PIN_AS_OF = datetime(2026, 9, 30, 20, 0)
 #: What that pinned instant makes the calendar report as the last closed session.
 RECORDED_SESSION = "2026-09-30"
-#: Newest recorded bar in the lake, measured 2026-12-13 after the sync that
-#: brought all 500 symbols to 2026-12-11. ``_latest_lake_date`` reads it from the
+#: Newest recorded bar in the lake, measured 2026-12-30 after the sync that
+#: brought all 500 symbols to 2026-12-30. ``_latest_lake_date`` reads it from the
 #: data, not from the clock, so it is part of the anchor set — and so every sync
 #: that adds a session moves it: re-measure both values here, then re-capture.
-RECORDED_CEILING = "2026-12-14"
-#: Anchor partitions re-counted on every run (measured off the lake 2026-12-16).
+RECORDED_CEILING = "2026-12-30"
+#: Anchor partitions re-counted on every run (measured off the lake 2026-12-30).
 ANCHOR_ROWS: dict[str, int] = {
     "symbol=RELIANCE/year=2026/month=09/data.parquet": 7875,
-    "symbol=IGIL/year=2026/month=12/data.parquet": 3750,
+    "symbol=IGIL/year=2026/month=12/data.parquet": 7875,
 }
 #: Universe size counted by directory listing, as ``_latest_lake_date`` counts it.
 from tradex_market_data.paths import BENCHMARK_SYMBOLS  # noqa: E402

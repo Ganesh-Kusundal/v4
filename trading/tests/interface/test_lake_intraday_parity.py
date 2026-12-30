@@ -84,7 +84,7 @@ SYMBOL_DIRS = sorted(
     # Stocks only: the route leaves the index and ETF benchmarks out too.
     if p.is_dir() and (name := p.name.split("=", 1)[1]) not in BENCHMARK_SYMBOLS
 )
-#: Anchor partition re-counted on every run (measured 2026-12-16).
+#: Anchor partition re-counted on every run (measured 2026-12-30).
 ANCHOR_ROWS: dict[str, int] = {
     "symbol=RELIANCE/year=2026/month=09/data.parquet": 7875,
     "symbol=TCS/year=2026/month=09/data.parquet": 7875,
