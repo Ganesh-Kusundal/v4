@@ -34,58 +34,53 @@ from tradex_domain.timeframe import interval_seconds
 from tradex_domain.timeframe import normalize as normalize_timeframe
 from tradex_domain.timezones import IST_ZONE
 
-#: Strategy registry shared by the chart builder, research validation and the
-#: effective-spec normaliser. One table, so the hash cannot drift from what
-#: the strategy constructor actually runs.
-STRATEGY_PARAM_TYPES: dict[str, str] = {
-    "fast": "int",
-    "slow": "int",
-    "period": "int",
-    "lookback": "int",
-    "atr_period": "int",
-    "stop_atr": "float",
-    "reward": "float",
-    "capital_per_stock": "float",
-    "size_pct": "float",
-    "max_daily_loss_pct": "float",
-}
 
-STRATEGY_DEFAULTS: dict[str, dict[str, Any]] = {
-    "sma_cross": {"fast": 5, "slow": 20},
-    "mean_reversion": {"period": 14},
-    "bracket_breakout": {
-        "lookback": 20,
-        "atr_period": 14,
-        "stop_atr": 1.5,
-        "reward": 2.0,
-    },
-    "ema_cross_long": {
-        "fast": 20,
-        "slow": 50,
-        "atr_period": 14,
-        "stop_atr": 2.5,
-    },
+@dataclass(frozen=True)
+class StrategyEntry:
+    """A backtestable strategy: its class name and its editable defaults."""
+
+    class_name: str
+    defaults: dict[str, Any]
+
+
+#: Backtestable strategies, keyed by id, which is also the module name under
+#: ``tradex_strategy.extensions.strategies``. To add one, write a class there
+#: that follows the ``Strategy`` protocol, takes ``(strategy_id, instrument,
+#: **defaults)`` and returns at most one ``Signal`` from ``on_bar``; declare
+#: ``stop`` and optional ``target`` on entries and set ``reduce_only`` on exits;
+#: then add one entry here. A parameter's type is its default's type, so write
+#: float defaults as floats.
+STRATEGIES: dict[str, StrategyEntry] = {
+    "sma_cross": StrategyEntry("SmaCrossStrategy", {"fast": 5, "slow": 20}),
+    "mean_reversion": StrategyEntry("MeanReversionStrategy", {"period": 14}),
+    "bracket_breakout": StrategyEntry(
+        "BracketBreakoutStrategy",
+        {"lookback": 20, "atr_period": 14, "stop_atr": 1.5, "reward": 2.0},
+    ),
+    "ema_cross_long": StrategyEntry(
+        "EmaCrossLongStrategy",
+        {"fast": 20, "slow": 50, "atr_period": 14, "stop_atr": 2.5},
+    ),
     # Numbers only, which is all the chart's form edits. ``entry_start``,
     # ``max_trades`` and ``flip`` keep their constructor defaults there.
-    "halftrend_momentum": {
-        "capital_per_stock": 100_000.0,
-        "size_pct": 0.95,
-        "max_daily_loss_pct": 0.05,
-    },
+    "halftrend_momentum": StrategyEntry(
+        "HalfTrendMomentumStrategy",
+        {"capital_per_stock": 100_000.0, "size_pct": 0.95, "max_daily_loss_pct": 0.05},
+    ),
 }
 
-_STRATEGIES: dict[str, tuple[str, str]] = {
-    "sma_cross": ("sma_cross", "SmaCrossStrategy"),
-    "mean_reversion": ("mean_reversion", "MeanReversionStrategy"),
-    "bracket_breakout": ("bracket_breakout", "BracketBreakoutStrategy"),
-    "ema_cross_long": ("ema_cross_long", "EmaCrossLongStrategy"),
-    "halftrend_momentum": ("halftrend_momentum", "HalfTrendMomentumStrategy"),
+#: Views of ``STRATEGIES`` for the chart and research routes.
+STRATEGY_DEFAULTS: dict[str, dict[str, Any]] = {
+    name: entry.defaults for name, entry in STRATEGIES.items()
 }
-
-#: Dotted-path form of ``_STRATEGIES`` for the routes that import by name.
+#: Dotted ``module.Class`` form for the routes that import by name.
 STRATEGY_FACTORIES: dict[str, str] = {
-    name: f"{module_name}.{class_name}"
-    for name, (module_name, class_name) in _STRATEGIES.items()
+    name: f"{name}.{entry.class_name}" for name, entry in STRATEGIES.items()
+}
+STRATEGY_PARAM_TYPES: dict[str, str] = {
+    param: type(default).__name__
+    for entry in STRATEGIES.values()
+    for param, default in entry.defaults.items()
 }
 
 _RISK_DECIMAL_FIELDS = {
@@ -508,15 +503,14 @@ class BacktestRunOutput:
 def default_strategy_factory(
     strategy_id: str, instrument: Any, params: dict[str, Any],
 ) -> Any:
-    path = _STRATEGIES.get(strategy_id)
-    if path is None:
+    entry = STRATEGIES.get(strategy_id)
+    if entry is None:
         raise ValueError(
-            f"unknown strategy {strategy_id!r}; one of {sorted(_STRATEGIES)}"
+            f"unknown strategy {strategy_id!r}; one of {sorted(STRATEGIES)}"
         )
-    module_name, class_name = path
     cls = getattr(
-        importlib.import_module(f"tradex_strategy.extensions.strategies.{module_name}"),
-        class_name,
+        importlib.import_module(f"tradex_strategy.extensions.strategies.{strategy_id}"),
+        entry.class_name,
     )
     return cls(strategy_id=f"{strategy_id}_chart", instrument=instrument, **params)
 
@@ -636,9 +630,11 @@ __all__ = [
     "BacktestRunSpec",
     "BacktestTape",
     "EffectiveRunSpec",
+    "STRATEGIES",
     "STRATEGY_DEFAULTS",
     "STRATEGY_FACTORIES",
     "STRATEGY_PARAM_TYPES",
+    "StrategyEntry",
     "build_effective_run_spec",
     "warmup_for",
     "effective_spec_hash",

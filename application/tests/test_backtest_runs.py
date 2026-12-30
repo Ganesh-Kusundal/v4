@@ -435,3 +435,37 @@ def test_a_bar_stamped_exactly_at_the_window_end_is_in_the_run() -> None:
     runner = _Service(candles)
     output = runner.run(end=last)
     assert output.window_candles[-1].timestamp == last
+
+
+def test_derived_strategy_tables_match_the_literal_tables():
+    from tradex_application.backtest_runs import STRATEGY_FACTORIES, STRATEGY_PARAM_TYPES
+
+    assert STRATEGY_PARAM_TYPES == {
+        "fast": "int",
+        "slow": "int",
+        "period": "int",
+        "lookback": "int",
+        "atr_period": "int",
+        "stop_atr": "float",
+        "reward": "float",
+        "capital_per_stock": "float",
+        "size_pct": "float",
+        "max_daily_loss_pct": "float",
+    }
+    assert list(STRATEGY_FACTORIES.items()) == [
+        ("sma_cross", "sma_cross.SmaCrossStrategy"),
+        ("mean_reversion", "mean_reversion.MeanReversionStrategy"),
+        ("bracket_breakout", "bracket_breakout.BracketBreakoutStrategy"),
+        ("ema_cross_long", "ema_cross_long.EmaCrossLongStrategy"),
+        ("halftrend_momentum", "halftrend_momentum.HalfTrendMomentumStrategy"),
+    ]
+
+
+def test_a_parameter_name_never_has_two_types():
+    from tradex_application.backtest_runs import STRATEGIES
+
+    types: dict[str, set[type]] = {}
+    for entry in STRATEGIES.values():
+        for name, default in entry.defaults.items():
+            types.setdefault(name, set()).add(type(default))
+    assert {name: kinds for name, kinds in types.items() if len(kinds) > 1} == {}
