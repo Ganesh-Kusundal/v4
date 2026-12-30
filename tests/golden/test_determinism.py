@@ -81,17 +81,24 @@ def test_hash_survives_process_restart() -> None:
 # left empty, and the harness hashes a nullable field only while it is None. So
 # this is a label arriving, not a behaviour change; a price or quantity change
 # would have moved the counts or a PnL assertion too.
+# Re-pinned 2026-12-30, three causes (64364640 reproduces the previous pins exactly):
+# - 3291f4bb, JSON v3 event codec: a naive journal timestamp revives as UTC-aware
+#   (T09:15:00 -> T09:15:00+00:00), digits unchanged. Whether naive IST backtest
+#   times should be labelled UTC is open; this pin does not settle it.
+# - 800df495: strategy_id on risk/order/fill events is 'w0-golden-scripted', not None.
+# - 77dc8023, default execution_policy="ohlc": the gap-through-stop protective exit
+#   fills at 963.64 instead of 962.37.
 EXPECTED_DIGESTS = {
-    "trend": ("59f3674f94607bc130c9ceb7c49e354fe13186b800649935f1c526446007c0ba", 13),
+    "trend": ("53a3d41b6e9e7f6bb455c75433faff9278d3b82c38af16d25fd48c41017e0d82", 13),
     "gap-through-stop": (
-        "a17328f85a21b496db70c3ee624577b34eb4b89d9aca107052afeb3efd3ccd63",
+        "3c0125e9480156c2b0a1ee90cb0be6ef5b854dd26b1f5ebdf0c4a07ddd675466",
         18,
     ),
-    "circuit": ("5b50483602a09db0525e0bc5b8fefc8bce2f33ce63c6fc2f7d032abc9e2a5e0c", 13),
-    "half-day": ("455c64948cae9d214e66111ef54d9422485a155c292a879216e35e055287c886", 13),
-    "feed-drop": ("8f4128e399fecb470c43badc27817b09b6fdaaf03e0754210ec115330170bafb", 13),
+    "circuit": ("e844a92fa29e7be041516e86dff3445422602080c04f21ee394b0b2e9d8f9676", 13),
+    "half-day": ("b701891713c0233668d9b0c14ad42ddfb8f94d0241966175ccf3d450e35da2a8", 13),
+    "feed-drop": ("c4070eb4fd0294b9156b61ada0d8f1a3f8b3e1c8c5757dad06886d39298b4186", 13),
     "restart-mid-day": (
-        "716cb50d9e932db1c7a1adf20945567daf035800c1c27334d07153721b86f531",
+        "51990574d9dc91797b060b2c31194274ff9e42f7b573d59f45b7b8be476a0953",
         16,
     ),
 }
