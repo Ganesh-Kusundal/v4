@@ -557,6 +557,9 @@ def test_lake_business_logic_lives_outside_route_modules() -> None:
     for name in ("lake_query.py", "lake_simulator.py"):
         tree = ast.parse((route_dir / name).read_text(encoding="utf-8"), filename=name)
         for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in forbidden_in_routes:
+            if (
+                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name in forbidden_in_routes
+            ):
                 found.append(f"{name}:{node.lineno}:{node.name}")
     assert not found, "lake business logic still defined in a route module:\n" + "\n".join(found)

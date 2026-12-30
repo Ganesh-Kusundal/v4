@@ -196,7 +196,7 @@ def _require_session(store: AgentStore, session_id: str) -> dict[str, Any]:
 @router.get("/tools")
 def list_tools() -> R.ToolsOut:
     """The read-only tool schema — the UI's only source for it."""
-    return {"tools": tool_specs()}
+    return R.ToolsOut.model_validate({"tools": tool_specs()})
 
 
 @router.get("/coverage", response_model=R.CoverageOut)
@@ -226,7 +226,7 @@ def list_models(store: AgentStore = Depends(get_agent_store)) -> R.ModelsOut:
     key = _catalog_key(choice.get("provider") or configured_provider())
     models = _models_for(key)
     default = choice.get("model") or os.getenv("TRADEX_AGENT_MODEL") or models[0]["id"]
-    return {"models": models, "default": default, "provider": key}
+    return R.ModelsOut.model_validate({"models": models, "default": default, "provider": key})
 
 
 class LlmSettingsIn(BaseModel):
@@ -255,7 +255,7 @@ def _llm_settings(store: AgentStore) -> dict[str, Any]:
 @router.get("/settings/llm")
 def get_llm_settings(store: AgentStore = Depends(get_agent_store)) -> R.LlmSettingsOut:
     """The chosen provider and model; keys are reported as set/not set plus a 4-char hint."""
-    return _llm_settings(store)
+    return R.LlmSettingsOut.model_validate(_llm_settings(store))
 
 
 @router.put("/settings/llm")
@@ -278,7 +278,7 @@ def put_llm_settings(
         {"provider": provider, "model": body.model},
         current["revision"] if current is not None else None,
     )
-    return _llm_settings(store)
+    return R.LlmSettingsOut.model_validate(_llm_settings(store))
 
 
 @router.get("/settings/llm/models")
@@ -286,7 +286,9 @@ def list_provider_models(
     provider: str | None = None, refresh: bool = False
 ) -> R.ProviderModelsOut:
     key = _catalog_key(provider or configured_provider())
-    return {"provider": key, "models": _models_for(key, refresh)}
+    return R.ProviderModelsOut.model_validate(
+        {"provider": key, "models": _models_for(key, refresh)}
+    )
 
 
 @router.post("/settings/llm/test")
@@ -295,10 +297,10 @@ def test_llm(request: Request) -> R.LlmTestOut:
     try:
         get_agent_model(request).complete([ChatMessage(role="user", content="ping")], [])
     except HTTPException as exc:
-        return {"ok": False, "error": str(exc.detail)}
+        return R.LlmTestOut.model_validate({"ok": False, "error": str(exc.detail)})
     except Exception as exc:
-        return {"ok": False, "error": str(exc) or type(exc).__name__}
-    return {"ok": True}
+        return R.LlmTestOut.model_validate({"ok": False, "error": str(exc) or type(exc).__name__})
+    return R.LlmTestOut.model_validate({"ok": True})
 
 
 @router.post("/sessions", status_code=201)
@@ -307,12 +309,12 @@ def create_session(
     store: AgentStore = Depends(get_agent_store),
 ) -> R.SessionCreatedOut:
     title = (payload.title if payload is not None else None) or ""
-    return {"session_id": store.create_session(title)}
+    return R.SessionCreatedOut.model_validate({"session_id": store.create_session(title)})
 
 
 @router.get("/sessions")
 def list_sessions(store: AgentStore = Depends(get_agent_store)) -> list[R.SessionOut]:
-    return store.list_sessions()
+    return [R.SessionOut.model_validate(item) for item in store.list_sessions()]
 
 
 class SessionRename(BaseModel):
@@ -328,7 +330,7 @@ def rename_session(
     if not title:
         raise HTTPException(status_code=422, detail="title must be non-empty")
     store.rename_session(session_id, title)
-    return _require_session(store, session_id)
+    return R.SessionOut.model_validate(_require_session(store, session_id))
 
 
 @router.delete(
@@ -348,9 +350,9 @@ def cancel_run(
     _require_session(store, session_id)
     flag = _cancel_flags(request).get(session_id)
     if flag is None:
-        return {"cancelled": False}
+        return R.CancelOut.model_validate({"cancelled": False})
     flag.set()
-    return {"cancelled": True}
+    return R.CancelOut.model_validate({"cancelled": True})
 
 
 def _cancel_flags(request: Request) -> dict[str, threading.Event]:
@@ -365,7 +367,7 @@ def list_messages(
     session_id: str, store: AgentStore = Depends(get_agent_store)
 ) -> list[R.MessageOut]:
     _require_session(store, session_id)
-    return store.list_messages(session_id)
+    return [R.MessageOut.model_validate(item) for item in store.list_messages(session_id)]
 
 
 # -- durable entities -------------------------------------------------------
@@ -386,7 +388,7 @@ def _validate_entity_key(value: str) -> None:
 @router.get("/entities/{kind}")
 def list_entities(kind: str, store: AgentStore = Depends(get_agent_store)) -> list[R.EntityOut]:
     _validate_entity_key(kind)
-    return store.list_entities(kind)
+    return [R.EntityOut.model_validate(item) for item in store.list_entities(kind)]
 
 
 @router.get("/entities/{kind}/{entity_id}")
@@ -398,7 +400,7 @@ def get_entity(
     stored = store.get_entity(kind, entity_id)
     if stored is None:
         raise HTTPException(status_code=404, detail=f"no entity {kind}/{entity_id}")
-    return stored
+    return R.EntityOut.model_validate(stored)
 
 
 @router.put(
@@ -420,12 +422,12 @@ def put_entity(
             detail={"message": "stale revision", "stored_revision": exc.stored_revision},
         ) from exc
     stored = store.get_entity(kind, entity_id)
-    return {
+    return R.EntityPutOut.model_validate({
         "kind": kind,
         "entity_id": entity_id,
         "revision": revision,
         "updated_at": stored["updated_at"] if stored is not None else None,
-    }
+    })
 
 
 @router.delete(
@@ -598,7 +600,7 @@ def get_run(run_id: str, store: AgentStore = Depends(get_agent_store)) -> R.RunO
     run = store.get_run(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="unknown run")
-    return run
+    return R.RunOut.model_validate(run)
 
 
 class ReportIn(BaseModel):
@@ -629,7 +631,7 @@ def create_report(
         runs.append(run)
     markdown = render_report(runs, title=body.title)
     report_id = store.save_report(body.session_id, body.title, list(body.run_ids), markdown)
-    return {"report_id": report_id, "markdown": markdown}
+    return R.ReportCreatedOut.model_validate({"report_id": report_id, "markdown": markdown})
 
 
 @router.get("/reports")
@@ -639,4 +641,4 @@ def list_reports(
     """Stored reports, newest first; every session's when ``session_id`` is absent."""
     if session_id is not None:
         _require_session(store, session_id)
-    return store.list_reports(session_id)
+    return [R.ReportOut.model_validate(item) for item in store.list_reports(session_id)]

@@ -129,7 +129,10 @@ def test_mixed_win_and_loss_gives_a_profit_factor() -> None:
     from tradex_analytics import round_trips_from_fills
 
     trips = round_trips_from_fills(result.fills)
-    expected_pf = float(sum(t.net_pnl for t in trips if t.net_pnl > 0) / abs(sum(t.net_pnl for t in trips if t.net_pnl < 0)))
+    expected_pf = float(
+        sum(t.net_pnl for t in trips if t.net_pnl > 0)
+        / abs(sum(t.net_pnl for t in trips if t.net_pnl < 0))
+    )
     assert result.win_rate == pytest.approx(0.5)
     assert result.profit_factor == pytest.approx(expected_pf)
     assert result.profit_factor < 1.0  # fees drag the +100 / -100 gross tie below 1.0

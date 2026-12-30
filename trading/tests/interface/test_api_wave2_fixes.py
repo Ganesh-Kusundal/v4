@@ -11,8 +11,8 @@ import pytest
 
 fastapi = pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient  # noqa: E402
-from tradex_interfaces.fastapi_app import create_app  # noqa: E402
 from tradex_interfaces import backtest_support  # noqa: E402
+from tradex_interfaces.fastapi_app import create_app  # noqa: E402
 from tradex_interfaces.lake.intraday import (  # noqa: E402
     build_intraday_screener_ctes,
     run_intraday_screener_run,
@@ -20,7 +20,6 @@ from tradex_interfaces.lake.intraday import (  # noqa: E402
 from tradex_interfaces.lake.intraday_backtest import (  # noqa: E402
     run_intraday_screener_backtest,
 )
-from tradex_interfaces.routes import lake_query  # noqa: E402
 from tradex_interfaces.lake.simulator import align_equity_curves  # noqa: E402
 
 

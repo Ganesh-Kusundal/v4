@@ -82,8 +82,12 @@ def test_reduce_only_exit_does_not_call_inner_sizer_or_warn(caplog) -> None:
 
     signal = build_signal(INSTRUMENT, OrderSide.SELL, "exit", reduce_only=True)
     with caplog.at_level("WARNING"):
-        flat = HeldClampSizer(_SpySizer(), lambda _i: Decimal(0)).size(signal, reference_price=PRICE)
-        open_pos = HeldClampSizer(_SpySizer(), lambda _i: Decimal(10)).size(signal, reference_price=PRICE)
+        flat = HeldClampSizer(_SpySizer(), lambda _i: Decimal(0)).size(
+            signal, reference_price=PRICE
+        )
+        open_pos = HeldClampSizer(_SpySizer(), lambda _i: Decimal(10)).size(
+            signal, reference_price=PRICE
+        )
     assert flat.quantity is None
     assert open_pos.quantity is not None and open_pos.quantity.value == Decimal("10")
     assert caplog.records == []

@@ -13,11 +13,11 @@ Provides two entry points that share the single domain ranking kernel
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Mapping, Sequence
 
 import duckdb
 from tradex_domain.market import Candle
@@ -226,7 +226,7 @@ def load_prior_day_stats(
     *,
     symbols: Sequence[str] | None = None,
 ) -> dict[str, PriorDayStats]:
-    """Load prior-day baseline stats for ``day`` using canonical ``scan_agg JOIN daily_lag`` semantics."""
+    """Load prior-day baseline stats for ``day`` with ``scan_agg JOIN daily_lag`` semantics."""
     lookback = max(spec.vol_lookback_days, spec.above_sma_days or 0)
     prev_day = day - timedelta(days=1)
     files = _collect_partition_files(lake_root, prev_day, prev_day, lookback, symbols)

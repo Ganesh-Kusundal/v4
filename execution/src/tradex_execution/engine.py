@@ -2162,7 +2162,7 @@ class ExecutionEngine:
                 OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED,
             ):
                 return
-            prices = {
+            prices: dict[str, Any] = {
                 name: Price(value=price.value / ratio)
                 for name in (
                     "price", "trigger_price", "stop_loss_price", "target_price",

@@ -7,7 +7,17 @@ from decimal import Decimal
 
 import pytest
 from tradex_analytics.runtime import AnalyticsRuntime
-from tradex_domain import OHLC, Candle, Equity, Money, OrderSide, Position, Price, Quantity, Timeframe
+from tradex_domain import (
+    OHLC,
+    Candle,
+    Equity,
+    Money,
+    OrderSide,
+    Position,
+    Price,
+    Quantity,
+    Timeframe,
+)
 from tradex_domain.enums import ExchangeId
 from tradex_domain.strategy import StrategyContext
 from tradex_strategy.core.protocols import Strategy
@@ -134,9 +144,21 @@ def test_analytics_view_and_pure_fallback_produce_identical_signals() -> None:
 
     assert len(direct_sigs) > 0
     assert [
-        (s.direction, s.reason, s.timestamp, float(s.bracket.stop.value), float(s.bracket.target.value))
+        (
+            s.direction,
+            s.reason,
+            s.timestamp,
+            float(s.bracket.stop.value),
+            float(s.bracket.target.value),
+        )
         for s in direct_sigs
     ] == [
-        (s.direction, s.reason, s.timestamp, float(s.bracket.stop.value), float(s.bracket.target.value))
+        (
+            s.direction,
+            s.reason,
+            s.timestamp,
+            float(s.bracket.stop.value),
+            float(s.bracket.target.value),
+        )
         for s in view_sigs
     ]

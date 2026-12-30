@@ -887,11 +887,10 @@ def test_a_missing_or_zero_official_close_keeps_the_row(quotes):
     assert row == _lake_row(change_basis="last_bar")
 
 
-def _screener_post(monkeypatch, quotes) -> "object":
+def _screener_post(monkeypatch, quotes) -> object:
     from tradex_domain.market_calendar import IST
     from tradex_interfaces.fastapi_app import create_app
     from tradex_interfaces.lake import store as lake_store
-    from tradex_interfaces.routes import lake_query
 
     today = datetime.now(IST).date().isoformat()
     result = {
@@ -950,7 +949,6 @@ def test_screener_answers_when_the_quote_service_fails(monkeypatch):
 def test_screener_answers_without_waiting_for_slow_quotes(monkeypatch):
     import time as clock
 
-    from tradex_interfaces.routes import lake_query
 
     def quotes(ids, **kwargs):
         clock.sleep(0.5)

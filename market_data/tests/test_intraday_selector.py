@@ -7,12 +7,10 @@ from decimal import Decimal
 from pathlib import Path
 
 import duckdb
-import pytest
 from tradex_domain.instruments import Equity
 from tradex_domain.market import OHLC, Candle, Price, Quantity, Timeframe
 from tradex_domain.selector import SelectorSpec, rank_intraday_candidates
 from tradex_domain.timezones import IST_ZONE
-
 from tradex_market_data.intraday_selector import (
     PriorDayStats,
     build_candidates_from_bars,
@@ -36,7 +34,7 @@ def _write_symbol_parquet(
     symbol: str,
     rows: list[tuple[str, str, str, datetime, float, float, float, float, int]],
 ) -> None:
-    """Write Hive-partitioned 1m parquet rows: (symbol, kind, timeframe, ts, o, h, l, c, v)."""
+    """Write Hive-partitioned 1m parquet rows: (symbol, kind, timeframe, ts, o, h, lo, c, v)."""
     by_month: dict[tuple[int, int], list[tuple]] = {}
     for row in rows:
         ts = row[3]
@@ -84,19 +82,47 @@ def _seed_20_day_lake(lake_root: Path, end_day: date) -> list[date]:
             is_last = idx == len(days) - 1
             if not is_last:
                 day_px = base_px + idx * 0.5
-                for hh, mm, o, h, l, c, v in (
+                for hh, mm, o, h, lo, c, v in (
                     (9, 15, day_px, day_px + 0.5, day_px - 0.5, day_px + 0.2, 500),
                     (9, 45, day_px + 0.2, day_px + 0.6, day_px - 0.2, day_px + 0.4, 500),
                     (15, 0, day_px + 0.4, day_px + 0.8, day_px, day_px + 0.5, 1000),
                 ):
-                    rows.append((symbol, kind, "1m", datetime.combine(d, time(hh, mm)), o, h, l, c, v))
+                    rows.append(
+                        (symbol, kind, "1m", datetime.combine(d, time(hh, mm)), o, h, lo, c, v)
+                    )
             else:
-                for hh, mm, o, h, l, c, v in (
-                    (9, 15, last_open, last_open + 1.0, last_open - 0.5, last_open + 0.5, last_vol // 2),
-                    (9, 45, last_open + 0.5, last_scan_px + 0.5, last_open, last_scan_px, last_vol - last_vol // 2),
-                    (15, 0, last_scan_px, last_scan_px + 1.0, last_scan_px - 1.0, last_scan_px + 0.2, 1000),
+                for hh, mm, o, h, lo, c, v in (
+                    (
+                        9,
+                        15,
+                        last_open,
+                        last_open + 1.0,
+                        last_open - 0.5,
+                        last_open + 0.5,
+                        last_vol // 2,
+                    ),
+                    (
+                        9,
+                        45,
+                        last_open + 0.5,
+                        last_scan_px + 0.5,
+                        last_open,
+                        last_scan_px,
+                        last_vol - last_vol // 2,
+                    ),
+                    (
+                        15,
+                        0,
+                        last_scan_px,
+                        last_scan_px + 1.0,
+                        last_scan_px - 1.0,
+                        last_scan_px + 0.2,
+                        1000,
+                    ),
                 ):
-                    rows.append((symbol, kind, "1m", datetime.combine(d, time(hh, mm)), o, h, l, c, v))
+                    rows.append(
+                        (symbol, kind, "1m", datetime.combine(d, time(hh, mm)), o, h, lo, c, v)
+                    )
         _write_symbol_parquet(lake_root, symbol, rows)
     return days
 
@@ -148,7 +174,10 @@ def test_select_intraday_watchlists_prunes_unrelated_partitions(tmp_path: Path) 
 
 
 def test_select_intraday_watchlists_respects_symbols_filter_and_empty_lake(tmp_path: Path) -> None:
-    assert select_intraday_watchlists(tmp_path, SelectorSpec(), date(2026, 3, 1), date(2026, 3, 2)) == {}
+    assert (
+        select_intraday_watchlists(tmp_path, SelectorSpec(), date(2026, 3, 1), date(2026, 3, 2))
+        == {}
+    )
 
     end_day = date(2026, 3, 27)
     days = _seed_20_day_lake(tmp_path, end_day)
@@ -178,7 +207,12 @@ def test_build_candidates_from_bars_handles_utc_and_open_bars() -> None:
         Candle(
             instrument=inst,
             timeframe=Timeframe.M1,
-            ohlc=OHLC(Price(Decimal("101")), Price(Decimal("102")), Price(Decimal("100.5")), Price(Decimal("101.5"))),
+            ohlc=OHLC(
+                Price(Decimal("101")),
+                Price(Decimal("102")),
+                Price(Decimal("100.5")),
+                Price(Decimal("101.5")),
+            ),
             volume=Quantity(Decimal(1500)),
             timestamp=datetime(2026, 3, 27, 3, 45, tzinfo=UTC),
             closed=True,
@@ -186,7 +220,12 @@ def test_build_candidates_from_bars_handles_utc_and_open_bars() -> None:
         Candle(
             instrument=inst,
             timeframe=Timeframe.M1,
-            ohlc=OHLC(Price(Decimal("101.5")), Price(Decimal("104")), Price(Decimal("101")), Price(Decimal("103"))),
+            ohlc=OHLC(
+                Price(Decimal("101.5")),
+                Price(Decimal("104")),
+                Price(Decimal("101")),
+                Price(Decimal("103")),
+            ),
             volume=Quantity(Decimal(2000)),
             timestamp=datetime(2026, 3, 27, 9, 45, tzinfo=IST_ZONE),
             closed=True,
@@ -195,7 +234,12 @@ def test_build_candidates_from_bars_handles_utc_and_open_bars() -> None:
         Candle(
             instrument=inst,
             timeframe=Timeframe.M1,
-            ohlc=OHLC(Price(Decimal("103")), Price(Decimal("120")), Price(Decimal("103")), Price(Decimal("120"))),
+            ohlc=OHLC(
+                Price(Decimal("103")),
+                Price(Decimal("120")),
+                Price(Decimal("103")),
+                Price(Decimal("120")),
+            ),
             volume=Quantity(Decimal(99999)),
             timestamp=datetime(2026, 3, 27, 9, 45, tzinfo=IST_ZONE),
             closed=False,
@@ -204,7 +248,12 @@ def test_build_candidates_from_bars_handles_utc_and_open_bars() -> None:
         Candle(
             instrument=inst,
             timeframe=Timeframe.M1,
-            ohlc=OHLC(Price(Decimal("103")), Price(Decimal("110")), Price(Decimal("103")), Price(Decimal("110"))),
+            ohlc=OHLC(
+                Price(Decimal("103")),
+                Price(Decimal("110")),
+                Price(Decimal("103")),
+                Price(Decimal("110")),
+            ),
             volume=Quantity(Decimal(50000)),
             timestamp=datetime(2026, 3, 27, 4, 16, tzinfo=UTC),
             closed=True,
@@ -245,9 +294,11 @@ def test_mixed_schema_lake_keeps_legacy_and_equity_and_excludes_index(tmp_path: 
             (9, 45, base + 0.2, base + 0.6, base - 0.2, base + 0.4, 500),
             (15, 0, base + 0.4, base + 0.8, base, base + 0.5, 1000),
         )
-        for hh, mm, o, h, l, c, v in bars:
+        for hh, mm, o, h, lo, c, v in bars:
             ts = datetime.combine(d, time(hh, mm))
-            legacy_rows.setdefault((ts.year, ts.month), []).append(("AAA", "1m", ts, o, h, l, c, v))
+            legacy_rows.setdefault((ts.year, ts.month), []).append(
+                ("AAA", "1m", ts, o, h, lo, c, v)
+            )
 
     for (year, month), mrows in sorted(legacy_rows.items()):
         part_dir = tmp_path / "ohlcv" / "symbol=AAA" / f"year={year}" / f"month={month:02d}"
@@ -279,8 +330,8 @@ def test_mixed_schema_lake_keeps_legacy_and_equity_and_excludes_index(tmp_path: 
                 (9, 45, base + 0.2, base + 0.6, base - 0.2, base + 0.4, 500),
                 (15, 0, base + 0.4, base + 0.8, base, base + 0.5, 1000),
             )
-            for hh, mm, o, h, l, c, v in bars:
-                rows.append((symbol, kind, "1m", datetime.combine(d, time(hh, mm)), o, h, l, c, v))
+            for hh, mm, o, h, lo, c, v in bars:
+                rows.append((symbol, kind, "1m", datetime.combine(d, time(hh, mm)), o, h, lo, c, v))
         _write_symbol_parquet(tmp_path, symbol, rows)
 
     spec = SelectorSpec(

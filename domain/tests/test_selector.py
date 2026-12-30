@@ -95,7 +95,13 @@ def test_selector_spec_round_trip_and_bounds():
     with pytest.raises(SelectorError):
         SelectorSpec(close_pos_min=Decimal("1.2"))
 
-    assert SELECTOR_RANK_CHOICES == ("rel_vol", "pre_ret", "gap_pct", "orb_strength", "abs_morn_x_or")
+    assert SELECTOR_RANK_CHOICES == (
+        "rel_vol",
+        "pre_ret",
+        "gap_pct",
+        "orb_strength",
+        "abs_morn_x_or",
+    )
 
 
 def test_intraday_candidate_computed_properties():
@@ -121,7 +127,8 @@ def test_intraday_candidate_computed_properties():
 
 
 def test_rank_intraday_candidates_filters_sorts_and_tiebreaks_deterministically():
-    # long direction filters above_sma_days, min_price, rel_vol_min, ranks top_k with symbol ASC tiebreak
+    # long direction filters above_sma_days, min_price, rel_vol_min,
+    # ranks top_k with symbol ASC tiebreak
     c_low_vol = _candidate("LOW_VOL", scan_volume=1000, avg_scan_volume="1000")  # rel_vol 1.0 < 1.5
     c_below_sma = _candidate("BELOW_SMA", scan_px="90", prev_sma="95", scan_volume=5000)
     c_low_px = _candidate("PENNY", scan_px="40", prev_sma="30", scan_volume=5000)
@@ -198,7 +205,9 @@ def test_rank_intraday_candidates_optional_filters_and_rank_modes():
     )
     c_too_high_px = _candidate("EXPENSIVE", scan_px="600", hi_scan="605", lo_scan="595")
     c_weak_close = _candidate("WEAK_CLOSE", hi_scan="110", lo_scan="100", scan_px="101")
-    c_overextended = _candidate("EXTENDED", open_px="100", scan_px="115", hi_scan="115", lo_scan="100")
+    c_overextended = _candidate(
+        "EXTENDED", open_px="100", scan_px="115", hi_scan="115", lo_scan="100"
+    )
 
     wl = rank_intraday_candidates(
         [c_ok, c_too_high_px, c_weak_close, c_overextended],

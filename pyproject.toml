@@ -78,6 +78,7 @@ extend-exclude = [
     ".kilo",        # agent worktrees — a full second copy of the tree
     ".run-logs",    # untracked local scratch — swept in by a bare `ruff check` otherwise
     "vibe-trading", # our operator UI (TypeScript, no tracked Python); skips its untracked node_modules
+    "tmp",          # tracked scratch; leaves the repo in the backlog cleanup
 ]
 
 [tool.ruff.lint]

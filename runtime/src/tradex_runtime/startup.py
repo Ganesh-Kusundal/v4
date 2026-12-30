@@ -14,7 +14,9 @@ from __future__ import annotations
 import atexit
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, fields as _dc_fields, replace as _dc_replace
+from dataclasses import dataclass
+from dataclasses import fields as _dc_fields
+from dataclasses import replace as _dc_replace
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -1427,6 +1429,26 @@ def _wire_strategies(
     return strategy_registry
 
 
+def _dedup_and_baselines(
+    event_store: Any, baseline_store: Any, metrics: MetricsRegistry
+) -> tuple[Any, Any]:
+    """Fill dedup (durable when there is a journal) and the risk baseline store."""
+    from tradex_application.pipeline import MemoryBaselineStore
+    from tradex_execution.idempotency import DurableFillDedup, FillDedup
+
+    def _count_eviction() -> None:
+        metrics.counter("bus.applied_fills.evicted").inc()
+
+    fill_dedup: Any
+    if event_store is not None:
+        fill_dedup = DurableFillDedup(cast(Any, event_store), on_evict=_count_eviction)
+    else:
+        fill_dedup = FillDedup(on_evict=_count_eviction)
+    if baseline_store is None:
+        baseline_store = MemoryBaselineStore()
+    return fill_dedup, baseline_store
+
+
 def _boot_tail(
     cfg: AppConfig,
     bus: ReactiveBus | ThreadSafeReactiveBus,
@@ -1512,27 +1534,7 @@ def _boot_tail(
     live_fail_closed = cfg.mode == Mode.LIVE
     _ = live_fail_closed  # require_risk is a Guards field now (always on)
     durable_mode = cfg.mode in (Mode.PAPER, Mode.LIVE) and event_store is not None
-    _fill_dedup = None
-    if event_store is not None:
-        from tradex_execution.idempotency import DurableFillDedup
-
-        _fill_dedup = DurableFillDedup(
-            cast(Any, event_store),
-            on_evict=lambda: metrics.counter("bus.applied_fills.evicted").inc(),
-        )
-    else:
-        from tradex_application.pipeline import MemoryBaselineStore
-        from tradex_execution.idempotency import FillDedup
-
-        _fill_dedup = FillDedup(
-            on_evict=lambda: metrics.counter("bus.applied_fills.evicted").inc(),
-        )
-        if baseline_store is None:
-            baseline_store = MemoryBaselineStore()
-    if baseline_store is None:
-        from tradex_application.pipeline import MemoryBaselineStore
-
-        baseline_store = MemoryBaselineStore()
+    _fill_dedup, baseline_store = _dedup_and_baselines(event_store, baseline_store, metrics)
 
     cash_provider = cfg.risk.cash_provider or (lambda: _broker_available_cash(broker))
     tape = tuple(

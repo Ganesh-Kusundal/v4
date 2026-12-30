@@ -746,8 +746,8 @@ def create_app(
     app.include_router(safety_router)
 
     # -- Wave 4a routes (W4A T5/T7/T8; INT registration at merge) --------------
-    from tradex_interfaces.routes.artifacts import router as artifacts_router
     from tradex_interfaces.lake.screeners import latest_breadth
+    from tradex_interfaces.routes.artifacts import router as artifacts_router
     from tradex_interfaces.routes.market_overview import (
         create_market_overview_router,
     )
@@ -804,6 +804,7 @@ def create_app(
         from json import JSONDecodeError as _JSONDecodeError
 
         from tradex_application.desk.state_codec import DeskBlobError
+
         from tradex_interfaces.desk_store import (
             DeskStateStore,
             SelectionLog,

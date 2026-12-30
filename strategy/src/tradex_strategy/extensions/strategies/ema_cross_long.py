@@ -165,7 +165,9 @@ class EmaCrossLongStrategy:
     def on_event(self, event: object) -> None:
         """No-op event hook."""
 
-    def _indicators(self, context: StrategyContext, candle: Any) -> tuple[float | None, float | None, float | None]:
+    def _indicators(
+        self, context: StrategyContext, candle: Any
+    ) -> tuple[float | None, float | None, float | None]:
         high = float(candle.ohlc.high.value)
         low = float(candle.ohlc.low.value)
         close = float(candle.ohlc.close.value)

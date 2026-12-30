@@ -92,7 +92,6 @@ def test_history_empty_response() -> None:
 def test_history_mismatched_column_lengths_raises() -> None:
     """Mismatched column lengths are a corrupt payload, not a truncation."""
     import pytest
-
     from tradex_domain.errors import SDKError
 
     response = {

@@ -279,7 +279,9 @@ def test_depth_rest_degraded_live_cache_and_bounds() -> None:
         assert live20.json()["degraded"] is False
 
         assert client.get("/api/market/depth/NSE:RELIANCE", params={"levels": 0}).status_code == 400
-        assert client.get("/api/market/depth/NSE:RELIANCE", params={"levels": 31}).status_code == 400
+        assert (
+            client.get("/api/market/depth/NSE:RELIANCE", params={"levels": 31}).status_code == 400
+        )
 
 
 def _book(inst: Equity, levels: int) -> Depth:
@@ -431,8 +433,14 @@ def test_fundamentals_single_batch_and_disabled(tmp_path: Any) -> None:
 def test_unwired_session_returns_503() -> None:
     app = create_app(None)
     with TestClient(app) as client:
-        assert client.get("/api/market/instruments/resolve", params={"q": "RELIANCE"}).status_code == 503
-        assert client.post("/api/market/quotes", json={"instruments": ["NSE:RELIANCE"]}).status_code == 503
+        assert (
+            client.get("/api/market/instruments/resolve", params={"q": "RELIANCE"}).status_code
+            == 503
+        )
+        assert (
+            client.post("/api/market/quotes", json={"instruments": ["NSE:RELIANCE"]}).status_code
+            == 503
+        )
         assert client.post(
             "/api/market/history/batch",
             json={"requests": [{"instrument": "NSE:RELIANCE"}]},

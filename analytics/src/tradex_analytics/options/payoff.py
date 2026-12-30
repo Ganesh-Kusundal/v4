@@ -177,7 +177,7 @@ def analyze_options_payoff(
             }
         )
 
-    common = dict(
+    common: dict[str, Any] = dict(
         entry_spot=entry_spot,
         expiry_days=expiry_days,
         risk_free_rate=risk_free_rate,

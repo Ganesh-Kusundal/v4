@@ -293,7 +293,7 @@ class SimulatedFillSource(FillModel):
         entry = self._resting.get(order_id.value)
         if entry is not None:
             order, request, filled = entry
-            prices = {
+            prices: dict[str, Any] = {
                 name: Price(value=level.value / ratio)
                 for name in (
                     "price", "trigger_price", "stop_loss_price",

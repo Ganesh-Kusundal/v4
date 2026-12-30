@@ -3,7 +3,6 @@ import math
 from dataclasses import replace
 
 import pytest
-
 from tradex_application.desk.state_codec import DeskBlobError, state_from_blob, state_to_blob
 from tradex_application.desk.types import Attestations, Candidate, MarketEvidence
 from tradex_application.desk.workspace import (
@@ -19,11 +18,15 @@ from tradex_application.desk.workspace import (
 
 
 def _market(price=100.0):
-    return MarketEvidence(price, 1.5, 1e6, 99.9, 100.1, 2.0, beta=1.1, book_observed=True, bid_depth_qty=500.0)
+    return MarketEvidence(
+        price, 1.5, 1e6, 99.9, 100.1, 2.0, beta=1.1, book_observed=True, bid_depth_qty=500.0
+    )
 
 
 def rich_state() -> DeskState:
-    cand = Candidate("AAA", 100.0, 98.0, 50, total_capital=1e5, planned_target=105.0, is_circuit_prone=False)
+    cand = Candidate(
+        "AAA", 100.0, 98.0, 50, total_capital=1e5, planned_target=105.0, is_circuit_prone=False
+    )
     return DeskState(
         active_demo="live",
         trading_day=DeskDay(
@@ -39,13 +42,24 @@ def rich_state() -> DeskState:
         ),
         candidates=(
             HydratableCandidate(
-                "c1", "AAA", "IT", "FINAL_WATCHLIST", cand, _market(), 100.0, 1.5,
-                order_id="o1", attest=Attestations(False, "Earnings", "d", True, True),
-                source="Top Gainers", evidence={"vwap": {"ok": True}},
+                "c1",
+                "AAA",
+                "IT",
+                "FINAL_WATCHLIST",
+                cand,
+                _market(),
+                100.0,
+                1.5,
+                order_id="o1",
+                attest=Attestations(False, "Earnings", "d", True, True),
+                source="Top Gainers",
+                evidence={"vwap": {"ok": True}},
             ),
             HydratableCandidate("c2", "BBB", "Bank"),
         ),
-        journal_entries=(JournalEntry(id="j1", date="2026-12-17", symbol="AAA", result="Profit", pnl=12.5),),
+        journal_entries=(
+            JournalEntry(id="j1", date="2026-12-17", symbol="AAA", result="Profit", pnl=12.5),
+        ),
         archived_days=(ArchivedDay("2026-12-17", ("AAA", "BBB")),),
         revenge_cooldown_active=True,
         last_loss_symbol="CCC",
@@ -53,7 +67,9 @@ def rich_state() -> DeskState:
 
 
 def state_with_nan_price() -> DeskState:
-    return DeskState(candidates=(HydratableCandidate("c1", "AAA", "IT", market=_market(float("nan"))),))
+    return DeskState(
+        candidates=(HydratableCandidate("c1", "AAA", "IT", market=_market(float("nan"))),)
+    )
 
 
 def _rt(s):
@@ -62,7 +78,9 @@ def _rt(s):
 
 def test_round_trip_keeps_everything_but_the_derived_plan():
     s = rich_state()
-    assert _rt(s) == replace(s, candidates=tuple(replace(c, position_plan=None) for c in s.candidates))
+    assert _rt(s) == replace(
+        s, candidates=tuple(replace(c, position_plan=None) for c in s.candidates)
+    )
 
 
 def test_non_finite_market_values_survive():

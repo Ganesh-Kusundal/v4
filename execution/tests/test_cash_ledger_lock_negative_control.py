@@ -101,7 +101,6 @@ from contextlib import AbstractContextManager, contextmanager
 from decimal import Decimal
 from typing import NamedTuple
 
-import pytest
 from tradex_domain.enums import OrderSide
 from tradex_domain.events import OrderFilled
 from tradex_domain.execution import Fill

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from tradex_config.broker_limits import LIMITS_BY_BROKER
+from tradex_config.broker_limits import DHAN_LAST_1M, LIMITS_BY_BROKER
 from tradex_domain.market import HistoricalSeries
 from tradex_domain.market_calendar import (
     IST,
@@ -75,7 +75,7 @@ def _resolve_last_1m(broker: Any, broker_name: str) -> dt_time:
     named = LIMITS_BY_BROKER.get(broker_name.lower())
     if named is not None and named.last_1m is not None:
         return named.last_1m
-    return LIMITS_BY_BROKER["dhan"].last_1m
+    return DHAN_LAST_1M
 
 
 def servable_bounds(
@@ -84,7 +84,7 @@ def servable_bounds(
     now: datetime,
     holidays: set | None = None,
     *,
-    last_1m: dt_time = LIMITS_BY_BROKER["dhan"].last_1m,
+    last_1m: dt_time = DHAN_LAST_1M,
 ) -> tuple[datetime, datetime] | None:
     """Session minutes the broker can already have sent.
 
@@ -113,7 +113,7 @@ def servable_bounds(
 
 
 def _last_closed(
-    now: datetime, holidays: set, last_1m: dt_time = LIMITS_BY_BROKER["dhan"].last_1m
+    now: datetime, holidays: set, last_1m: dt_time = DHAN_LAST_1M
 ) -> datetime:
     """The latest 1-minute stamp whose bar has finished."""
     closed = to_ist_naive(now).replace(second=0, microsecond=0) - _STEP

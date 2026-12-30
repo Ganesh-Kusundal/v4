@@ -24,23 +24,35 @@ def rec(**attest):
 def test_unanswered_circuit_prone_rejects_on_gate_3():
     gate = evaluate_gates(effective_candidate(rec(fresh_news_confirmed=True)), MARKET)
     assert gate.restrictions_passed is False
-    assert "Gate 3: Circuit status unverified (core directory did not say)" in gate.auto_reject_reasons
+    assert (
+        "Gate 3: Circuit status unverified (core directory did not say)" in gate.auto_reject_reasons
+    )
 
 
 def test_answering_no_and_confirming_freshness_passes_five_of_five():
-    gate = evaluate_gates(effective_candidate(rec(circuit_prone=False, fresh_news_confirmed=True)), MARKET)
+    gate = evaluate_gates(
+        effective_candidate(rec(circuit_prone=False, fresh_news_confirmed=True)), MARKET
+    )
     assert gate.passed_count == 5 and gate.auto_rejected is False
 
 
 def test_freshness_needs_measured_news_and_the_confirmation():
     assert effective_candidate(rec(circuit_prone=False)).is_fresh_news is False
-    stale = HydratableCandidate("X", "X", "Banking", candidate=replace(MEASURED, is_fresh_news=False),
-                                market=MARKET, attest=Attestations(fresh_news_confirmed=True))
+    stale = HydratableCandidate(
+        "X",
+        "X",
+        "Banking",
+        candidate=replace(MEASURED, is_fresh_news=False),
+        market=MARKET,
+        attest=Attestations(fresh_news_confirmed=True),
+    )
     assert effective_candidate(stale).is_fresh_news is False
 
 
 def test_corporate_action_is_measured_or_attested():
-    assert effective_candidate(rec(corporate_action_verified=True)).corporate_action_verified is True
+    assert (
+        effective_candidate(rec(corporate_action_verified=True)).corporate_action_verified is True
+    )
     assert effective_candidate(rec()).corporate_action_verified is False
 
 
@@ -51,5 +63,7 @@ def test_attested_catalyst_type_overrides_the_measured_one():
 
 def test_overlay_is_idempotent():
     once = effective_candidate(rec(circuit_prone=False, fresh_news_confirmed=True))
-    twice = effective_candidate(replace(rec(circuit_prone=False, fresh_news_confirmed=True), candidate=once))
+    twice = effective_candidate(
+        replace(rec(circuit_prone=False, fresh_news_confirmed=True), candidate=once)
+    )
     assert once == twice

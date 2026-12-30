@@ -1224,7 +1224,8 @@ def test_stop_and_speed_after_a_stopped_run_answer_without_closing_socket(replay
     """A second stop, and a speed change, after a stopped run are answered; the socket stays open.
 
     Both used to raise ReplayTransitionError out of the receive loop (stop from STOPPED, and the
-    speed handler's error path calling stop), dropping the shared socket and every subscription on it.
+    speed handler's error path calling stop),
+    dropping the shared socket and every subscription on it.
     """
     replay_fixture.start()
     replay_fixture.receive_until("replay-started")

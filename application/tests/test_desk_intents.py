@@ -1,5 +1,4 @@
 import pytest
-
 from tradex_application.desk.types import Attestations, Candidate, MarketEvidence
 from tradex_application.desk.workspace import (
     ChasingNotConfirmedError,
@@ -39,13 +38,19 @@ def test_attest_intents_are_stored():
 
 
 def test_circuit_prone_null_clears_the_answer():
-    answered = apply_intents(STATE, {"candidates": [{"id": "c0", "attest": {"circuitProne": False}}]})
-    cleared = apply_intents(answered, {"candidates": [{"id": "c0", "attest": {"circuitProne": None}}]})
+    answered = apply_intents(
+        STATE, {"candidates": [{"id": "c0", "attest": {"circuitProne": False}}]}
+    )
+    cleared = apply_intents(
+        answered, {"candidates": [{"id": "c0", "attest": {"circuitProne": None}}]}
+    )
     assert cleared.candidates[0].attest.circuit_prone is None
 
 
 def test_unknown_catalyst_type_is_ignored():
-    out = apply_intents(STATE, {"candidates": [{"id": "c0", "attest": {"catalystType": "Telegram tip"}}]})
+    out = apply_intents(
+        STATE, {"candidates": [{"id": "c0", "attest": {"catalystType": "Telegram tip"}}]}
+    )
     assert out.candidates[0].attest.catalyst_type is None
 
 
@@ -55,13 +60,22 @@ def test_catalyst_none_stores_none():
 
 
 def test_measured_fields_cannot_be_set_through_attest():
-    out = apply_intents(STATE, {"candidates": [{"id": "c0", "attest": {"isT2T": False}, "isT2T": False}]})
+    out = apply_intents(
+        STATE, {"candidates": [{"id": "c0", "attest": {"isT2T": False}, "isT2T": False}]}
+    )
     assert out.candidates[0].candidate == STATE.candidates[0].candidate
 
 
 def test_client_cannot_set_active_trade():
-    out = apply_intents(STATE, {"candidates": [{"id": "c0", "status": "ACTIVE_TRADE"},
-                                               {"id": "new1", "symbol": "NEW1", "status": "ACTIVE_TRADE"}]})
+    out = apply_intents(
+        STATE,
+        {
+            "candidates": [
+                {"id": "c0", "status": "ACTIVE_TRADE"},
+                {"id": "new1", "symbol": "NEW1", "status": "ACTIVE_TRADE"},
+            ]
+        },
+    )
     assert [c.status for c in out.candidates] == ["RAW", "RAW"]
 
 
@@ -75,5 +89,7 @@ def test_promoting_an_extended_mover_needs_the_chasing_confirmation():
     hot = state_with(n_raw=1, day_change_pct=12.0, chasing_confirmed=False)
     with pytest.raises(ChasingNotConfirmedError, match="C0 is up 10% or more"):
         apply_intents(hot, {"candidates": [{"id": "c0", "status": "FINAL_WATCHLIST"}]})
-    ok = apply_intents(hot, {"candidates": [{"id": "c0", "status": "FINAL_WATCHLIST", "chasingConfirmed": True}]})
+    ok = apply_intents(
+        hot, {"candidates": [{"id": "c0", "status": "FINAL_WATCHLIST", "chasingConfirmed": True}]}
+    )
     assert ok.candidates[0].status == "FINAL_WATCHLIST"

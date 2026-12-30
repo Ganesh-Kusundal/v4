@@ -167,8 +167,10 @@ def test_round_trips_from_fills_reversal_splits_fee_without_double_counting() ->
 def test_round_trips_from_fills_reversal_with_multi_fill_cost_by_order() -> None:
     fills = [
         _fill(0, "BUY", 10.0, 100.0, order_id="e1"),
-        # Reversing order r1 fills in two records: qty 15 (closes 10, opens 5) + qty 10 (adds 10 short).
-        # Total qty for r1 = 25, total cost = 25 -> qty 15 gets 15 (10 closing, 5 opening), qty 10 gets 10.
+        # Reversing order r1 fills in two records:
+        # qty 15 (closes 10, opens 5) + qty 10 (adds 10 short).
+        # Total qty for r1 = 25, total cost = 25
+        # -> qty 15 gets 15 (10 closing, 5 opening), qty 10 gets 10.
         _fill(5, "SELL", 15.0, 110.0, order_id="r1"),
         _fill(6, "SELL", 10.0, 110.0, order_id="r1"),
         _fill(10, "BUY", 15.0, 105.0, order_id="x2"),

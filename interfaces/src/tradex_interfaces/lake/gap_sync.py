@@ -59,7 +59,7 @@ def run_gap_sync(args: dict[str, Any]) -> dict[str, Any]:
     if dry_run:
         from tradex_brokers import PaperBroker
 
-        broker = PaperBroker()
+        broker: Any = PaperBroker()
         svc = SyncService(
             broker,
             parquet_store,

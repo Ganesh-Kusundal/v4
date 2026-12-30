@@ -504,7 +504,9 @@ def test_boot_tail_hydrates_live_fill_bridge_from_recovered_orders(
         persistence=PersistenceConfig(path=str(db_path)),
         execution=ExecutionConfig(strategy_ids=("test_strategy",)),
     )
-    monkeypatch.setattr(startup, "_run_startup_reconciliation", lambda broker, engine, session=None: False)
+    monkeypatch.setattr(
+        startup, "_run_startup_reconciliation", lambda broker, engine, session=None: False
+    )
     session = boot(
         cfg,
         broker=_FakeLiveBroker(),
@@ -584,7 +586,8 @@ def test_push_candle_serializes_with_thread_safe_bus_without_deadlock(
 
     def _feed_worker() -> None:
         try:
-            # Closing quote for bucket 0 triggers bus._lock -> bar_aggregator -> push_candle -> step.
+            # Closing quote for bucket 0 triggers
+            # bus._lock -> bar_aggregator -> push_candle -> step.
             bus.publish(_quote(1, Decimal("101")))
         except BaseException as exc:  # pragma: no cover - captured for assertion
             errors.append(exc)

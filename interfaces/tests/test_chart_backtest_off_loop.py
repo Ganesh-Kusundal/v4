@@ -45,7 +45,6 @@ import pytest
 fastapi = pytest.importorskip("fastapi")
 httpx = pytest.importorskip("httpx")
 
-import tradex_interfaces.routes.chart as chart_module  # noqa: E402
 import tradex_replay.backtest as backtest_module  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 from tradex_interfaces.fastapi_app import create_app  # noqa: E402

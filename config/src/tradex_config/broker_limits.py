@@ -37,6 +37,14 @@ UPSTOX_LIMITS = BrokerLimits(max_intraday_days=30, last_1m=time(15, 29))
 #: Paper is an in-memory simulation with no historical data source.
 PAPER_LIMITS = BrokerLimits(max_intraday_days=None, last_1m=None)
 
+# Non-optional reads of the two venues' ceilings, for code that needs a value.
+assert DHAN_LIMITS.last_1m is not None and DHAN_LIMITS.max_intraday_days is not None
+assert UPSTOX_LIMITS.last_1m is not None and UPSTOX_LIMITS.max_intraday_days is not None
+DHAN_LAST_1M: time = DHAN_LIMITS.last_1m
+DHAN_MAX_INTRADAY_DAYS: int = DHAN_LIMITS.max_intraday_days
+UPSTOX_LAST_1M: time = UPSTOX_LIMITS.last_1m
+UPSTOX_MAX_INTRADAY_DAYS: int = UPSTOX_LIMITS.max_intraday_days
+
 #: Broker name -> that broker's own limits (never a merged aggregate).
 LIMITS_BY_BROKER: dict[str, BrokerLimits] = {
     "dhan": DHAN_LIMITS,
@@ -46,9 +54,13 @@ LIMITS_BY_BROKER: dict[str, BrokerLimits] = {
 
 
 __all__ = [
+    "DHAN_LAST_1M",
     "DHAN_LIMITS",
+    "DHAN_MAX_INTRADAY_DAYS",
     "LIMITS_BY_BROKER",
     "PAPER_LIMITS",
+    "UPSTOX_LAST_1M",
     "UPSTOX_LIMITS",
+    "UPSTOX_MAX_INTRADAY_DAYS",
     "BrokerLimits",
 ]

@@ -20,7 +20,7 @@ import math
 import re
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
-from typing import Literal
+from typing import Literal, TypeGuard
 
 from tradex_domain.enums import PositionSide
 from tradex_domain.risk_budget import RiskLimits
@@ -64,7 +64,7 @@ def _round2(x: float) -> float:
     return to_fixed(x, 2)
 
 
-def _finite_pos(x: float | None) -> bool:
+def _finite_pos(x: float | None) -> TypeGuard[float]:
     return x is not None and math.isfinite(x) and x > 0
 
 

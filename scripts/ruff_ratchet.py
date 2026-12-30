@@ -32,14 +32,27 @@ BASELINE_FILE = _ROOT / ".ruff_baseline"
 COUNT_RE = re.compile(r"Found (\d+) error")
 
 
-def current_count() -> tuple[int, str]:
-    proc = subprocess.run(
-        ["ruff", "check", "--output-format=concise"],
+def _ruff_check(*options: str) -> subprocess.CompletedProcess[str]:
+    """Lint git-tracked files only (untracked scratch is not in CI), or the tree without git."""
+    paths: list[str] = []
+    if (_ROOT / ".git").exists():
+        listed = subprocess.run(
+            ["git", "ls-files", "-z", "*.py"],
+            cwd=_ROOT, capture_output=True, text=True, check=True,
+        ).stdout
+        # A tracked file deleted but not yet staged would be an E902.
+        paths = [name for name in listed.split("\0") if name and (_ROOT / name).exists()]
+    return subprocess.run(
+        ["ruff", "check", "--force-exclude", *options, *paths],
         cwd=_ROOT,
         capture_output=True,
         text=True,
         check=False,
     )
+
+
+def current_count() -> tuple[int, str]:
+    proc = _ruff_check("--output-format=concise")
     output = proc.stdout + proc.stderr
     match = COUNT_RE.search(output)
     if not match:
@@ -52,13 +65,7 @@ def current_count() -> tuple[int, str]:
 
 
 def top_rules() -> str:
-    proc = subprocess.run(
-        ["ruff", "check", "--statistics"],
-        cwd=_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    proc = _ruff_check("--statistics")
     lines = (proc.stdout + proc.stderr).strip().splitlines()[:8]
     return "\n".join("  " + line for line in lines)
 

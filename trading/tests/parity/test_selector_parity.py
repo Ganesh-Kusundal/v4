@@ -11,7 +11,6 @@ import pytest
 from tradex_domain.instruments import Equity
 from tradex_domain.market import OHLC, Candle, Price, Quantity, Timeframe
 from tradex_domain.selector import SelectorSpec, rank_intraday_candidates
-
 from tradex_market_data.intraday_selector import (
     PriorDayStats,
     build_candidates_from_bars,
@@ -97,9 +96,39 @@ def _seed_parity_universe(
         for idx, d in enumerate(days[:-1]):
             day_open = base_px + idx * 0.5
             day_close = day_open + 0.4
-            b1 = (symbol, kind, "1m", datetime.combine(d, time(9, 15)), day_open, day_open + 0.3, day_open - 0.2, day_open + 0.2, hist_vol // 2)
-            b2 = (symbol, kind, "1m", datetime.combine(d, time(9, 45)), day_open + 0.2, day_open + 0.5, day_open, day_open + 0.3, hist_vol - hist_vol // 2)
-            b3 = (symbol, kind, "1m", datetime.combine(d, time(15, 0)), day_open + 0.3, day_open + 0.6, day_open + 0.1, day_close, 1000)
+            b1 = (
+                symbol,
+                kind,
+                "1m",
+                datetime.combine(d, time(9, 15)),
+                day_open,
+                day_open + 0.3,
+                day_open - 0.2,
+                day_open + 0.2,
+                hist_vol // 2,
+            )
+            b2 = (
+                symbol,
+                kind,
+                "1m",
+                datetime.combine(d, time(9, 45)),
+                day_open + 0.2,
+                day_open + 0.5,
+                day_open,
+                day_open + 0.3,
+                hist_vol - hist_vol // 2,
+            )
+            b3 = (
+                symbol,
+                kind,
+                "1m",
+                datetime.combine(d, time(15, 0)),
+                day_open + 0.3,
+                day_open + 0.6,
+                day_open + 0.1,
+                day_close,
+                1000,
+            )
             rows.extend((b1, b2, b3))
             prior_closes.append(Decimal(str(day_close)))
             prior_scan_vols.append(hist_vol)
@@ -164,10 +193,30 @@ def _seed_parity_universe(
         post_px = scan_px * 10.0 if mutate_post_scan_on_last_day else scan_px + 0.25
         post_vol = 9_999_999 if mutate_post_scan_on_last_day else 1500
         rows.append(
-            (symbol, kind, "1m", datetime.combine(target_day, time(9, 46)), scan_px, post_px + 1.0, scan_px - 1.0, post_px, post_vol)
+            (
+                symbol,
+                kind,
+                "1m",
+                datetime.combine(target_day, time(9, 46)),
+                scan_px,
+                post_px + 1.0,
+                scan_px - 1.0,
+                post_px,
+                post_vol,
+            )
         )
         rows.append(
-            (symbol, kind, "1m", datetime.combine(target_day, time(15, 0)), post_px, post_px + 2.0, post_px - 1.0, post_px, post_vol)
+            (
+                symbol,
+                kind,
+                "1m",
+                datetime.combine(target_day, time(15, 0)),
+                post_px,
+                post_px + 2.0,
+                post_px - 1.0,
+                post_px,
+                post_vol,
+            )
         )
         _write_parquet(lake_root, symbol, rows)
 

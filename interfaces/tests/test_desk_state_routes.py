@@ -101,7 +101,9 @@ def test_put_saves_macro_journal_and_routine(client, path):
 def test_stale_revision_is_refused_and_nothing_changes(client):
     rev = client.get("/api/desk/state").json()["revision"]
     client.put("/api/desk/state", json={"revision": rev, "state": {"revengeCooldownActive": True}})
-    r = client.put("/api/desk/state", json={"revision": rev, "state": {"revengeCooldownActive": False}})
+    r = client.put(
+        "/api/desk/state", json={"revision": rev, "state": {"revengeCooldownActive": False}}
+    )
     assert r.status_code == 409 and r.json()["error"]["code"] == "stale_revision"
     assert client.get("/api/desk/state").json()["revenge_cooldown_active"] is True
 

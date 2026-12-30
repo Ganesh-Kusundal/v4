@@ -182,7 +182,7 @@ def gap_metadata(max_date_str: str | None) -> tuple[str, bool]:
     from tradex_domain.market_calendar import NSE_HOLIDAYS
     from tradex_market_data.sync_service import last_closed
 
-    expected_dt = last_closed(now(), NSE_HOLIDAYS)
+    expected_dt = last_closed(now(), set(NSE_HOLIDAYS))
     expected_date_str = expected_dt.date().isoformat()
     has_gap = max_date_str is None or max_date_str < expected_date_str
     return expected_date_str, has_gap

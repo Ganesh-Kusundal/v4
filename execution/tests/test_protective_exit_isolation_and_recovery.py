@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from tradex_application.pipeline import ExecutionKnobs, Guards, ListEventSource, build_pipeline
 from tradex_domain import OHLC, Candle, OrderSide, OrderStatus, OrderType, Timeframe
 from tradex_domain.clocks import SimClock
-from tradex_domain.events import OrderCancelled, OrderFilled, OrderPlaced, OrderRejected
+from tradex_domain.events import OrderCancelled, OrderFilled, OrderPlaced
 from tradex_domain.execution import Fill, Order, OrderRequest
 from tradex_domain.instruments import Equity
 from tradex_domain.plan import PlanSpec
@@ -323,7 +323,6 @@ def test_protective_exit_model_recovers_open_brackets_from_journal_events(tmp_pa
         store.append(OrderFilled(fill=fill, correlation_id=cid, timestamp=T1))
 
         # Fresh restart: new cache, bus, engine, and ProtectiveExitModel.
-        bus = ReactiveBus()
         cache = TradingCache()
         recover_trading_cache(store, cache)
         submitted: list[OrderRequest] = []

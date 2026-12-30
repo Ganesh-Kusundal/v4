@@ -120,7 +120,7 @@ def backtest_engine(initial_capital: Any = None, **limits: Any) -> Any:
         Decimal(str(initial_capital)) if initial_capital else DEFAULT_INITIAL_CAPITAL
     )
     # ``limits``: a run spec's risk, sizing and execution policy.
-    return build_backtest_engine(BacktestConfig(initial_capital=capital), **limits)
+    return build_backtest_engine(BacktestConfig(initial_capital=float(capital)), **limits)
 
 
 
@@ -190,7 +190,7 @@ def backtest_driver_payload(
         }
         for f in result.fills
     ]
-    payload = {
+    payload: dict[str, Any] = {
         "metrics": {
             "total_return": float(result.total_return),
             "sharpe": float(result.sharpe),

@@ -773,7 +773,9 @@ def _apply_attest(a: Attestations, raw: Any) -> Attestations:
     if not isinstance(raw, Mapping):
         return a
     ch: dict[str, Any] = {}
-    if "circuitProne" in raw and (raw["circuitProne"] is None or isinstance(raw["circuitProne"], bool)):
+    if "circuitProne" in raw and (
+        raw["circuitProne"] is None or isinstance(raw["circuitProne"], bool)
+    ):
         ch["circuit_prone"] = raw["circuitProne"]
     ct = raw.get("catalystType")
     if ct in CATALYST_TYPES:

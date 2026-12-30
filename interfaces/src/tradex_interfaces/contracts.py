@@ -822,7 +822,9 @@ class DeskWorkspaceResponse(VersionedResponse):
 
 class DeskImportRequest(_Strict):
     symbols: list[str] = Field(min_length=1, max_length=30)
-    source: str = Field(min_length=1)  # "Top Gainers" | "Top Losers" | "Volume Shockers" | "Manual" | ...
+    source: str = Field(
+        min_length=1
+    )  # "Top Gainers" | "Top Losers" | "Volume Shockers" | "Manual" | ...
     sector: str | None = None
     catalyst_type: str | None = None  # one of CATALYST_TYPES
     catalyst_description: str | None = None

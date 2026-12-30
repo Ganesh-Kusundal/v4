@@ -5,10 +5,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "application" / "tests"))
 from test_desk_state_codec import rich_state  # noqa: E402
-
 from tradex_application.desk.state_codec import DeskBlobError  # noqa: E402
 from tradex_application.desk.workspace import DeskState  # noqa: E402
-from tradex_interfaces.desk_store import LAYOUT_ID, DeskStateStore, default_desk_db_path  # noqa: E402
+from tradex_interfaces.desk_store import (  # noqa: E402
+    LAYOUT_ID,
+    DeskStateStore,
+    default_desk_db_path,
+)
 from tradex_interfaces.workspace_store import WorkspaceStore  # noqa: E402
 
 

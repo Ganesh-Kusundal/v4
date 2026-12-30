@@ -858,7 +858,8 @@ def create_chart_router(
     @router.get("/charts/workspace", response_model=list[WorkspaceSummary])
     async def list_workspaces() -> list[WorkspaceSummary]:
         """Workspace metadata (no blobs): layout ids with revision + updated_at."""
-        return await asyncio.to_thread(workspace.list)
+        rows = await asyncio.to_thread(workspace.list)
+        return [WorkspaceSummary.model_validate(row) for row in rows]
 
     @router.get("/charts/workspace/{layout_id}", response_model=WorkspaceDetail)
     async def get_workspace(layout_id: str) -> WorkspaceDetail:
@@ -866,7 +867,7 @@ def create_chart_router(
         stored = await asyncio.to_thread(workspace.get, layout_id)
         if stored is None:
             raise HTTPException(status_code=404, detail=f"no workspace {layout_id!r}")
-        return stored
+        return WorkspaceDetail.model_validate(stored)
 
     @router.put(
         "/charts/workspace/{layout_id}",
@@ -894,11 +895,11 @@ def create_chart_router(
                 status_code=409,
                 detail={"message": "stale revision", "stored_revision": new_revision},
             )
-        return {
+        return WorkspacePutResponse.model_validate({
             "layout_id": layout_id,
             "revision": new_revision,
             "updated_at": updated_at,
-        }
+        })
 
     @router.delete(
         "/charts/workspace/{layout_id}",

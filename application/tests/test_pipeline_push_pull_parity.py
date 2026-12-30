@@ -1,4 +1,4 @@
-"""Task 1: push/pull candle dispatch parity, bounded live state, and per-strategy bridge claiming."""
+"""Task 1: push/pull candle dispatch parity, bounded live state, per-strategy bridge claiming."""
 
 from __future__ import annotations
 
@@ -312,7 +312,8 @@ def test_push_candle_matches_step_ordering_even_when_strategy_registered_after_b
         assert pull_trace == expected_trace
         assert push_trace == expected_trace
 
-        # Identical order/fill log (order_id is a per-run UUID): entry fill at bar 1 open (101), protective stop exit on bar 2.
+        # Identical order/fill log (order_id is a per-run UUID):
+        # entry fill at bar 1 open (101), protective stop exit on bar 2.
         assert all(f.get("order_id") for f in pull.recorded_fills)
         assert all(f.get("order_id") for f in push.recorded_fills)
         assert [{k: v for k, v in f.items() if k != "order_id"} for f in pull.recorded_fills] == [
@@ -427,7 +428,9 @@ def test_per_strategy_claiming_still_prevents_mixed_mode_second_fill() -> None:
         pipeline.close()
 
 
-def test_push_candle_under_signal_close_does_not_double_submit_returning_and_recording_strategy() -> None:
+def test_push_candle_under_signal_close_does_not_double_submit_returning_and_recording() -> (
+    None
+):
     journal = InMemoryEventStore()
     pipeline = _build(
         journal=journal,

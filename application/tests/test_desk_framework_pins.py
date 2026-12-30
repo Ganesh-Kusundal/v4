@@ -2,12 +2,11 @@ from dataclasses import replace
 from decimal import Decimal
 
 import pytest
-from tradex_domain.risk_budget import RiskLimits
-
 from tradex_application.desk.gates import evaluate_gates
 from tradex_application.desk.sizing import plan_position
 from tradex_application.desk.types import Attestations, Candidate, MarketEvidence
 from tradex_application.desk.workspace import HydratableCandidate, effective_candidate
+from tradex_domain.risk_budget import RiskLimits
 
 WIDE_LIMITS = RiskLimits(
     max_order_value=Decimal(100_000_000), max_position_value=Decimal(100_000_000),
@@ -33,21 +32,44 @@ def rec(**attest):
 
 def test_framework_demo_textile_stock_is_rejected_on_gate_1():
     thin = replace(MARKET, day_change_pct=12.0, avg_daily_volume=25_000)
-    gate = evaluate_gates(effective_candidate(rec(circuit_prone=False, fresh_news_confirmed=True)), thin)
+    gate = evaluate_gates(
+        effective_candidate(rec(circuit_prone=False, fresh_news_confirmed=True)), thin
+    )
     assert gate.liquidity_passed is False and gate.auto_rejected is True
     assert "Gate 1: Low avg daily volume (< 1,00,000 shares)" in gate.auto_reject_reasons
 
 
 @pytest.mark.parametrize("stop", [495.0, 490.0])
 def test_sizer_keeps_risk_plus_charges_inside_the_budget(stop):
-    plan = plan_position(Candidate(symbol="X", planned_entry=500.0, planned_stop_loss=stop,
-                                   planned_quantity=0, total_capital=100_000, max_risk_pct=1.0), WIDE_LIMITS)
+    plan = plan_position(
+        Candidate(
+            symbol="X",
+            planned_entry=500.0,
+            planned_stop_loss=stop,
+            planned_quantity=0,
+            total_capital=100_000,
+            max_risk_pct=1.0,
+        ),
+        WIDE_LIMITS,
+    )
     assert plan.calculated_quantity * plan.risk_per_share + plan.fees_at_stop <= 1000.0
-    assert plan.calculated_quantity < 1000.0 / plan.risk_per_share      # fewer than the fee-free 200 / 100
+    assert (
+        plan.calculated_quantity < 1000.0 / plan.risk_per_share
+    )  # fewer than the fee-free 200 / 100
 
 
 def test_a_wider_stop_about_halves_the_quantity():
-    q = lambda stop: plan_position(Candidate(symbol="X", planned_entry=500.0, planned_stop_loss=stop,
-                                             planned_quantity=0, total_capital=100_000, max_risk_pct=1.0),
-                                   WIDE_LIMITS).calculated_quantity
+    def q(stop):
+        return plan_position(
+            Candidate(
+                symbol="X",
+                planned_entry=500.0,
+                planned_stop_loss=stop,
+                planned_quantity=0,
+                total_capital=100_000,
+                max_risk_pct=1.0,
+            ),
+            WIDE_LIMITS,
+        ).calculated_quantity
+
     assert abs(q(490.0) - q(495.0) / 2) <= 1

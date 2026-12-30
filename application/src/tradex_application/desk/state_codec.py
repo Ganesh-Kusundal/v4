@@ -116,7 +116,10 @@ def _candidate(m: Any) -> HydratableCandidate:
 
 def state_from_blob(blob: Mapping[str, Any]) -> DeskState:
     if not isinstance(blob, Mapping) or blob.get("v") != CODEC_VERSION:
-        raise DeskBlobError(f"unsupported desk blob version: {blob.get('v') if isinstance(blob, Mapping) else None!r}")
+        raise DeskBlobError(
+            "unsupported desk blob version: "
+            f"{blob.get('v') if isinstance(blob, Mapping) else None!r}"
+        )
     try:
         s = blob["state"]
         d = _plain(DeskState, s)
@@ -126,7 +129,9 @@ def state_from_blob(blob: Mapping[str, Any]) -> DeskState:
             news_events=tuple(_list(s.get("news_events", []))),
             sectors=tuple(_sector(x) for x in _list(s.get("sectors", []))),
             candidates=tuple(_candidate(x) for x in _list(s.get("candidates", []))),
-            journal_entries=tuple(_plain(JournalEntry, x) for x in _list(s.get("journal_entries", []))),
+            journal_entries=tuple(
+                _plain(JournalEntry, x) for x in _list(s.get("journal_entries", []))
+            ),
             archived_days=tuple(
                 ArchivedDay(date=a.date, symbols=tuple(_list(x.get("symbols", []))))
                 for x in _list(s.get("archived_days", []))
