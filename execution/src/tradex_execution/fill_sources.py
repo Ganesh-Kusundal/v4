@@ -696,7 +696,12 @@ def stop_gap_price(
     bar_high: Decimal,
     gap_bps: Decimal = DEFAULT_STOP_GAP_BPS,
 ) -> Decimal:
-    """Price a triggered protective leg actually fills at (AC-19).
+    """Price a triggered protective leg fills at under ``stress`` (AC-19).
+
+    Not the default: see :data:`EXECUTION_POLICIES`. The default ``ohlc`` fills
+    at the open when the bar opened past the stop, otherwise at the stop less
+    the gap, never outside the bar. With tick exits the "bar" is one of four
+    modelled prices per bar.
 
     *gap_bps* is in the same unit as :data:`DEFAULT_STOP_GAP_BPS` — basis
     points — so the public knob and the arithmetic cannot drift apart.
@@ -742,6 +747,7 @@ def stop_gap_price(
     return max(adverse, _MIN_FILL_PRICE)
 
 
+#: ``ohlc`` is the default everywhere (D5); ``stress`` is opt-in.
 #: ``stress``: a triggered stop fills at the worse of the modelled gap and the bar's
 #: worst print (adverse by design, not a claim about the venue). ``ohlc``: raw-price
 #: execution from the bar alone: a stop gapped through fills at the open, otherwise at

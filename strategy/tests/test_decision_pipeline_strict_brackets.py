@@ -1,4 +1,4 @@
-"""Tests for opt-in strict_brackets guard against gap-through-stop entries."""
+"""Tests for the strict_brackets guard against gap-through-stop entries."""
 
 from __future__ import annotations
 
@@ -27,10 +27,10 @@ def test_strict_brackets_refuses_gap_through_stop_buy(caplog) -> None:
     assert "gap_through_stop" in caplog.text
 
 
-def test_default_strict_brackets_false_preserves_unprotected_degradation() -> None:
+def test_strict_brackets_can_be_turned_off() -> None:
     sizer = unconfigured_sizer()
     sig = build_signal(INSTRUMENT, OrderSide.BUY, "ema_cross_up", stop=1020.0, target=5000.0)
-    req = DecisionPipeline(sizer).build_request(
+    req = DecisionPipeline(sizer, strict_brackets=False).build_request(
         sig, Price(Decimal("1007.0")), "ema_cross_long"
     )
     assert req is not None and not isinstance(req, BracketOrderRequest)
@@ -74,3 +74,20 @@ def test_build_signal_keeps_a_lone_stop_and_refuses_a_lone_target() -> None:
     assert sig.bracket is not None and sig.bracket.target is None
     with pytest.raises(ValueError):
         build_signal(INSTRUMENT, OrderSide.BUY, "x", target=1050.0)
+
+
+def test_strict_mode_never_refuses_a_reduce_only_exit() -> None:
+    sig = build_signal(
+        INSTRUMENT, OrderSide.SELL, "exit", metadata={STOP_KEY: 990.0, "reduce_only": True}
+    )
+    req = DecisionPipeline(unconfigured_sizer()).build_request(
+        sig, Price(Decimal("1000.0")), "ema_cross_long"
+    )
+    assert req is not None and req.stop_loss_price is None
+
+
+def test_strict_mode_accepts_a_signal_with_no_levels() -> None:
+    sig = build_signal(INSTRUMENT, OrderSide.BUY, "sma_cross")
+    assert DecisionPipeline(unconfigured_sizer()).build_request(
+        sig, Price(Decimal("1000.0")), "sma_cross"
+    ) is not None

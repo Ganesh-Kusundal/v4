@@ -22,6 +22,11 @@ class Bracket(Serializable):
     expressed. Live refuses a stop without a target, because the venue's
     composite endpoint carries the two only as a pair. ``trail`` is an optional
     trailing distance in price units.
+
+    By default an entry whose stop or target is on the wrong side of its fill
+    price is refused. A simulated stop fills at the open if the bar opened past
+    it, otherwise at the stop less 25 bps inside the bar (``ohlc``; ``stress``
+    takes the bar's worst price). Tick exits see four modelled prices per bar.
     """
 
     stop: Price

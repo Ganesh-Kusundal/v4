@@ -93,7 +93,7 @@ class ReactiveStrategyEngine:
         positions_provider: Callable[[], Iterable[Position]] | None = None,
         balance_provider: Callable[[], Money] | None = None,
         run_id: str | None = None,
-        strict_brackets: bool = False,
+        strict_brackets: bool = True,
     ) -> None:
         """Initialize with a ReactiveBus.
 

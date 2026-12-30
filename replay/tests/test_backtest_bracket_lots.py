@@ -94,9 +94,9 @@ class _Scripted:
 
 
 def _run(script, bars):
-    return BacktestEngine(initial_capital=CAPITAL, stop_gap_bps=0).run(
-        _Scripted(script), bars
-    )
+    return BacktestEngine(
+        initial_capital=CAPITAL, stop_gap_bps=0, execution_policy="stress",
+    ).run(_Scripted(script), bars)
 
 
 def test_second_bracketed_lot_does_not_overwrite_first_lot_stop() -> None:

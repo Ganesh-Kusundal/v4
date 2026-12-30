@@ -23,10 +23,18 @@ it. A lone target protects nothing and is dropped loudly.
 
 **Geometry is checked against the fill price, not the signal price.** With
 ``next_open`` the order fills at the *following* bar's open, which can gap past
-the declared target. A level on the wrong side of the actual entry is dropped
-and logged instead of raising mid-run: the venue would reject it anyway, and a
-run that dies on bar 4,000 of 5,000 is worse than a run with one unprotected
-trade. Every dropped level is logged, never silently applied.
+the declared target. By default (``strict_brackets``) ``DecisionPipeline``
+refuses and logs such an entry, in every mode, before it gets here; a
+``reduce_only`` exit is never refused for its levels. With strict mode off, the
+wrong-side level is dropped and logged and the order goes unprotected. Every
+dropped level is logged, never silently applied.
+
+**What a backtest fills.** A stop needs no target. A triggered stop fills, by
+default (``execution_policy="ohlc"``), at the open if the bar opened past it,
+otherwise at the stop less 25 bps and never outside the bar; ``"stress"`` takes
+the bar's worst price. With tick exits, each bar is four modelled prices, not a
+recorded tape, and under ``ohlc`` a triggered leg fills at the price that
+crossed it, with no further slip.
 """
 
 from __future__ import annotations
@@ -142,7 +150,9 @@ def protective_request(
 
     Returns a ``BracketOrderRequest`` when the signal declared a usable,
     side-valid pair, and a plain ``OrderRequest`` otherwise — carrying
-    ``stop_loss_price`` for a lone side-valid stop.
+    ``stop_loss_price`` for a lone side-valid stop. A ``reduce_only`` signal
+    carries no leg. A wrong-side level is dropped here; with ``strict_brackets``
+    (the default) ``DecisionPipeline`` has already refused that entry.
     """
     stop, target = signal_levels(signal)
     metadata = getattr(signal, "metadata", None)
@@ -156,6 +166,11 @@ def protective_request(
     )
     # An exit protects nothing, and live would refuse it for carrying a leg.
     if isinstance(metadata, dict) and metadata.get(REDUCE_ONLY_KEY):
+        if any(level is not None for level in (stop, target, trailing)):
+            log.info(
+                "signal %r is reduce_only; its protective levels are dropped",
+                getattr(signal, "reason", "") or "?",
+            )
         stop = target = trailing = None
     legs: _ProtectiveLegs = {}
     if stop is not None and target is not None:

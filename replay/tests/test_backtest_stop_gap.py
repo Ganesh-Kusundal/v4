@@ -137,8 +137,12 @@ def _run(
     side: OrderSide = OrderSide.BUY,
     stop: float = STOP,
     target: float = TARGET,
+    execution_policy: str | None = "stress",
     **engine_kwargs,
 ):
+    """The AC-19 cases below are about ``stress``; ``None`` takes the default."""
+    if execution_policy is not None:
+        engine_kwargs["execution_policy"] = execution_policy
     return BacktestEngine(initial_capital=CAPITAL, **engine_kwargs).run(
         _Bracketed(side=side, stop=stop, target=target), bars
     )
@@ -377,3 +381,30 @@ class TestShortSideAndTheTarget:
         # The trade is still open, marked at bar 4's close of 1005.00:
         # 89900 + (10 x 1005.00) = 99950.00.
         assert result.equity_curve[-1] == pytest.approx(99950.0 - result.total_fees)
+
+
+# ---------------------------------------------------------------------------
+# The default stop price (D5) and the default refusal of a bad entry (D4)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("bar", "policy", "price"),
+    [
+        ((99.0, 99.5, 90.0, 91.0), None, 94.7625),  # the stop less 25 bps
+        ((92.0, 93.0, 90.0, 91.0), None, 92.0),  # opened past the stop
+        ((99.0, 99.5, 90.0, 91.0), "stress", 90.0),  # the bar's worst price
+    ],
+)
+def test_stop_price_by_policy(bar, policy, price) -> None:
+    bars = [_flat(100.0, 1), _flat(100.0, 2), _bar(*bar, 3)]
+    result = _run(bars, stop=95.0, target=120.0, execution_policy=policy)
+    assert [f["price"] for f in result.fills] == [100.0, price]
+
+
+def test_an_entry_that_opens_past_its_stop_is_refused_by_default(caplog) -> None:
+    result = _run(
+        [_flat(100.0, 1), _flat(94.0, 2)], stop=95.0, target=120.0, execution_policy=None
+    )
+    assert result.fills == []
+    assert "gap_through_stop" in caplog.text

@@ -56,3 +56,12 @@ def test_tool_rejects_unknown_config_key(monkeypatch) -> None:
         assert body["result"]["isError"] is True
         assert "config" in body["result"]["content"][0]["text"]
         assert "engine built" not in body["result"]["content"][0]["text"]
+
+
+@pytest.mark.parametrize("policy", ["ohlc", "stress"])
+def test_backtest_engine_is_realistic_and_strict_by_default(policy: str) -> None:
+    from tradex_agent.tools import build_backtest_engine
+
+    kwargs = {} if policy == "ohlc" else {"execution_policy": policy}
+    engine = build_backtest_engine(**kwargs)
+    assert (engine._execution_policy, engine._strict_brackets) == (policy, True)

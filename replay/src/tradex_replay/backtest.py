@@ -224,7 +224,7 @@ class BacktestEngine:
         initial_capital: Decimal | float | str = DEFAULT_INITIAL_CAPITAL,
         sharpe_frequency: str = "1m",
         stop_gap_bps: Decimal | float | str = DEFAULT_STOP_GAP_BPS,
-        execution_policy: str = "stress",
+        execution_policy: str = "ohlc",
         sizer: PositionSizer | None = None,
         max_order_value: Decimal | float | str = DEFAULT_MAX_ORDER_VALUE,
         risk_fraction: Decimal | float | str | None = DEFAULT_BACKTEST_RISK_FRACTION,
@@ -235,7 +235,7 @@ class BacktestEngine:
         journal: Any = None,
         result_store: Any = None,
         experiment_manifest: Any = None,
-        strict_brackets: bool = False,
+        strict_brackets: bool = True,
         tick_exits: bool = False,
     ) -> None:
         """Fees are mandatory through the pipeline (wave-3 ruling): a caller

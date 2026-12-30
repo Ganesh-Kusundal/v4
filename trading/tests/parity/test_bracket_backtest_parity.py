@@ -107,7 +107,7 @@ def test_stop_pierce_produces_protective_exit_fill() -> None:
         _candle(day=2, open_=100, high=102, low=94, close=98),
         _candle(day=3, open_=98, high=99, low=97, close=98),
     ]
-    result = BacktestEngine().run(
+    result = BacktestEngine(execution_policy="stress").run(
         _EntryWithBracketOnly(stop=95.0, target=110.0),
         data,
     )
@@ -134,7 +134,7 @@ def test_stop_touched_still_pays_the_modelled_gap() -> None:
         _candle(day=2, open_=100, high=102, low=95, close=98),
         _candle(day=3, open_=98, high=99, low=97, close=98),
     ]
-    result = BacktestEngine().run(
+    result = BacktestEngine(execution_policy="stress").run(
         _EntryWithBracketOnly(stop=95.0, target=110.0),
         data,
     )
@@ -172,7 +172,9 @@ def test_a_lone_stop_exits_and_a_lone_target_does_not(metadata, exits) -> None:
         _candle(day=1, open_=100, high=101, low=99, close=100),
         _candle(day=2, open_=100, high=112, low=94, close=98),
     ]
-    result = BacktestEngine().run(_LoneLevel(stop=95.0, target=110.0), data)
+    # strict mode refuses a lone target outright (D3); this is about the dropped leg.
+    engine = BacktestEngine(execution_policy="stress", strict_brackets=False)
+    result = engine.run(_LoneLevel(stop=95.0, target=110.0), data)
 
     assert (result.fills[0]["side"], result.fills[0]["price"]) == ("BUY", 100.0)
     assert [

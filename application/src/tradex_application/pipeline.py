@@ -93,9 +93,9 @@ class ExecutionKnobs:
     pending_max_age_bars: int = 0
     fill_delay_bars: int = 0
     stop_gap_bps: Decimal = DEFAULT_STOP_GAP_BPS
-    execution_policy: str = "stress"
+    execution_policy: str = "ohlc"
     partial_fills: bool = False
-    strict_brackets: bool = False
+    strict_brackets: bool = True
     #: Check stops and targets, and fill ``next_open`` entries, on every quote
     #: instead of once per finished bar. A run without quotes then fills nothing.
     tick_exits: bool = False

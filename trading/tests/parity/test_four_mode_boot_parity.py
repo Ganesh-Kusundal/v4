@@ -174,6 +174,16 @@ def _positions_snapshot(positions: list[Any]) -> tuple[tuple[str, Decimal, Decim
     return tuple(sorted(rows, key=lambda r: r[0]))
 
 
+@dataclass(frozen=True)
+class _StressExecution(ExecutionConfig):
+    """Pins boot() to ``stress``, which the mock venue below models.
+
+    ``boot`` copies any knob-named attribute off the execution config.
+    """
+
+    execution_policy: str = "stress"
+
+
 def _run_backtest(
     tape: _TapeWithWarmup, make: Any = _bracket_strategy, *, tick_exits: bool = False
 ) -> _ModeOutcome:
@@ -184,6 +194,7 @@ def _run_backtest(
         max_order_value=_MAX_ORDER_VALUE,
         risk_fraction=_RISK_FRACTION,
         tick_exits=tick_exits,
+        execution_policy="stress",
     ).run(strategy, tape)
     fills = tuple(_fill_tuple(f) for f in result.fill_records)
     positions = tuple(
@@ -252,7 +263,7 @@ def _make_replay_pipeline(
         metrics=None,
         bus_threading="plain",
         corporate_actions=None,
-        execution=ExecutionKnobs.backtest(tick_exits=tick_exits),
+        execution=ExecutionKnobs.backtest(tick_exits=tick_exits, execution_policy="stress"),
         strategies=[strategy],
         sizer=sizer,
         allow_short=True,
@@ -361,7 +372,7 @@ def _run_paper_boot(
         mode=Mode.PAPER,
         risk=_parity_risk_config(),
         persistence=PersistenceConfig(path=str(db_path)),
-        execution=ExecutionConfig(
+        execution=_StressExecution(
             fees_enabled=True,
             fill_path=fill_path,
             book_spread_bps=Decimal("0"),
@@ -577,7 +588,7 @@ def _run_live_boot(
         live_orders_enabled=True,
         risk=_parity_risk_config(),
         persistence=PersistenceConfig(path=str(db_path)),
-        execution=ExecutionConfig(
+        execution=_StressExecution(
             fees_enabled=True,
             fill_reference="next_open",
             strategy_ids=(strategy_id,),
@@ -800,7 +811,7 @@ def test_paper_restart_preserves_open_bracket_parity_with_backtest(tmp_path: Pat
             mode=Mode.PAPER,
             risk=_parity_risk_config(),
             persistence=PersistenceConfig(path=str(db_path)),
-            execution=ExecutionConfig(
+            execution=_StressExecution(
                 fees_enabled=True,
                 fill_path=SLIPPAGE_MODEL,
                 fill_reference="next_open",

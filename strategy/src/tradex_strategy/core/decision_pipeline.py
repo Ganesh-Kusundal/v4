@@ -10,7 +10,12 @@ from tradex_domain.protective import is_valid_stop
 from tradex_domain.strategy import Signal
 from tradex_domain.value_objects import Price
 
-from tradex_strategy.core.brackets import is_valid_bracket, protective_request, signal_levels
+from tradex_strategy.core.brackets import (
+    REDUCE_ONLY_KEY,
+    is_valid_bracket,
+    protective_request,
+    signal_levels,
+)
 from tradex_strategy.core.sizing import PositionSizer
 
 log = logging.getLogger(__name__)
@@ -26,7 +31,7 @@ class DecisionPipeline:
     inline path produced.
     """
 
-    def __init__(self, sizer: PositionSizer, *, strict_brackets: bool = False) -> None:
+    def __init__(self, sizer: PositionSizer, *, strict_brackets: bool = True) -> None:
         self._sizer = sizer
         self._strict_brackets = strict_brackets
 
@@ -48,7 +53,12 @@ class DecisionPipeline:
             )
             return None
         stop, target = signal_levels(signal)
-        if self._strict_brackets and (stop is not None or target is not None):
+        # An exit is never refused over its own levels; they are dropped anyway.
+        if (
+            self._strict_brackets
+            and not signal.metadata.get(REDUCE_ONLY_KEY)
+            and (stop is not None or target is not None)
+        ):
             if stop is None or not (
                 is_valid_stop(signal.direction, entry_price, stop)
                 if target is None
