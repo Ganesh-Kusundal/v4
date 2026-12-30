@@ -37,7 +37,7 @@ from tradex_brokers.common.transport import Fetch
 from tradex_brokers.dhan.master import dhan_master_download, parse_dhan_master
 from tradex_brokers.upstox.master import parse_upstox_master, upstox_master_download
 from tradex_config.env import load_env_file  # noqa: F401 — re-exported for v3 parity
-from tradex_domain import AuthenticationError, SDKError
+from tradex_domain import AuthenticationError, BrokerId, SDKError
 from tradex_domain.constants import (
     DHAN_REFRESH_BUFFER_MINUTES,
     FETCH_TIMEOUT,
@@ -621,7 +621,11 @@ def build_broker_from_env(
 ) -> DhanBroker | UpstoxBroker:
     """Build the named live broker; paper remains owned by ``runtime.boot``."""
     name = provider.strip().lower()
-    if name == "dhan":
+    try:
+        broker_id = BrokerId(name.upper())
+    except ValueError:
+        raise SDKError(f"unsupported live broker: {provider!r}") from None
+    if broker_id is BrokerId.DHAN:
         return build_dhan_from_env(
             fetch=fetch,
             registry=registry,
@@ -635,7 +639,7 @@ def build_broker_from_env(
             token_clock=token_clock,
             token_sleeper=token_sleeper,
         )
-    if name == "upstox":
+    if broker_id is BrokerId.UPSTOX:
         return build_upstox_from_env(
             fetch=fetch,
             registry=registry,

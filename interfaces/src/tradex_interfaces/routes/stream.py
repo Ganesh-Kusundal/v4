@@ -33,6 +33,7 @@ from tradex_domain.constants import (
     WS_REPLAY_START,
     WS_SUBSCRIBE_BARS,
 )
+from tradex_domain.enums import Mode
 from tradex_domain.errors import (
     BudgetExhaustedError,
     CapabilityNotSupportedError,
@@ -340,7 +341,7 @@ class _WsClientSession:
         self.wanted = self.stream.wanted
         self.depth_mode = self.stream.depth_mode
         self.stream_default_source = (
-            "paper" if getattr(self.session, "mode", None) == "paper" else "live"
+            "paper" if getattr(self.session, "mode", None) == Mode.PAPER else "live"
         )
         self.serializer = self.stream.serializer
 

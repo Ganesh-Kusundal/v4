@@ -120,12 +120,16 @@ def _broker_matches_config(config: AppConfig, broker: Any) -> bool:
     satisfy the runtime adapter contract at session start.
     """
     name = config.broker.name.strip().lower()
-    if name == "paper":
+    try:
+        broker_id: BrokerId | None = BrokerId(name.upper())
+    except ValueError:
+        broker_id = None
+    if broker_id is BrokerId.PAPER:
         return isinstance(broker, PaperBroker)
     if isinstance(broker, DhanBroker):
-        return name == "dhan"
+        return broker_id is BrokerId.DHAN
     if isinstance(broker, UpstoxBroker):
-        return name == "upstox"
+        return broker_id is BrokerId.UPSTOX
     # Custom adapter — check provider/broker_id attribute.
     identity = getattr(broker, "provider", getattr(broker, "broker_id", None))
     if identity is None:

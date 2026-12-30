@@ -1180,7 +1180,7 @@ def serve_app() -> FastAPI:
     import os
 
     from tradex_config.env import from_env, serve_config
-    from tradex_domain import BrokerId
+    from tradex_domain import BrokerId, Mode
     from tradex_runtime.startup import boot
 
     broker = os.environ.get(_SERVE_ENV_BROKER, "PAPER").strip().upper()
@@ -1200,7 +1200,7 @@ def serve_app() -> FastAPI:
     # carries a running monitor with no factory plumbing here.
     config = serve_config(from_env(), broker_id=BrokerId(broker), mode=mode)
     wire = mode == "live" and bool(config.execution.strategy_ids)
-    if mode == "paper":
+    if mode == Mode.PAPER:
         session = boot(
             config, wire_strategies=wire,
         )

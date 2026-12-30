@@ -523,3 +523,10 @@ def test_session_and_ist_literals_have_one_home() -> None:
     zone = re.compile(r'ZoneInfo\(\s*["\']Asia/Kolkata["\']\s*\)')
     bad = _scan_hits(zone)
     assert not bad, "ZoneInfo(\"Asia/Kolkata\") re-derived; use IST_ZONE:\n" + "\n".join(bad)
+
+
+def test_no_raw_broker_name_comparisons() -> None:
+    """Broker identity compares through BrokerId; raw string equality is banned."""
+    pattern = re.compile(r"""(==|!=)\s*["'](dhan|upstox|paper)["']""")
+    bad = _scan_hits(pattern)
+    assert not bad, "raw broker-name comparison; use BrokerId:\n" + "\n".join(bad)

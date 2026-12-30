@@ -14,6 +14,7 @@ from typing import Any
 
 from tradex_domain import AuthenticationError, RateLimitError
 from tradex_domain.constants import REDIRECT_URI
+from tradex_domain.enums import BrokerId
 
 from tradex_brokers.common.auth import (
     _extract_message,
@@ -248,7 +249,11 @@ def authenticate(
     ``totp_secret``). Both Upstox paths require ``client_id`` and
     ``client_secret``.
     """
-    if broker == "dhan":
+    try:
+        broker_id = BrokerId(broker.upper())
+    except ValueError:
+        raise AuthenticationError(f"unknown broker: {broker!r}") from None
+    if broker_id is BrokerId.DHAN:
         mint = dhan_totp_mint(
             fetch=fetch,
             client_id=credentials["client_id"],
@@ -257,7 +262,7 @@ def authenticate(
             clock=clock,
             sleeper=sleeper,
         )
-    elif broker == "upstox":
+    elif broker_id is BrokerId.UPSTOX:
         redirect_uri = credentials.get("redirect_uri", _DEFAULT_REDIRECT_URI)
         if credentials.get("refresh_token"):
             mint = upstox_refresh_mint(

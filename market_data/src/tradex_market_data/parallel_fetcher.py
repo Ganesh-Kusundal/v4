@@ -16,7 +16,7 @@ from typing import Any
 
 from tradex_config.broker_limits import LIMITS_BY_BROKER
 from tradex_domain import MultiBucketRateLimiter, RateLimitConfig
-from tradex_domain.enums import Timeframe
+from tradex_domain.enums import BrokerId, Timeframe
 from tradex_domain.errors import is_local_refusal
 from tradex_domain.instruments import Instrument
 from tradex_domain.market import HistoricalSeries
@@ -84,9 +84,11 @@ def default_workers(broker_name: str) -> int:
     6 sits at the limiter with margin. Upstox answers in ~0.1s and plateaus at
     ~14 req/s from 4 workers up.
     """
-    if broker_name == "dhan":
-        return 6
-    return 4
+    try:
+        broker_id = BrokerId(broker_name.upper())
+    except ValueError:
+        return 4
+    return 6 if broker_id is BrokerId.DHAN else 4
 
 
 def fetch_with_backoff(

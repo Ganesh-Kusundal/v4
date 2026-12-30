@@ -50,6 +50,7 @@ from tradex_brokers.dhan.adapter import DhanBroker
 from tradex_brokers.dhan.master import parse_dhan_master
 from tradex_brokers.upstox.adapter import UpstoxBroker
 from tradex_brokers.upstox.master import parse_upstox_master
+from tradex_domain.enums import BrokerId
 from tradex_domain.instruments import Equity
 from tradex_domain.market_calendar import MARKET_CLOSE, MARKET_OPEN
 from tradex_market_data.lake_writer import LakeWriter
@@ -384,7 +385,7 @@ def render_audit(report: dict[str, Any]) -> str:
             lines.append(f"  {name:7s}: no cached master under {masters}")
             continue
         wrong = entry.get("wrong_isin") or entry.get("wrong_series") or []
-        ident = "ISIN" if name == "upstox" else "series"
+        ident = "ISIN" if BrokerId(name.upper()) is BrokerId.UPSTOX else "series"
         lines.append(f"  {name:7s}: {entry['rows']:,} rows | {len(entry['unresolved'])} "
                      f"unresolved | {len(wrong)} resolving to the wrong {ident} | "
                      f"{len(entry['contested'])} contested symbol(s)")

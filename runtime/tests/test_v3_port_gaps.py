@@ -363,3 +363,11 @@ class TestLivePorts:
     def test_curl_cffi_available_returns_bool(self) -> None:
         result = _curl_cffi_available()
         assert isinstance(result, bool)
+
+
+def test_build_broker_from_env_rejects_unknown_provider() -> None:
+    import pytest
+    from tradex_domain.errors import SDKError
+    from tradex_runtime.live import build_broker_from_env
+    with pytest.raises(SDKError, match="unsupported live broker"):
+        build_broker_from_env("nope")

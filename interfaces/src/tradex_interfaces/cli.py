@@ -737,8 +737,10 @@ def _run_sync(args: Any) -> int:
         # One broker owns the whole run: the venues' bars are close but not
         # identical, so there is no per-symbol failover (see the Dhan-only
         # sync design, 2026-09-22). auto only chooses before the run starts.
+        from tradex_domain import BrokerId
+
         candidates = [broker_name]
-        if args.broker == "auto" and broker_name == "upstox":
+        if args.broker == "auto" and BrokerId(broker_name.upper()) is BrokerId.UPSTOX:
             candidates.append("dhan")
         for attempt, name in enumerate(candidates):
             try:
