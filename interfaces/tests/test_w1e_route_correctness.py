@@ -441,11 +441,9 @@ def test_lake_look_ahead_is_not_200():
 
 def test_lake_broker_unavailable_is_not_200(monkeypatch):
     from tradex_interfaces.fastapi_app import create_app
-    from tradex_interfaces.routes import lake_query as lake_route
 
     monkeypatch.setattr(
-        lake_route,
-        "_run_gap_sync",
+        "tradex_interfaces.lake.gap_sync.run_gap_sync",
         lambda args: {
             "ok": False,
             "error": "broker_unavailable",
@@ -462,11 +460,9 @@ def test_lake_broker_unavailable_is_not_200(monkeypatch):
 
 def test_lake_sync_locked_is_not_200(monkeypatch):
     from tradex_interfaces.fastapi_app import create_app
-    from tradex_interfaces.routes import lake_query as lake_route
 
     monkeypatch.setattr(
-        lake_route,
-        "_run_gap_sync",
+        "tradex_interfaces.lake.gap_sync.run_gap_sync",
         lambda args: {"ok": False, "error": "sync_locked", "detail": "held"},
     )
     resp = TestClient(create_app(session=None)).post(
@@ -478,16 +474,16 @@ def test_lake_sync_locked_is_not_200(monkeypatch):
 
 def test_gap_sync_refuses_while_another_sync_runs(tmp_path, monkeypatch):
     from tradex_interfaces.fastapi_app import create_app
+    from tradex_interfaces.lake import gap_sync
     from tradex_market_data.sync_service import SyncReport, SyncService, sync_lock
-    from tradex_runtime import live as runtime_live
 
     calls = []
+    gap_sync.reset_gap_sync_job_for_tests()
     monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(tmp_path))
     (tmp_path / "ohlcv" / "symbol=RELIANCE").mkdir(parents=True)
     monkeypatch.setattr("tradex_config.env.load_env_file", lambda *a, **k: ())
     monkeypatch.setattr(
-        runtime_live,
-        "build_broker_from_env",
+        "tradex_interfaces.lake.gap_sync.build_broker_from_env",
         lambda name: SimpleNamespace(connect=lambda: None),
     )
     monkeypatch.setattr(

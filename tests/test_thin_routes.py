@@ -21,7 +21,6 @@ KNOWN: dict[str, set[str]] = {
     "artifacts.py": {"route:agent"},
     "chart.py": {"storage:ParquetStorage"},
     "deps.py": {"broker:paper"},
-    "lake_query.py": {"storage:ParquetStorage"},
     "lake_simulator.py": {"route:chart"},
     "market_overview.py": {"route:lake_simulator"},
     "orders.py": {"broker:paper", "route:chart", "route:run_queries"},

@@ -25,7 +25,7 @@ fastapi = pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient  # noqa: E402
 from tradex_domain.instruments import Equity  # noqa: E402
 from tradex_interfaces.fastapi_app import create_app  # noqa: E402
-from tradex_interfaces.routes import lake_query as lake_route  # noqa: E402
+from tradex_interfaces.lake import gap_sync  # noqa: E402
 from tradex_market_data.sync_service import SyncLocked  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -124,18 +124,12 @@ def _patch_both(tmp_path, monkeypatch):
         monkeypatch.setattr(
             "tradex_interfaces.lake.store.discover_existing_instruments", _discover
         )
-        monkeypatch.setattr(lake_route, "ParquetStorage", _FakeStorage, raising=False)
-        monkeypatch.setattr(lake_route, "SyncService", _make_service, raising=False)
-        monkeypatch.setattr(lake_route, "SyncConfig", _FakeConfig, raising=False)
-
         def _build(candidate):
             if candidate in brokers:
                 return brokers[candidate]
             raise RuntimeError(f"no creds for {candidate}")
 
-        from tradex_runtime import live as runtime_live
-
-        monkeypatch.setattr(runtime_live, "build_broker_from_env", _build, raising=False)
+        monkeypatch.setattr(gap_sync, "build_broker_from_env", _build)
 
         def _resolve(b, instruments):
             kept = [i for i in instruments if i.symbol != "CCC"]
@@ -166,7 +160,7 @@ def _patch_both(tmp_path, monkeypatch):
         monkeypatch.setattr(
             "tradex_market_data.sync_service.SyncConfig", _FakeConfig, raising=False
         )
-        lake_route._reset_gap_sync_job_for_tests()
+        gap_sync.reset_gap_sync_job_for_tests()
         return _discover
 
     return _install, broker, svc
