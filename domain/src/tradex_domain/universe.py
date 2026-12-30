@@ -40,6 +40,7 @@ _NSE = "NSE"
 # ponytail: repo root is 4 levels up from this file
 # (tradex_domain → src → domain → repo)
 _DEFAULT_CSV_DIR = Path(__file__).resolve().parents[3] / "Dependencies"
+UNIVERSE_CSV_DIR = _DEFAULT_CSV_DIR
 
 # EQ = normal delivery, BE = trade-to-trade (both cash segment)
 CASH_SERIES = frozenset({"EQ", "BE"})
@@ -151,4 +152,10 @@ def available_universes(csv_dir: Path | str | None = None) -> list[str]:
     )
 
 
-__all__ = ["CASH_SERIES", "available_universes", "load_universe", "parse_universe_csv"]
+__all__ = [
+    "CASH_SERIES",
+    "UNIVERSE_CSV_DIR",
+    "available_universes",
+    "load_universe",
+    "parse_universe_csv",
+]

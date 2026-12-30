@@ -23,12 +23,18 @@ from tradex_interfaces.contracts import CompatBrokerRow
 from tradex_interfaces.routes.deps import (
     get_session,
     runtime_caps,
-    session_own,
+)
+from tradex_interfaces.routes.deps import (
+    history_service as _history_service,
+)
+from tradex_interfaces.routes.deps import (
+    run_sync as _run_sync,
+)
+from tradex_interfaces.routes.deps import (
+    service as _service,
 )
 
 router = APIRouter(prefix="/api")
-
-_SERVICE_NOT_WIRED = "market data is not wired for this session"
 
 
 class MarketQuote(BaseModel):
@@ -251,38 +257,6 @@ class SystemStatus(BaseModel):
     primaries: dict[str, str]
     capabilities: dict[str, bool]
     feed: dict[str, Any]
-
-
-def _service(request: Request, name: str) -> Any:
-    service = getattr(request.app.state, name, None)
-    if service is None:
-        raise HTTPException(status_code=503, detail=_SERVICE_NOT_WIRED)
-    return service
-
-
-async def _run_sync(
-    request: Request, fn: Any, *args: Any, history: bool = False, **kwargs: Any
-) -> Any:
-    runner = (
-        getattr(request.app.state, "run_history", None)
-        if history
-        else getattr(request.app.state, "run", None)
-    )
-    if runner is None and history:
-        runner = getattr(request.app.state, "run", None)
-    if callable(runner):
-        return await runner(fn, *args, **kwargs)
-    return await asyncio.to_thread(fn, *args, **kwargs)
-
-
-def _history_service(request: Request, session: Any | None) -> Any:
-    svc = getattr(request.app.state, "history", None)
-    if svc is not None:
-        return svc
-    graph = session_own(session, "market_graph") if session is not None else None
-    if graph is not None and getattr(graph, "history", None) is not None:
-        return graph.history
-    raise HTTPException(status_code=503, detail=_SERVICE_NOT_WIRED)
 
 
 def _moment_to_iso(value: int | str | None) -> str | None:

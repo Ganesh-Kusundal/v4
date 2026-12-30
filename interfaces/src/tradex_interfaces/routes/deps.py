@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import asdict
@@ -12,6 +13,8 @@ from tradex_domain.constants import NO_SESSION_BOUND
 from tradex_domain.execution import Account, AccountId, PortfolioSnapshot, Position
 
 log = logging.getLogger(__name__)
+
+_SERVICE_NOT_WIRED = "market data is not wired for this session"
 
 
 def session_own(session: Any, name: str) -> Any:
@@ -214,3 +217,35 @@ def runtime_caps(runtime: Any) -> Any:
             and not callable(getattr(capabilities, key, None))
         }
     return {k: list(v) if isinstance(v, tuple) else v for k, v in data.items()}
+
+
+def service(request: Request, name: str) -> Any:
+    service = getattr(request.app.state, name, None)
+    if service is None:
+        raise HTTPException(status_code=503, detail=_SERVICE_NOT_WIRED)
+    return service
+
+
+async def run_sync(
+    request: Request, fn: Any, *args: Any, history: bool = False, **kwargs: Any
+) -> Any:
+    runner = (
+        getattr(request.app.state, "run_history", None)
+        if history
+        else getattr(request.app.state, "run", None)
+    )
+    if runner is None and history:
+        runner = getattr(request.app.state, "run", None)
+    if callable(runner):
+        return await runner(fn, *args, **kwargs)
+    return await asyncio.to_thread(fn, *args, **kwargs)
+
+
+def history_service(request: Request, session: Any | None) -> Any:
+    svc = getattr(request.app.state, "history", None)
+    if svc is not None:
+        return svc
+    graph = session_own(session, "market_graph") if session is not None else None
+    if graph is not None and getattr(graph, "history", None) is not None:
+        return graph.history
+    raise HTTPException(status_code=503, detail=_SERVICE_NOT_WIRED)
