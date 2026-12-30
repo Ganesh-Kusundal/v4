@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -343,58 +343,94 @@ class RiskManager:
         """
         entries: list[tuple[Any, Decimal, Decimal]] = []
         unmarkable = 0
-        seen_keys: set[str] = set()
+        orders: list[Order] = []
         if self._orders_provider is not None:
             try:
                 orders = self._orders_provider() or []
             except Exception as exc:  # noqa: BLE001 - a snapshot failure is visible, never silent-zero
                 log.warning("risk order snapshot failed: %s", exc)
-                orders = []
-            for order in orders:
-                # An order in the OMS owns its exposure in any status: a
-                # filled one is in the position book, so its explicit
-                # reservation must stop counting too.
-                key = self._reservation_key(order)
-                if key is not None:
-                    seen_keys.add(key)
-                status = getattr(order, "status", None)
-                if status not in self._RESERVING_STATUSES:
-                    continue
-                oid = getattr(getattr(order, "order_id", None), "value", None)
-                if exclude_order_id is not None and oid is not None \
-                        and str(oid) == str(exclude_order_id):
-                    continue
-                if (
-                    key is not None and exclude_correlation_id is not None
-                    and key == exclude_correlation_id
-                ):
-                    continue
-                residual = self._residual(order)
-                if residual <= 0:
-                    continue
-                mark = self._order_mark(order)
-                if mark is None:
-                    unmarkable += 1
-                    continue
-                side = getattr(order, "side", None)
-                signed = residual if side is OrderSide.BUY else -residual
-                entries.append((getattr(order, "instrument", None), signed, mark))
+        for item, residual, mark_of in self._working(
+            orders, exclude_order_id=exclude_order_id,
+            exclude_correlation_id=exclude_correlation_id,
+        ):
+            mark = mark_of(item)
+            if mark is None:
+                unmarkable += 1
+                continue
+            signed = residual if getattr(item, "side", None) is OrderSide.BUY else -residual
+            entries.append((getattr(item, "instrument", None), signed, mark))
+        self._unmarkable_reservations = unmarkable
+        return entries
+
+    def _working(
+        self, orders: list[Order], *, exclude_order_id: str | None,
+        exclude_correlation_id: str | None,
+    ) -> Iterator[tuple[Any, Decimal, Callable[[Any], Decimal | None]]]:
+        """Yield ``(order or request, unfilled quantity, how to mark it)``."""
+        seen_keys: set[str] = set()
+        for order in orders:
+            # An order in the OMS owns its exposure in any status: a
+            # filled one is in the position book, so its explicit
+            # reservation must stop counting too.
+            key = self._reservation_key(order)
+            if key is not None:
+                seen_keys.add(key)
+            if getattr(order, "status", None) not in self._RESERVING_STATUSES:
+                continue
+            oid = getattr(getattr(order, "order_id", None), "value", None)
+            if exclude_order_id is not None and oid is not None \
+                    and str(oid) == str(exclude_order_id):
+                continue
+            if (
+                key is not None and exclude_correlation_id is not None
+                and key == exclude_correlation_id
+            ):
+                continue
+            residual = self._residual(order)
+            if residual > 0:
+                yield order, residual, self._order_mark
         for key, request in list(self._explicit_reservations.items()):
             if key in seen_keys:
                 continue
             if exclude_correlation_id is not None and key == exclude_correlation_id:
                 continue
             residual = request.quantity.value
-            mark = self._mark_for_trade(request)
-            if residual <= 0:
-                continue
-            if mark is None:
-                unmarkable += 1
-                continue
-            signed = residual if request.side is OrderSide.BUY else -residual
-            entries.append((request.instrument, signed, mark))
-        self._unmarkable_reservations = unmarkable
-        return entries
+            if residual > 0:
+                yield request, residual, self._mark_for_trade
+
+    def _is_proven_reduction(
+        self, request: OrderRequest, *, exclude_order_id: str | None = None,
+    ) -> bool:
+        """True when *request* can only shrink the position (rule D1).
+
+        The instrument is held on the opposite side, and this quantity plus
+        every same-side working or reserved quantity is no more than what is
+        held, so two closes for one position cannot flip it. Anything that
+        cannot be read proves nothing.
+        """
+        if self._positions_provider is None:
+            return False
+        try:
+            held = sum(
+                (p.quantity.value for p in self._positions_provider()
+                 if p.instrument == request.instrument),
+                Decimal(0),
+            )
+            closable = held if request.side is OrderSide.SELL else -held
+            if closable <= 0:
+                return False
+            orders = (self._orders_provider() or []) if self._orders_provider else []
+            working = sum(
+                (residual for item, residual, _ in self._working(
+                    orders, exclude_order_id=exclude_order_id,
+                    exclude_correlation_id=self._reservation_key(request),
+                ) if item.side is request.side and item.instrument == request.instrument),
+                Decimal(0),
+            )
+            return bool(request.quantity.value + working <= closable)
+        except Exception as exc:  # noqa: BLE001 - unreadable means unproven: every gate applies
+            log.warning("risk reduction proof failed: %s", exc)
+            return False
 
     def reserved_exposure(self) -> Decimal:
         """Gross notional currently reserved by pending/accepted orders."""
@@ -809,6 +845,12 @@ class RiskManager:
             if not self._live_orders_enabled:
                 return self._deny("live_orders_disabled", now=now)
 
+            # D1: a proven reduction skips the size, cash, exposure and rate
+            # refusals below. Computed once, under the verdict's lock.
+            reduction = self._is_proven_reduction(
+                request, exclude_order_id=exclude_order_id,
+            )
+
             # Short-selling policy gate. A SELL that would open or
             # grow a short is denied unless the account is opted in.
             # A SELL that only reduces a long stays allowed: this gate
@@ -829,7 +871,7 @@ class RiskManager:
 
             # Order value check (per-strategy or global)
             for max_order_value, *_ in cap_sets:
-                if max_order_value is None:
+                if max_order_value is None or reduction:
                     continue
                 mark = self._mark_for_trade(request)
                 if mark is None:
@@ -845,7 +887,7 @@ class RiskManager:
             # Under ``fail_closed_cash`` an unbound provider, a provider that
             # raises, and a provider that returns None all mean "unknown",
             # and unknown denies rather than admits.
-            if request.side is OrderSide.BUY:
+            if request.side is OrderSide.BUY and not reduction:
                 if self._unpriced_cash_check(request):
                     return self._deny("unknown_market_value", now=now)
                 provider = getattr(self, "_cash_provider", None)
@@ -903,9 +945,8 @@ class RiskManager:
             # book (price moved / cap lowered) impossible to flatten.
             # I3 fail-closed: a working order whose residual cannot be
             # marked must never reserve zero. Deny exposure-increasing
-            # requests while any exist; reductions/flattens stay allowed
-            # (same never-block-a-flatten semantics as the caps below).
-            if any(c[1] is not None for c in cap_sets):
+            # requests while any exist.
+            if not reduction and any(c[1] is not None for c in cap_sets):
                 resulting_exposure, _ = self._resulting_exposures(
                     request, exclude_order_id=exclude_order_id,
                 )
@@ -917,11 +958,10 @@ class RiskManager:
                     return self._deny("position_value_exceeded", now=now)
 
             # Gross / net exposure limits (global). Deny when the book
-            # *resulting from this order* would breach either cap. A
-            # reduction cannot increase exposure at a fixed mark, so the
-            # unconditional check never blocks a flattening — it only
-            # stops the book from growing past the cap.
-            if (
+            # *resulting from this order* would breach either cap. A partial
+            # close can still leave the book above a cap, so a proven
+            # reduction is exempted explicitly.
+            if not reduction and (
                 self._max_gross_exposure is not None
                 or self._max_net_exposure is not None
             ):
@@ -986,7 +1026,7 @@ class RiskManager:
                 # Purge old entries
                 while self._recent_orders and (now - self._recent_orders[0]).total_seconds() > 60:
                     self._recent_orders.popleft()
-                if len(self._recent_orders) >= self._max_orders_per_minute:
+                if not reduction and len(self._recent_orders) >= self._max_orders_per_minute:
                     return self._deny("rate_limit_exceeded", now=now)
                 self._recent_orders.append(now)
 

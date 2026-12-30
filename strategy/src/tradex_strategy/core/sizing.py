@@ -355,21 +355,11 @@ class HeldClampSizer:
                 )
             price = _positive(reference_price)
             if price is not None:
-                units = abs(held)
-                target = units
-                clamped_by: str | None = None
-                ceiling = _positive(getattr(self._inner, "max_order_value", None))
-                if ceiling is not None:
-                    cap = (ceiling / price).to_integral_value(rounding=ROUND_FLOOR)
-                    if cap < target:
-                        target = cap
-                        clamped_by = CLAMP_HELD_POSITION
                 contract_fn = getattr(self._inner, "contract", None)
                 spec = contract_fn(signal.instrument) if callable(contract_fn) else None
                 lot = spec.lot_size if spec is not None else None
-                target, lot_clamped = _whole_lots(target, lot)
-                if lot_clamped is not None:
-                    clamped_by = lot_clamped
+                # No max_order_value ceiling: risk passes a proven reduction.
+                target, clamped_by = _whole_lots(abs(held), lot)
                 if target > 0:
                     return SizingDecision(
                         quantity=Quantity(target),
@@ -393,17 +383,7 @@ class HeldClampSizer:
         # position would leave a residual, so it is sized to the position.
         if not reducing or sized == units or (sized < units and not reduce_only):
             return decision
-        # Never scale past the inner sizer's notional ceiling: risk rejects
-        # an over-ceiling order every bar, so a position larger than the
-        # ceiling could never square off. Take the ceiling quantity and let
-        # repeated bars walk the remainder down.
         target = units
-        ceiling = _positive(getattr(self._inner, "max_order_value", None))
-        price = _positive(reference_price)
-        if ceiling is not None and price is not None:
-            cap = (ceiling / price).to_integral_value(rounding=ROUND_FLOOR)
-            if cap >= sized:
-                target = min(units, cap)
         if target == sized:
             return decision
         ratio = target / sized
