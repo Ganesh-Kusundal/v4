@@ -1460,9 +1460,10 @@ class ProtectiveExitModel:
     def _resting_exit_qty(
         self, inst_id: Any, side: OrderSide, strategy_id: str | None
     ) -> tuple[Decimal, Decimal]:
-        """Unfilled quantity of resting protective exits: (all, this strategy's).
+        """Unfilled quantity resting on the exit side: (all, this strategy's).
 
-        Read from the orders, not the pending lots: a zero-fill exit has no
+        A strategy's own exit counts as much as a protective one: both will
+        close the same shares. Read from the orders, not the pending lots: a zero-fill exit has no
         pending record but still rests, and a clamped one owes less than its lot.
         """
         total = own = Decimal("0")
@@ -1470,7 +1471,6 @@ class ProtectiveExitModel:
             order = self._cache.get_order(oid)
             if (
                 order is None
-                or order.tag != self.EXIT_TAG
                 or order.side is not side
                 or order.instrument.instrument_id != inst_id
             ):
