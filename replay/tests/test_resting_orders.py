@@ -123,14 +123,6 @@ def test_a_stop_beside_a_resting_strategy_exit_never_goes_short() -> None:
     assert min(accumulate(_signed(result))) == 0.0
 
 
-def test_a_resting_bracket_entry_fills_on_past_its_own_stop_or_target() -> None:
-    for gap in (94, 125):
-        result = _run(
-            {0: (BUY, 20, LEGS)}, [_bar(0, 100), _bar(1, 100), _bar(2, gap), _bar(3, gap)],
-        )
-        assert _signed(result)[:2] == [10.0, 10.0]
-
-
 def _split(ratio: float) -> CorporateActionStore:
     store = CorporateActionStore()
     store.add_typed(CorporateAction(

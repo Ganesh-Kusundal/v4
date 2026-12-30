@@ -13,7 +13,7 @@ import logging
 import threading
 import uuid
 from collections.abc import Iterable
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Final, Protocol, runtime_checkable
@@ -263,14 +263,12 @@ class SimulatedFillSource(FillModel):
             return None
         order, request, filled = entry
         remaining = request.quantity.value - filled
-        # A plain request: the market may have moved past a bracket's own legs, and
-        # BracketOrderRequest refuses to be priced there.
-        derived = OrderRequest(**{
-            **{f.name: getattr(request, f.name) for f in fields(OrderRequest)},
-            "quantity": Quantity(value=remaining),
-            "price": price,
-            "reference_timestamp": reference_timestamp,
-        })
+        derived = replace(
+            request,
+            quantity=Quantity(value=remaining),
+            price=price,
+            reference_timestamp=reference_timestamp,
+        )
         fillable = self._fillable_quantity(derived)
         if fillable.value <= 0:
             return None
@@ -295,9 +293,17 @@ class SimulatedFillSource(FillModel):
         entry = self._resting.get(order_id.value)
         if entry is not None:
             order, request, filled = entry
+            prices = {
+                name: Price(value=level.value / ratio)
+                for name in (
+                    "price", "trigger_price", "stop_loss_price",
+                    "target_price", "trailing_jump",
+                )
+                if (level := getattr(request, name, None)) is not None
+            }
             quantity = Quantity(value=request.quantity.value * ratio)
             self._resting[order_id.value] = (
-                order, replace(request, quantity=quantity), filled * ratio,
+                order, replace(request, quantity=quantity, **prices), filled * ratio,
             )
 
     def cancel_super_order(self, order_id: OrderId) -> None:
