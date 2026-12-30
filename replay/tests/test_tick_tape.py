@@ -102,6 +102,21 @@ def test_the_modelled_order_decides_a_bar_that_spans_both_levels(
     )
 
 
+@pytest.mark.parametrize(
+    ("bar", "price"),
+    [
+        (("100", "106", "94", "99"), 105.0),  # crossed inside the bar: the level
+        (("107", "108", "106", "107"), 107.0),  # the bar opened past it: the open
+    ],
+)
+def test_a_modelled_target_improves_only_on_the_bar_open(bar, price) -> None:
+    tape = [_bar(0, "100", "100", "100", "100"), _bar(1, "100", "100", "100", "100"),
+            _bar(2, *bar)]
+    result = BacktestEngine(tick_exits=True).run(_Recorder(), tape)
+    _, exit_ = result.fills
+    assert (exit_["exit_kind"], exit_["price"]) == ("target", price)
+
+
 def test_seek_stops_between_two_ticks_of_one_bar() -> None:
     stepped: list[Any] = []
 

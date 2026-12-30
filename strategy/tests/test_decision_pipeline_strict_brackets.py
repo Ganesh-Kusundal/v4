@@ -69,6 +69,26 @@ def test_strict_brackets_on_a_single_level(metadata, accepted) -> None:
     assert (req is not None) is accepted
 
 
+@pytest.mark.parametrize(
+    ("metadata", "reason"),
+    [
+        ({STOP_KEY: 1010.0}, "gap_through_stop"),
+        ({STOP_KEY: 1010.0, TARGET_KEY: 1050.0}, "gap_through_stop"),
+        ({STOP_KEY: 990.0, TARGET_KEY: 995.0}, "target_behind_entry"),
+        ({TARGET_KEY: 1050.0}, "no_usable_stop"),
+        ({STOP_KEY: float("nan"), TARGET_KEY: 1050.0}, "no_usable_stop"),
+    ],
+)
+def test_the_strict_refusal_names_its_cause(metadata, reason, caplog) -> None:
+    sig = build_signal(INSTRUMENT, OrderSide.BUY, "x", metadata=metadata)
+    with caplog.at_level(logging.WARNING):
+        req = DecisionPipeline(unconfigured_sizer()).build_request(
+            sig, Price(Decimal("1000.0")), "s"
+        )
+    assert req is None
+    assert f"refused x — {reason} " in caplog.text
+
+
 def test_build_signal_keeps_a_lone_stop_and_refuses_a_lone_target() -> None:
     sig = build_signal(INSTRUMENT, OrderSide.BUY, "x", stop=990.0)
     assert sig.bracket is not None and sig.bracket.target is None

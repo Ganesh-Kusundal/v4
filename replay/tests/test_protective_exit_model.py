@@ -126,3 +126,10 @@ def test_a_lone_stop_on_the_wrong_side_is_not_armed(caplog):
     assert "not armed" in caplog.text
     model.maybe_exit(_bar(1010.0, 1012.0, 1005.0, 1008.0))
     assert engine.requests == []
+
+
+def test_an_invalid_pair_against_the_fill_is_logged_and_not_armed(caplog):
+    engine, model = _armed(1000.0, 1005.0)  # entry 1010, BUY: target behind the fill
+    assert "not armed" in caplog.text
+    model.maybe_exit(_bar(1010.0, 1012.0, 990.0, 1008.0))
+    assert engine.requests == []

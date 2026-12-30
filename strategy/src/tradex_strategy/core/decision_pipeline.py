@@ -59,15 +59,21 @@ class DecisionPipeline:
             and not signal.metadata.get(REDUCE_ONLY_KEY)
             and (stop is not None or target is not None)
         ):
-            if stop is None or not (
-                is_valid_stop(signal.direction, entry_price, stop)
-                if target is None
-                else is_valid_bracket(signal.direction, entry_price, stop, target)
+            refusal = None
+            if stop is None:
+                refusal = "no_usable_stop"
+            elif not is_valid_stop(signal.direction, entry_price, stop):
+                refusal = "gap_through_stop"
+            elif target is not None and not is_valid_bracket(
+                signal.direction, entry_price, stop, target
             ):
+                refusal = "target_behind_entry"
+            if refusal is not None:
                 log.warning(
-                    "%s: refused %s — gap_through_stop (side=%s, entry=%s, stop=%s, target=%s)",
+                    "%s: refused %s — %s (side=%s, entry=%s, stop=%s, target=%s)",
                     strategy_id,
                     getattr(signal, "reason", ""),
+                    refusal,
                     signal.direction,
                     entry_price.value,
                     stop.value if stop is not None else None,

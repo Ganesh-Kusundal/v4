@@ -243,7 +243,7 @@ class PaperBookFillSource:
         slippage model for reasons that have nothing to do with either one.
         """
         # Protective exits triggered by ProtectiveExitModel carry the exact
-        # simulated trigger price (stop_gap_price / limit target) on
+        # simulated price (protective_fill_price) on
         # request.price; honor it instead of overriding with cached Quote.ltp.
         if (
             getattr(request, "tag", None) == ProtectiveExitModel.EXIT_TAG

@@ -473,9 +473,14 @@ class Pipeline:
         at = to_ist_naive(stamp)
         if not _SESSION_OPEN <= at.time() <= _SESSION_CLOSE:
             return  # a pre-open or post-close print must not fill or stop anything
-        if at < self._last_tick_at.get(inst, at):
+        previous = self._last_tick_at.get(inst)
+        if previous is not None and at < previous:
             return  # a late print must not trigger a stop at a past price
         self._last_tick_at[inst] = at
+        # The first print of a minute is that bar's open; only it can be a gap.
+        at_open = previous is None or previous.replace(second=0, microsecond=0) != at.replace(
+            second=0, microsecond=0
+        )
         tick = Candle(
             instrument=quote.instrument,
             timeframe=Timeframe.M1,
@@ -494,7 +499,7 @@ class Pipeline:
             self.strategy_engine.flush_pending(tick, trigger=quote)
             if self.protection is not None:
                 self.protection.flush_remainder(tick)
-                self.protection.maybe_exit(tick)
+                self.protection.maybe_exit(tick, at_open=at_open)
         except Exception as exc:  # noqa: BLE001 - the bus only logs a deferred failure
             self.bus.publish(ErrorOccurred(error=exc))
 

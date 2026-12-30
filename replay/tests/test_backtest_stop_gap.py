@@ -187,7 +187,8 @@ class TestTheGapModelIsBoundByTheBar:
 
     def test_a_zero_gap_is_legal_and_still_cannot_beat_the_bar(self) -> None:
         assert _stop_gap_price("stop", OrderSide.BUY, 1000.0, 998.5, 1010.0, 0) == Decimal("998.5")
-        assert _stop_gap_price("stop", OrderSide.SELL, 1020.0, 1005.0, 1021.5, 0) == Decimal("1021.5")
+        short = _stop_gap_price("stop", OrderSide.SELL, 1020.0, 1005.0, 1021.5, 0)
+        assert short == Decimal("1021.5")
 
     @pytest.mark.parametrize(
         ("stop", "bar_low"),
@@ -389,16 +390,20 @@ class TestShortSideAndTheTarget:
 
 
 @pytest.mark.parametrize(
-    ("bar", "policy", "price"),
+    ("side", "stop", "target", "bar", "policy", "price"),
     [
-        ((99.0, 99.5, 90.0, 91.0), None, 94.7625),  # the stop less 25 bps
-        ((92.0, 93.0, 90.0, 91.0), None, 92.0),  # opened past the stop
-        ((99.0, 99.5, 90.0, 91.0), "stress", 90.0),  # the bar's worst price
+        (OrderSide.BUY, 95.0, 120.0, (99.0, 99.5, 90.0, 91.0), None, 94.7625),  # stop less 25 bps
+        (OrderSide.BUY, 95.0, 120.0, (92.0, 93.0, 90.0, 91.0), None, 92.0),  # opened past it
+        (OrderSide.BUY, 95.0, 120.0, (99.0, 99.5, 90.0, 91.0), "stress", 90.0),  # worst price
+        (OrderSide.BUY, 95.0, 120.0, (99.0, 99.5, 94.9, 96.0), None, 94.9),  # clamped to the low
+        (OrderSide.BUY, 95.0, 120.0, (125.0, 126.0, 124.0, 125.0), None, 125.0),  # target gapped
+        (OrderSide.SELL, 105.0, 80.0, (101.0, 110.0, 100.5, 109.0), None, 105.2625),
+        (OrderSide.SELL, 105.0, 80.0, (107.0, 110.0, 106.0, 109.0), None, 107.0),
     ],
 )
-def test_stop_price_by_policy(bar, policy, price) -> None:
+def test_stop_price_by_policy(side, stop, target, bar, policy, price) -> None:
     bars = [_flat(100.0, 1), _flat(100.0, 2), _bar(*bar, 3)]
-    result = _run(bars, stop=95.0, target=120.0, execution_policy=policy)
+    result = _run(bars, side=side, stop=stop, target=target, execution_policy=policy)
     assert [f["price"] for f in result.fills] == [100.0, price]
 
 

@@ -17,7 +17,8 @@ Paths compared in ``test_four_modes_produce_identical_fills_with_brackets_and_wa
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+import sys
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from functools import partial
@@ -25,6 +26,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from tradex_application.pipeline import ExecutionKnobs, Guards, ListEventSource, build_pipeline
 from tradex_brokers.paper import PaperBroker
 from tradex_config.schema import AppConfig, ExecutionConfig, PersistenceConfig
@@ -174,14 +176,15 @@ def _positions_snapshot(positions: list[Any]) -> tuple[tuple[str, Decimal, Decim
     return tuple(sorted(rows, key=lambda r: r[0]))
 
 
+#: The fill policy every mode, and the mock venue, runs under.
+_POLICY = "stress"
+
+
 @dataclass(frozen=True)
-class _StressExecution(ExecutionConfig):
-    """Pins boot() to ``stress``, which the mock venue below models.
+class _PinnedExecution(ExecutionConfig):
+    """Pins boot() to ``_POLICY``: it copies any knob-named attribute off the config."""
 
-    ``boot`` copies any knob-named attribute off the execution config.
-    """
-
-    execution_policy: str = "stress"
+    execution_policy: str = field(default_factory=lambda: _POLICY)
 
 
 def _run_backtest(
@@ -194,7 +197,7 @@ def _run_backtest(
         max_order_value=_MAX_ORDER_VALUE,
         risk_fraction=_RISK_FRACTION,
         tick_exits=tick_exits,
-        execution_policy="stress",
+        execution_policy=_POLICY,
     ).run(strategy, tape)
     fills = tuple(_fill_tuple(f) for f in result.fill_records)
     positions = tuple(
@@ -263,7 +266,7 @@ def _make_replay_pipeline(
         metrics=None,
         bus_threading="plain",
         corporate_actions=None,
-        execution=ExecutionKnobs.backtest(tick_exits=tick_exits, execution_policy="stress"),
+        execution=ExecutionKnobs.backtest(tick_exits=tick_exits, execution_policy=_POLICY),
         strategies=[strategy],
         sizer=sizer,
         allow_short=True,
@@ -372,7 +375,7 @@ def _run_paper_boot(
         mode=Mode.PAPER,
         risk=_parity_risk_config(),
         persistence=PersistenceConfig(path=str(db_path)),
-        execution=_StressExecution(
+        execution=_PinnedExecution(
             fees_enabled=True,
             fill_path=fill_path,
             book_spread_bps=Decimal("0"),
@@ -537,7 +540,9 @@ class _DeterministicLiveBroker:
                 remaining.append(bracket)
                 continue
             exit_price = protective_fill_price(
-                "stress", kind, bracket["side"], level, candle, Decimal("25")
+                _POLICY, kind, bracket["side"], level, candle, Decimal("25"),
+                # the modelled tape opens each bar at second 0
+                at_open=candle.timestamp.second == 0,
             )
             exit_side = OrderSide.SELL if bracket["side"] is OrderSide.BUY else OrderSide.BUY
             self._seq += 1
@@ -588,7 +593,7 @@ def _run_live_boot(
         live_orders_enabled=True,
         risk=_parity_risk_config(),
         persistence=PersistenceConfig(path=str(db_path)),
-        execution=_StressExecution(
+        execution=_PinnedExecution(
             fees_enabled=True,
             fill_reference="next_open",
             strategy_ids=(strategy_id,),
@@ -686,9 +691,11 @@ def _assert_modes_agree(
         )
 
 
+@pytest.mark.parametrize("policy", ["stress", "ohlc"])
 def test_four_modes_produce_identical_fills_with_brackets_and_warmup(
-    tmp_path: Path, monkeypatch: Any
+    tmp_path: Path, monkeypatch: Any, policy: str
 ) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "_POLICY", policy)
     tape = _build_bracket_tape()
 
     bt = _run_backtest(tape)
@@ -708,9 +715,11 @@ def test_four_modes_produce_identical_fills_with_brackets_and_warmup(
     })
 
 
+@pytest.mark.parametrize("policy", ["stress", "ohlc"])
 def test_four_modes_fill_on_the_same_tick_with_tick_exits(
-    tmp_path: Path, monkeypatch: Any
+    tmp_path: Path, monkeypatch: Any, policy: str
 ) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "_POLICY", policy)
     tape = _build_bracket_tape()
 
     bt = _run_backtest(tape, tick_exits=True)
@@ -811,7 +820,7 @@ def test_paper_restart_preserves_open_bracket_parity_with_backtest(tmp_path: Pat
             mode=Mode.PAPER,
             risk=_parity_risk_config(),
             persistence=PersistenceConfig(path=str(db_path)),
-            execution=_StressExecution(
+            execution=_PinnedExecution(
                 fees_enabled=True,
                 fill_path=SLIPPAGE_MODEL,
                 fill_reference="next_open",

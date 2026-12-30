@@ -33,8 +33,9 @@ dropped level is logged, never silently applied.
 default (``execution_policy="ohlc"``), at the open if the bar opened past it,
 otherwise at the stop less 25 bps and never outside the bar; ``"stress"`` takes
 the bar's worst price. With tick exits, each bar is four modelled prices, not a
-recorded tape, and under ``ohlc`` a triggered leg fills at the price that
-crossed it, with no further slip.
+recorded tape, and under ``ohlc`` a triggered stop fills at the price that
+crossed it, with no further slip. A target fills at its level; it does better
+only when a bar opens past it.
 """
 
 from __future__ import annotations

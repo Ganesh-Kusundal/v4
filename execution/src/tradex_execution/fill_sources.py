@@ -652,10 +652,10 @@ class BrokerFillSource(FillModel):
 #: optimism no venue grants, and a strategy whose edge survives only because its
 #: stop is always filled precisely has been measured on a fiction.
 #:
-#: It is a *floor* on realism, not a replacement for the bar — see
-#: :func:`stop_gap_price`, which bounds the gap by the bar's own adverse
-#: extreme so a modelled gap can never invent a loss the market did not print,
-#: and (just as important) can never beat a fill the market *did* print.
+#: How it meets the bar depends on the execution policy, see
+#: :func:`protective_fill_price`: ``ohlc`` never fills outside the bar, while
+#: ``stress`` (:func:`stop_gap_price`) takes the worse of this gap and the
+#: bar's worst print.
 DEFAULT_STOP_GAP_BPS: Final = Decimal("25")
 
 #: A fill price must stay positive: a zero- or negative-priced fill silently
@@ -751,7 +751,8 @@ def stop_gap_price(
 #: ``stress``: a triggered stop fills at the worse of the modelled gap and the bar's
 #: worst print (adverse by design, not a claim about the venue). ``ohlc``: raw-price
 #: execution from the bar alone: a stop gapped through fills at the open, otherwise at
-#: its level less the named gap; a limit target fills at its level or the open if better.
+#: its level less the named gap; a limit target fills at its level, or at a bar's open
+#: if that is better.
 EXECUTION_POLICIES: Final = frozenset({"stress", "ohlc"})
 
 
@@ -762,8 +763,13 @@ def protective_fill_price(
     level: Decimal,
     candle: Candle,
     gap_bps: Decimal,
+    at_open: bool = True,
 ) -> Decimal:
-    """Price a triggered protective leg under the declared execution *policy*."""
+    """Price a triggered protective leg under the declared execution *policy*.
+
+    *at_open* is False for a modelled tick inside a bar: its price is a path
+    point, not a gap, so a target gets nothing better than its level.
+    """
     level_d = _dec(level)
     low = candle.ohlc.low.value
     high = candle.ohlc.high.value
@@ -778,7 +784,7 @@ def protective_fill_price(
         slipped = level_d * (Decimal(1) - gap) if long else level_d * (Decimal(1) + gap)
         return max(slipped, low) if long else min(slipped, high)
     # target: a limit, filled at its level or at the open when that is better
-    if (long and open_ >= level_d) or (not long and open_ <= level_d):
+    if at_open and ((long and open_ >= level_d) or (not long and open_ <= level_d)):
         return open_
     return level_d
 
@@ -792,8 +798,8 @@ def protective_trigger(
     """Return ``(kind, level)`` when the candle pierces a declared leg.
 
     ``level`` is the declared level the bar reached, **not** the price the leg
-    fills at — a triggered stop is a stop-market and fills past its own level
-    (AC-19). Price it with :func:`stop_gap_price`.
+    fills at — a triggered stop is a stop-market and can fill past its own level
+    (AC-19). Price it with :func:`protective_fill_price`.
 
     Stop is tested before target when both pierce on one bar — the same
     pessimistic convention as ``BracketBreakoutStrategy._exit_for_bar``.
@@ -964,6 +970,10 @@ class ProtectiveExitModel:
             if not is_valid_bracket(
                 f.side, Price(value=entry), Price(value=stop), Price(value=target)
             ):
+                log.warning(
+                    "stop %s / target %s do not bracket the %s fill at %s for %s; not armed",
+                    stop, target, f.side.value, entry, f.instrument.instrument_id,
+                )
                 return
         elif not is_valid_stop(f.side, Price(value=entry), Price(value=stop)):
             log.warning(
@@ -1285,7 +1295,7 @@ class ProtectiveExitModel:
                 self.restore(ev.correlation_id, ev.order)
         return sum(len(lots) for lots in self._active_brackets.values())
 
-    def maybe_exit(self, candle: Candle) -> None:
+    def maybe_exit(self, candle: Candle, *, at_open: bool = True) -> None:
         inst_id = candle.instrument.instrument_id
         inst_keys = [k for k in self._active_brackets if k[1] == inst_id]
         if not inst_keys:
@@ -1315,7 +1325,9 @@ class ProtectiveExitModel:
                 if pos is None or pos.quantity.value == Decimal("0"):
                     self._clear_instrument_brackets(inst_id)
                     return
-                self._submit_exit(candle, key, bracket, kind, level, pos.quantity.value)
+                self._submit_exit(
+                    candle, key, bracket, kind, level, pos.quantity.value, at_open
+                )
 
     def _submit_exit(
         self,
@@ -1325,15 +1337,12 @@ class ProtectiveExitModel:
         kind: str,
         level: Decimal,
         pos_qty: Decimal,
+        at_open: bool,
     ) -> None:
         inst_id = candle.instrument.instrument_id
         lots = self._active_brackets.get(key, [])
-        # A triggered stop does not fill at its own level: it fills at the
-        # worse of the modelled slippage past the trigger and the worst
-        # price the bar actually printed (AC-19). A take-profit is a limit
-        # order and is left alone — see `stop_gap_price`.
         exit_price = protective_fill_price(
-            self._policy, kind, bracket.side, level, candle, self._stop_gap_bps,
+            self._policy, kind, bracket.side, level, candle, self._stop_gap_bps, at_open,
         )
         # Stop-first on a bar that pierces both legs is a convention, not an
         # observation: record that the bar was ambiguous.

@@ -113,7 +113,7 @@ def test_ohlc_policy_fills_a_gapped_stop_at_the_open_not_the_worst_print() -> No
 
 
 def test_stress_policy_keeps_the_adverse_worst_print_and_says_so() -> None:
-    _, run, gap_bar = _gap_run()  # the default is the existing stress model
+    _, run, gap_bar = _gap_run(execution_policy="stress")  # opt-in; ohlc is the default
     sell = next(f for f in run.fills if f["side"] == "SELL")
     assert sell["price"] == pytest.approx(float(gap_bar.ohlc.low.value))
 
