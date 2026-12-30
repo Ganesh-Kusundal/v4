@@ -58,7 +58,7 @@ def held(qty: str):
 
 @pytest.mark.parametrize("cap", [
     {"max_order_value": D("5000")},
-    {"max_position_value": D("5000")},
+    {"max_position_value": D("3000")},
     {"max_gross_exposure": D("3000")},
     {"max_net_exposure": D("3000")},
 ])

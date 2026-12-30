@@ -1,9 +1,8 @@
 """An order with no resolvable price must not pass the cash gate as zero.
 
-``_incoming_exposure`` turns a missing mark into ``0``. When the order reduces
-exposure (a BUY closing a short) the fresh-mark gate does not fire, so the
-cash check compares zero against the balance and admits the order. Zero is not
-a passed check — it is a missing number.
+``_incoming_exposure`` turns a missing mark into ``0``. Zero is not a passed
+check — it is a missing number. Only a proven reduction (a BUY no larger than
+the short it closes) skips the cash gate.
 """
 
 from __future__ import annotations
@@ -47,16 +46,16 @@ def _risk() -> RiskManager:
     return rm
 
 
-def test_buy_closing_a_short_without_a_quote_is_denied() -> None:
-    """No mark means no cash check was actually performed."""
+def test_buy_closing_a_short_without_a_quote_is_allowed() -> None:
+    """A proven reduction needs no mark; a BUY past the short still does."""
     rm = _risk()
     rm.set_positions_provider(lambda: [_short()])
     # No price provider bound -> the instrument has no mark.
 
-    assert rm.check(_buy(quantity="5")) is False, (
+    assert rm.check(_buy(quantity="5")) is True
+    assert rm.check(_buy(quantity="6")) is False, (
         "a zero notional was treated as a passed cash check"
     )
-    assert rm._last_deny_reason == "unknown_market_value"
 
 
 def test_buy_closing_a_short_with_a_quote_is_allowed() -> None:

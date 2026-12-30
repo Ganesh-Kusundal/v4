@@ -168,10 +168,10 @@ def test_position_value_allows_reduction_to_exactly_cap() -> None:
     assert rm.check(_request(OrderSide.SELL, qty="50")) is True
 
 
-def test_position_value_denies_reduction_that_stays_over_cap() -> None:
-    # Resulting-book semantics (as for gross/net): SELL 10 -> 9,000 > 5,000 cap.
+def test_position_value_allows_reduction_that_stays_over_cap() -> None:
+    # D1: SELL 10 leaves 9,000 > 5,000 cap, but a proven reduction is never refused.
     rm = _rm(qty="100", position_value="5000")
-    assert rm.check(_request(OrderSide.SELL, qty="10")) is False
+    assert rm.check(_request(OrderSide.SELL, qty="10")) is True
 
 
 def test_position_value_cleared_row_priced_at_trade_mark() -> None:
