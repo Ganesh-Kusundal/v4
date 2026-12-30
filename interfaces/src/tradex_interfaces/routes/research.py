@@ -27,6 +27,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from tradex_domain.enums import Timeframe
 from tradex_domain.instruments import Equity
+from tradex_domain.risk_budget import REQUIRED_RISK_LIMITS, UNBOUNDED
 
 from tradex_interfaces.contracts import (
     ResearchPlanRequest,
@@ -142,6 +143,8 @@ def _effective_spec(body: ResearchPlanRequest) -> Any:
     from tradex_application.backtest_runs import build_effective_run_spec
 
     mode = _mode_of(body)
+    # A research run may set any one limit; the ones it leaves out stay unbounded.
+    risk = body.risk and {**dict.fromkeys(REQUIRED_RISK_LIMITS, UNBOUNDED), **body.risk}
     try:
         screen = _screen_mapping(body.screen) if body.screen else None
         scan = _scan_mapping(body)
@@ -170,7 +173,7 @@ def _effective_spec(body: ResearchPlanRequest) -> Any:
                 window_days=body.window_days,
                 initial_capital=body.initial_capital,
                 sizing=dict(body.sizing),
-                risk=body.risk,
+                risk=risk,
                 fill_model=body.fill_model,
                 screen=screen,
                 scan=scan,
@@ -208,7 +211,7 @@ def _effective_spec(body: ResearchPlanRequest) -> Any:
             )
     start, end = _window(body.from_utc, body.to_utc)
     try:
-        return build_effective_run_spec(
+        spec = build_effective_run_spec(
             mode=mode,
             universe=tuple(body.universe),
             strategy_id=body.strategy.id,
@@ -218,11 +221,14 @@ def _effective_spec(body: ResearchPlanRequest) -> Any:
             end=end,
             initial_capital=body.initial_capital,
             sizing=dict(body.sizing),
-            risk=body.risk,
+            risk=risk,
             fill_model=body.fill_model,
         )
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"invalid plan: {exc}") from exc
+    if len(spec.universe) > 1:
+        raise HTTPException(status_code=422, detail="a backtest runs one symbol at a time")
+    return spec
 
 
 def _mode_of(body: ResearchPlanRequest) -> str:

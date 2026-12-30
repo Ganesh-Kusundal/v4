@@ -1963,6 +1963,15 @@
       "pnlNote": "P&L is net of fees"
     },
     "capitalInvalid": "Enter a positive amount.",
+    "riskPerTrade": "Risk per trade (%)",
+    "maxOrderValue": "Maximum order value (₹)",
+    "maxDailyLoss": "Maximum daily loss (₹)",
+    "stopPrice": "Stop price",
+    "stopPrices": {
+      "simulated": "Realistic",
+      "stress": "Worst price of the bar"
+    },
+    "riskPctInvalid": "Enter a percentage above 0, up to 100.",
     "errors": {
       "requestFailed": "request failed",
       "runLookupFailed": "Run lookup failed",

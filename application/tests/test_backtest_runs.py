@@ -469,3 +469,21 @@ def test_a_parameter_name_never_has_two_types():
         for name, default in entry.defaults.items():
             types.setdefault(name, set()).add(type(default))
     assert {name: kinds for name, kinds in types.items() if len(kinds) > 1} == {}
+
+
+@pytest.mark.parametrize(("overrides", "named"), [
+    ({"fill_model": "x"}, "'x'"),
+    ({"sizing": {"risk_pct": 1}}, "risk_pct"),
+    ({"sizing": {"risk_fraction": 0}}, "risk_fraction"),
+    ({"sizing": {"max_order_value": "lots"}}, "max_order_value"),
+])
+def test_a_setting_that_would_be_ignored_is_refused(overrides, named) -> None:
+    with pytest.raises(ValueError, match=named):
+        _effective(**overrides)
+
+
+def test_the_stress_fill_model_reaches_the_engine() -> None:
+    from tradex_application.backtest_runs import _engine_limits
+
+    assert _engine_limits(_effective(fill_model="stress"))["execution_policy"] == "stress"
+    assert "execution_policy" not in _engine_limits(_effective(fill_model="simulated"))

@@ -211,7 +211,7 @@ def _backtest_engine(initial_capital: Any = None, **limits: Any) -> Any:
     capital = (
         Decimal(str(initial_capital)) if initial_capital else DEFAULT_INITIAL_CAPITAL
     )
-    # ``limits``: risk_limits / max_order_value / risk_fraction from a run spec.
+    # ``limits``: a run spec's risk, sizing and execution policy.
     return build_backtest_engine(BacktestConfig(initial_capital=capital), **limits)
 
 

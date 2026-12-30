@@ -15,14 +15,23 @@ export interface SetupValues {
   /** IST dates, YYYY-MM-DD. */
   fromDate: string;
   toDate: string;
+  /** Optional limits as typed; blank leaves the server default. */
+  riskPct: string;
+  maxOrderValue: string;
+  maxDailyLoss: string;
+  /** The plan's `fill_model`: which price a triggered stop takes. */
+  fillModel: "simulated" | "stress";
 }
+
+/** The inputs the page checks before submitting. */
+export type AmountField = "capital" | "riskPct" | "maxOrderValue" | "maxDailyLoss";
 
 interface Props {
   values: SetupValues;
   strategies: BacktestStrategy[] | null;
   strategiesError: string | null;
-  /** Shown under the capital input; the page refuses to submit while it is set. */
-  capitalError?: string | null;
+  /** Shown under the input it names; the page refuses to submit while any is set. */
+  errors?: Partial<Record<AmountField, string>>;
   submitting: boolean;
   onChange: (patch: Partial<SetupValues>) => void;
   onSubmit: () => void;
@@ -32,7 +41,7 @@ interface Props {
 const FIELD = "rounded-md border bg-background px-3 py-2";
 
 /** The run form. Presentational: the page owns style/strategy rules and builds the body with planFor. */
-export function SetupBar({ values, strategies, strategiesError, capitalError, submitting, onChange, onSubmit, onReset }: Props) {
+export function SetupBar({ values, strategies, strategiesError, errors = {}, submitting, onChange, onSubmit, onReset }: Props) {
   const { t } = useTranslation();
   const preset = STYLE_PRESETS[values.style];
   const strategy = strategies?.find((s) => s.id === values.strategyId);
@@ -40,6 +49,23 @@ export function SetupBar({ values, strategies, strategiesError, capitalError, su
     event.preventDefault();
     onSubmit();
   };
+
+  const amount = (name: AmountField, label: string) => (
+    <div className="grid content-start gap-1 text-sm">
+      <label className="grid gap-1">
+        <span>{label}</span>
+        <input
+          value={values[name]}
+          onChange={(e) => onChange({ [name]: e.target.value })}
+          inputMode="decimal"
+          aria-invalid={errors[name] ? true : undefined}
+          aria-describedby={errors[name] ? `lab-${name}-error` : undefined}
+          className={FIELD}
+        />
+      </label>
+      {errors[name] ? <span id={`lab-${name}-error`} className="text-xs text-danger">{errors[name]}</span> : null}
+    </div>
+  );
 
   return (
     <form onSubmit={submit} className="rounded-xl border bg-card p-5 shadow-sm">
@@ -74,20 +100,7 @@ export function SetupBar({ values, strategies, strategiesError, capitalError, su
             {strategies?.map((s) => <option key={s.id} value={s.id}>{s.id}</option>)}
           </select>
         </label>
-        <div className="grid gap-1 text-sm">
-          <label className="grid gap-1">
-            <span>{t("backtestLab.capital")}</span>
-            <input
-              value={values.capital}
-              onChange={(e) => onChange({ capital: e.target.value })}
-              inputMode="decimal"
-              aria-invalid={capitalError ? true : undefined}
-              aria-describedby={capitalError ? "lab-capital-error" : undefined}
-              className={FIELD}
-            />
-          </label>
-          {capitalError ? <span id="lab-capital-error" className="text-xs text-danger">{capitalError}</span> : null}
-        </div>
+        {amount("capital", t("backtestLab.capital"))}
         <label className="grid gap-1 text-sm">
           <span>{t("backtestLab.from")}</span>
           <input type="date" value={values.fromDate} onChange={(e) => onChange({ fromDate: e.target.value })} className={FIELD} />
@@ -95,6 +108,16 @@ export function SetupBar({ values, strategies, strategiesError, capitalError, su
         <label className="grid gap-1 text-sm">
           <span>{t("backtestLab.to")}</span>
           <input type="date" value={values.toDate} onChange={(e) => onChange({ toDate: e.target.value })} className={FIELD} />
+        </label>
+        {amount("riskPct", t("backtestLab.riskPerTrade"))}
+        {amount("maxOrderValue", t("backtestLab.maxOrderValue"))}
+        {amount("maxDailyLoss", t("backtestLab.maxDailyLoss"))}
+        <label className="grid content-start gap-1 text-sm">
+          <span>{t("backtestLab.stopPrice")}</span>
+          <select value={values.fillModel} onChange={(e) => onChange({ fillModel: e.target.value as SetupValues["fillModel"] })} className={FIELD}>
+            <option value="simulated">{t("backtestLab.stopPrices.simulated")}</option>
+            <option value="stress">{t("backtestLab.stopPrices.stress")}</option>
+          </select>
         </label>
       </div>
 

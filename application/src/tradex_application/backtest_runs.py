@@ -21,7 +21,7 @@ import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import datetime, time, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from enum import Enum
 from types import MappingProxyType
 from typing import Any
@@ -93,6 +93,9 @@ _RISK_DECIMAL_FIELDS = {
     "max_gross_exposure",
     "max_net_exposure",
 }
+
+
+_SIZING_KEYS = ("max_order_value", "risk_fraction")
 
 
 class BacktestNoBarsError(ValueError):
@@ -275,6 +278,23 @@ def _canonical_risk(raw: Any) -> Mapping[str, Any]:
     return _freeze(_canonical_value(limits))
 
 
+def _checked_sizing(raw: Mapping[str, Any] | None) -> Any:
+    """The sizing mapping, refusing anything the engine would silently not apply."""
+    values = dict(raw or {})
+    if unknown := sorted(set(values) - set(_SIZING_KEYS)):
+        raise ValueError(f"sizing has unknown key(s): {', '.join(unknown)}")
+    for key, value in values.items():
+        if value is None:
+            continue
+        try:
+            number = Decimal(str(value))
+        except InvalidOperation:
+            number = Decimal("NaN")
+        if not (number.is_finite() and number > 0):
+            raise ValueError(f"sizing {key} must be a positive number, got {value!r}")
+    return _freeze(_canonical_value(values))
+
+
 def _normalise_params(strategy_id: str, raw: Mapping[str, Any] | None) -> Any:
     values = dict(raw or {})
     raw_square_off = values.pop("square_off_time", None)
@@ -368,9 +388,10 @@ class EffectiveRunSpec:
             numeric = float(capital)
             capital_value = int(numeric) if numeric.is_integer() else numeric
         object.__setattr__(self, "initial_capital", capital_value)
-        object.__setattr__(self, "sizing", _freeze(_canonical_value(self.sizing or {})))
+        object.__setattr__(self, "sizing", _checked_sizing(self.sizing))
         object.__setattr__(self, "risk", _canonical_risk(self.risk))
-        object.__setattr__(self, "fill_model", str(self.fill_model))
+        if self.fill_model not in ("simulated", "stress"):
+            raise ValueError(f"unknown fill_model {self.fill_model!r}; 'simulated' or 'stress'")
         object.__setattr__(
             self,
             "screen",
@@ -483,7 +504,7 @@ class BacktestRunSpec:
     warmup: timedelta = timedelta(days=1)
     source: str = "datalake"
     #: Engine limits a run asked for; empty means the engine's own defaults.
-    #: Keys: risk_limits (RiskLimits), max_order_value, risk_fraction.
+    #: Keys: risk_limits (RiskLimits), max_order_value, risk_fraction, execution_policy.
     engine_limits: dict[str, Any] = field(default_factory=dict)
 
 
@@ -523,7 +544,9 @@ def _engine_limits(spec: EffectiveRunSpec) -> dict[str, Any]:
     limits = risk_limits_from_mapping(_unfreeze(spec.risk))
     if limits != risk_limits_from_mapping(None):
         out["risk_limits"] = limits
-    for key in ("max_order_value", "risk_fraction"):
+    if spec.fill_model == "stress":
+        out["execution_policy"] = "stress"
+    for key in _SIZING_KEYS:
         if spec.sizing.get(key) is not None:
             out[key] = Decimal(str(spec.sizing[key]))
     return out

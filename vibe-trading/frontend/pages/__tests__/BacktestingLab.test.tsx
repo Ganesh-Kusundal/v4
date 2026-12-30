@@ -389,6 +389,44 @@ describe("BacktestingLab form checks", () => {
     expect(apiMock.submitRun).not.toHaveBeenCalled();
   });
 
+  it("sends the risk, sizing and stop-price inputs", async () => {
+    await renderReady();
+    fireEvent.change(screen.getByLabelText("Risk per trade (%)"), { target: { value: "1" } });
+    fireEvent.change(screen.getByLabelText("Maximum order value (₹)"), { target: { value: "50000" } });
+    fireEvent.change(screen.getByLabelText("Maximum daily loss (₹)"), { target: { value: "2000" } });
+    fireEvent.change(screen.getByLabelText("Stop price"), { target: { value: "stress" } });
+    expect(screen.getByRole("option", { name: "Worst price of the bar" })).toHaveValue("stress");
+    expect(screen.getByRole("option", { name: "Realistic" })).toHaveValue("simulated");
+    fireEvent.click(screen.getByRole("button", { name: /Run backtest/ }));
+    await waitFor(() => expect(apiMock.submitRun).toHaveBeenCalled());
+    const body = apiMock.submitRun.mock.calls[0][0];
+    expect(body.sizing).toEqual({ risk_fraction: 0.01, max_order_value: 50000 });
+    expect(body.risk).toEqual({ max_daily_loss_amt: 2000 });
+    expect(body.fill_model).toBe("stress");
+  });
+
+  it("sends none of them when they are left blank", async () => {
+    await runIt();
+    const body = apiMock.submitRun.mock.calls[0][0];
+    expect(body.sizing).toEqual({});
+    expect("risk" in body).toBe(false);
+    expect(body.fill_model).toBe("simulated");
+  });
+
+  it.each([
+    ["Risk per trade (%)", "0", "Enter a percentage above 0, up to 100."],
+    ["Risk per trade (%)", "101", "Enter a percentage above 0, up to 100."],
+    ["Maximum order value (₹)", "-5", "Enter a positive amount."],
+    ["Maximum daily loss (₹)", "lots", "Enter a positive amount."],
+  ])("refuses %s of %s", async (label, value, message) => {
+    await renderReady();
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    fireEvent.click(screen.getByRole("button", { name: /Run backtest/ }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.getByLabelText(label)).toHaveAttribute("aria-invalid", "true");
+    expect(apiMock.submitRun).not.toHaveBeenCalled();
+  });
+
   it("clears a failed indicator's error when it is unpicked", async () => {
     apiMock.computeIndicator.mockRejectedValue(new Error("vwap exploded"));
     await runIt();

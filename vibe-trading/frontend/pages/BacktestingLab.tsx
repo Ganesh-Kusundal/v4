@@ -14,7 +14,7 @@ import { planFor, STYLE_PRESETS, tradingDaysOf, type LabStyle } from "@/lib/back
 import { formatIstTime, LAB_METRIC_GROUPS } from "@/lib/formatters";
 import { BacktestPerformanceSummary } from "@/components/backtest/BacktestPerformanceSummary";
 import { ReplayPanel } from "@/components/backtest/ReplayPanel";
-import { SetupBar, type SetupValues } from "@/components/backtest/SetupBar";
+import { SetupBar, type AmountField, type SetupValues } from "@/components/backtest/SetupBar";
 import { MetricsCard } from "@/components/chat/MetricsCard";
 import { CandlestickChart, type TradeLevel } from "@/components/charts/CandlestickChart";
 import { EquityChart } from "@/components/charts/EquityChart";
@@ -107,6 +107,10 @@ export function BacktestingLab() {
     strategyId: "",
     params: {},
     capital: "100000",
+    riskPct: "",
+    maxOrderValue: "",
+    maxDailyLoss: "",
+    fillModel: "simulated",
     ...windowDates("intraday"),
   }));
   const [strategies, setStrategies] = useState<BacktestStrategy[] | null>(null);
@@ -123,7 +127,7 @@ export function BacktestingLab() {
   const [error, setError] = useState<string | null>(null);
   const [chartError, setChartError] = useState<string | null>(null);
   const [indicatorError, setIndicatorError] = useState<string | null>(null);
-  const [capitalError, setCapitalError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<AmountField, string>>>({});
   // The one run (or pending submission) this page follows; any other response is stale and ignored.
   const activeRun = useRef<string | null>(null);
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -153,7 +157,7 @@ export function BacktestingLab() {
   }, [t]);
 
   const update = (patch: Partial<SetupValues>) => {
-    if (patch.capital !== undefined) setCapitalError(null);
+    setFieldErrors((e) => Object.fromEntries(Object.entries(e).filter(([name]) => !(name in patch))));
     setValues((v) => {
       const next = { ...v, ...patch };
       if (patch.style && patch.style !== v.style) {
@@ -195,11 +199,21 @@ export function BacktestingLab() {
   const onSubmit = async () => {
     const strategy = strategies?.find((s) => s.id === values.strategyId);
     if (!strategy) return;
-    const capital = Number(values.capital.trim());
-    if (!(capital > 0 && Number.isFinite(capital))) {
-      setCapitalError(t("backtestLab.capitalInvalid"));
-      return;
-    }
+    const errors: Partial<Record<AmountField, string>> = {};
+    // Blank is "not set" (undefined), except for capital, which is required.
+    const amount = (name: AmountField, max = Number.MAX_VALUE, message = t("backtestLab.capitalInvalid")) => {
+      const text = values[name].trim();
+      if (!text && name !== "capital") return undefined;
+      const n = Number(text);
+      if (!(n > 0 && n <= max)) errors[name] = message;
+      return n;
+    };
+    const capital = amount("capital")!;
+    const riskPct = amount("riskPct", 100, t("backtestLab.riskPctInvalid"));
+    const maxOrderValue = amount("maxOrderValue");
+    const maxDailyLoss = amount("maxDailyLoss");
+    setFieldErrors(errors);
+    if (Object.keys(errors).length) return;
     const symbol = values.symbol.trim().toUpperCase() || "RELIANCE";
     const body = planFor(values.style, {
       strategyId: strategy.id,
@@ -207,7 +221,12 @@ export function BacktestingLab() {
       params: Object.fromEntries(strategy.params.map((p) => [p.name, (values.params[p.name] ?? "") === "" ? p.default : Number(values.params[p.name])])),
       universe: [`NSE:${symbol}`],
       initialCapital: capital,
-      sizing: {},
+      sizing: {
+        ...(riskPct !== undefined ? { risk_fraction: riskPct / 100 } : {}),
+        ...(maxOrderValue !== undefined ? { max_order_value: maxOrderValue } : {}),
+      },
+      ...(maxDailyLoss !== undefined ? { risk: { max_daily_loss_amt: maxDailyLoss } } : {}),
+      fillModel: values.fillModel,
       interval: values.interval,
       from: istEpoch(values.fromDate, false),
       to: istEpoch(values.toDate, true),
@@ -340,7 +359,7 @@ export function BacktestingLab() {
         values={values}
         strategies={strategies}
         strategiesError={strategiesError}
-        capitalError={capitalError}
+        errors={fieldErrors}
         submitting={submitting}
         onChange={update}
         onSubmit={() => void onSubmit()}

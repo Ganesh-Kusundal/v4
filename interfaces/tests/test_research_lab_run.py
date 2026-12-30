@@ -402,3 +402,36 @@ def test_a_risk_limit_refuses_orders_in_a_backtest(client):
     assert not [f for f in blocked["trades"] if not f["rejected"]]
     # All-unbounded limits are the default: the run is the unrestricted one.
     assert _run(client, risk=_NO_LIMITS)["trades"] == _run(client)["trades"]
+
+
+@pytest.mark.parametrize(("extra", "named"), [
+    ({"fill_model": "x"}, "fill_model"),
+    ({"sizing": {"risk_pct": 1}}, "risk_pct"),
+    ({"universe": ["NSE:A", "NSE:B"]}, "one symbol"),
+    ({"risk": {"max_daily_los_amt": 1}}, "unknown limit"),
+])
+def test_a_plan_with_ignored_settings_is_422(client, extra, named):
+    resp = client.post(
+        "/api/research/runs",
+        json={"universe": ["NSE:ZZWAVE"], "strategy": {"id": "sma_cross", "params": {}}, **extra},
+    )
+    assert resp.status_code == 422, resp.text
+    assert named in resp.text
+
+
+def test_one_risk_limit_may_be_set_on_its_own(client):
+    # The Lab sends only the limits its user filled in; the rest stay unbounded.
+    blocked = _run(client, risk={"max_order_value": 1})
+    assert blocked["trades"] and not [f for f in blocked["trades"] if not f["rejected"]]
+
+
+def test_the_stress_fill_model_changes_a_stopped_out_run(client):
+    stressed, plain = (
+        _run(
+            client, symbol="ZZSQSTOP", strategy="bracket_breakout",
+            params={**_BRACKET, "stop_atr": 1.0, "reward": 2.0}, fill_model=m,
+        )
+        for m in ("stress", "simulated")
+    )
+    assert stressed["fill_model"] == "stress"
+    assert stressed["round_trips"][0]["exit_price"] < plain["round_trips"][0]["exit_price"]
