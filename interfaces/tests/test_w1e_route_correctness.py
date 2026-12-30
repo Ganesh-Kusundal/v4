@@ -24,6 +24,11 @@ from fastapi.testclient import TestClient  # noqa: E402
 # --------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _no_real_env_file(tmp_path, monkeypatch):
+    monkeypatch.setattr("tradex_interfaces.lake.gap_sync.ENV_FILE", tmp_path / "absent.env")
+
+
 class _FakeEngine:
     """W1A brief surface: orders_allowed(), trip/reset/arm_live/disarm_live."""
 

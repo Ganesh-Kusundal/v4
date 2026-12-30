@@ -31,6 +31,11 @@ from tradex_market_data.sync_service import SyncLocked  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
+@pytest.fixture(autouse=True)
+def _no_real_env_file(tmp_path, monkeypatch):
+    monkeypatch.setattr("tradex_interfaces.lake.gap_sync.ENV_FILE", tmp_path / "absent.env")
+
+
 def _load_golden() -> dict:
     path = Path(__file__).resolve().parent / "golden" / "gap_sync.json"
     return json.loads(path.read_text(encoding="utf-8"))

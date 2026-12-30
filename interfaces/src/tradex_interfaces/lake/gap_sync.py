@@ -11,6 +11,9 @@ from tradex_runtime.live import build_broker_from_env
 
 from tradex_interfaces.lake import store
 
+# Module constant so tests can point the run away from the real credentials.
+ENV_FILE: Path = Path(__file__).resolve().parents[4] / ".env.local"
+
 
 def run_gap_sync(args: dict[str, Any]) -> dict[str, Any]:
     """Bridge ``cmd_gap_sync`` contract behind the core lake door.
@@ -20,9 +23,8 @@ def run_gap_sync(args: dict[str, Any]) -> dict[str, Any]:
     """
     from tradex_config.env import load_env_file
 
-    _env_file = Path(__file__).resolve().parents[4] / ".env.local"
-    if _env_file.exists():
-        load_env_file(_env_file)
+    if ENV_FILE.exists():
+        load_env_file(ENV_FILE)
     raw_symbols = args.get("symbols")
     symbols_filter = (
         [str(s) for s in raw_symbols if str(s).strip()]
