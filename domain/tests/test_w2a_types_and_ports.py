@@ -54,9 +54,10 @@ def test_indicator_value_is_a_per_plot_mapping() -> None:
     assert bar["lower"] is None
 
 
-def test_bracket_is_a_pair() -> None:
+def test_bracket_needs_a_stop_and_may_omit_the_target() -> None:
+    assert Bracket(stop=_p("99")).target is None
     with pytest.raises(TypeError):
-        Bracket(stop=_p("99"))  # type: ignore[call-arg]
+        Bracket(target=_p("105"))  # type: ignore[call-arg]
     assert Bracket(stop=_p("99"), target=_p("105")).trail is None
 
 
@@ -79,7 +80,10 @@ def test_metadata_price_keys_still_read_but_are_deprecated() -> None:
 
 
 def test_lone_metadata_leg_is_not_a_bracket_and_bracket_wins_silently() -> None:
-    assert _signal(metadata={"stop_loss_price": Decimal("99")}).effective_bracket() is None
+    with pytest.warns(DeprecationWarning):
+        lone = _signal(metadata={"stop_loss_price": Decimal("99")}).effective_bracket()
+    assert lone == Bracket(stop=_p("99"))
+    assert _signal(metadata={"target_price": Decimal("105")}).effective_bracket() is None
     declared = Bracket(stop=_p("98"), target=_p("110"))
     with warnings.catch_warnings():
         warnings.simplefilter("error")

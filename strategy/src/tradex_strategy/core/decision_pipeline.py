@@ -6,6 +6,7 @@ import logging
 from typing import Any
 
 from tradex_domain.execution import OrderRequest
+from tradex_domain.protective import is_valid_stop
 from tradex_domain.strategy import Signal
 from tradex_domain.value_objects import Price
 
@@ -48,10 +49,10 @@ class DecisionPipeline:
             return None
         stop, target = signal_levels(signal)
         if self._strict_brackets and (stop is not None or target is not None):
-            if not (
-                stop is not None
-                and target is not None
-                and is_valid_bracket(signal.direction, entry_price, stop, target)
+            if stop is None or not (
+                is_valid_stop(signal.direction, entry_price, stop)
+                if target is None
+                else is_valid_bracket(signal.direction, entry_price, stop, target)
             ):
                 log.warning(
                     "%s: refused %s — gap_through_stop (side=%s, entry=%s, stop=%s, target=%s)",

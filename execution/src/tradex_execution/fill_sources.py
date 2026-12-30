@@ -20,7 +20,7 @@ from typing import Any, Final, Protocol, runtime_checkable
 
 from tradex_domain.correlation_id import mint_correlation_id
 from tradex_domain.enums import OrderSide, OrderStatus, OrderType
-from tradex_domain.errors import OrderSubmissionUnknownError
+from tradex_domain.errors import CapabilityNotSupportedError, OrderSubmissionUnknownError
 from tradex_domain.events import (
     DomainEvent,
     OrderCancelled,
@@ -30,7 +30,7 @@ from tradex_domain.events import (
 )
 from tradex_domain.execution import Fill, Order, OrderRequest
 from tradex_domain.market import Candle
-from tradex_domain.protective import is_valid_bracket, stop_hit, target_hit
+from tradex_domain.protective import is_valid_bracket, is_valid_stop, stop_hit, target_hit
 from tradex_domain.protocols import BrokerAdapter, TradingCacheProtocol
 from tradex_domain.value_objects import CorrelationId, OrderId, Price, Quantity
 from tradex_observability.tracing import trace_id_of
@@ -560,6 +560,12 @@ class BrokerFillSource(FillModel):
             broker_order_id = self._dispatch(self._broker.submit_super_order, request)
             order = _make_order(request, status=OrderStatus.ACK, order_id=broker_order_id)
             return order, None
+        # A plain order's adapter payload would silently drop these.
+        if request.stop_loss_price is not None or request.trailing_jump is not None:
+            raise CapabilityNotSupportedError(
+                "live cannot carry a stop without a target, or a trailing stop, "
+                "on a plain order"
+            )
         # Delegate to broker adapter's submit_order method
         broker_order_id = self._dispatch(self._broker.submit_order, request)
         order = _make_order(request, status=OrderStatus.ACK, order_id=broker_order_id)
@@ -953,6 +959,8 @@ class ProtectiveExitModel:
                 f.side, Price(value=entry), Price(value=stop), Price(value=target)
             ):
                 return
+        elif not is_valid_stop(f.side, Price(value=entry), Price(value=stop)):
+            return
         sid = strategy_id if strategy_id is not None else self._resolve_strategy_id(f)
         key = self._bracket_key(sid, f.instrument.instrument_id)
         self._active_brackets.setdefault(key, []).append(

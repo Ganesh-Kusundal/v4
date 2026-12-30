@@ -5,9 +5,10 @@ from __future__ import annotations
 import logging
 from decimal import Decimal
 
+import pytest
 from tradex_domain import Equity, OrderSide, Price
 from tradex_domain.execution import BracketOrderRequest
-from tradex_strategy.core.brackets import STOP_KEY
+from tradex_strategy.core.brackets import STOP_KEY, TARGET_KEY
 from tradex_strategy.core.decision_pipeline import DecisionPipeline
 from tradex_strategy.core.signal_builder import build_signal
 from tradex_strategy.core.sizing import unconfigured_sizer
@@ -56,12 +57,20 @@ def test_strict_brackets_refuses_gap_through_stop_sell() -> None:
     assert req is None
 
 
-def test_strict_brackets_refuses_half_declared_bracket() -> None:
-    sizer = unconfigured_sizer()
-    sig = build_signal(
-        INSTRUMENT, OrderSide.BUY, "ema_cross_up", metadata={STOP_KEY: 990.0}
-    )
-    req = DecisionPipeline(sizer, strict_brackets=True).build_request(
+@pytest.mark.parametrize(
+    ("metadata", "accepted"),
+    [({STOP_KEY: 990.0}, True), ({STOP_KEY: 1010.0}, False), ({TARGET_KEY: 1050.0}, False)],
+)
+def test_strict_brackets_on_a_single_level(metadata, accepted) -> None:
+    sig = build_signal(INSTRUMENT, OrderSide.BUY, "ema_cross_up", metadata=metadata)
+    req = DecisionPipeline(unconfigured_sizer(), strict_brackets=True).build_request(
         sig, Price(Decimal("1000.0")), "ema_cross_long"
     )
-    assert req is None
+    assert (req is not None) is accepted
+
+
+def test_build_signal_keeps_a_lone_stop_and_refuses_a_lone_target() -> None:
+    sig = build_signal(INSTRUMENT, OrderSide.BUY, "x", stop=990.0)
+    assert sig.bracket is not None and sig.bracket.target is None
+    with pytest.raises(ValueError):
+        build_signal(INSTRUMENT, OrderSide.BUY, "x", target=1050.0)

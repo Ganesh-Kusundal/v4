@@ -206,3 +206,11 @@ def test_resting_exit_remainders_are_not_sold_twice() -> None:
         net += f["qty"] if f["side"] == "BUY" else -f["qty"]
         lowest = min(lowest, net)
     assert (lowest, net) == (0.0, 0.0)
+
+
+def test_a_stop_without_a_target_closes_the_trade():
+    bars = [_flat(ENTRY, 1), _flat(ENTRY, 2), _bar(ENTRY, ENTRY, 995.0, 998.0, 3), _flat(600.0, 4)]
+    result = BacktestEngine(
+        initial_capital=CAPITAL, stop_gap_bps=0, execution_policy="stress",
+    ).run(_Scripted([(1, OrderSide.BUY, 10, {"stop_loss_price": 1000.0})]), bars)
+    assert [(f["side"], f["price"]) for f in result.fills] == [("BUY", 1010.0), ("SELL", 995.0)]

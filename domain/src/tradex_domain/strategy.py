@@ -18,14 +18,14 @@ from tradex_domain.value_objects import Price, Quantity
 class Bracket(Serializable):
     """Protective levels a strategy declares on a signal.
 
-    ``stop`` and ``target`` are a **pair**: both are required, so a lone leg
-    cannot be expressed (the venue's composite endpoint is the only carrier, and
-    a lone leg used to be dropped silently). ``trail`` is an optional trailing
-    distance in price units.
+    ``stop`` is required; ``target`` is optional, so a lone target cannot be
+    expressed. Live refuses a stop without a target, because the venue's
+    composite endpoint carries the two only as a pair. ``trail`` is an optional
+    trailing distance in price units.
     """
 
     stop: Price
-    target: Price
+    target: Price | None = None
     trail: Price | None = None
 
 
@@ -78,16 +78,16 @@ class Signal(Serializable):
             raise ValueError("Signal.timestamp and Signal.candle_ts must agree")
 
     def effective_bracket(self) -> Bracket | None:
-        """``bracket``, else the pair read from the deprecated metadata keys.
+        """``bracket``, else the levels read from the deprecated metadata keys.
 
-        Both legacy keys must be present; a lone key yields ``None`` (a lone leg
-        stays invalid). Remove with the wave that migrates the strategies.
+        The stop key is required; a lone target yields ``None``. Remove with the
+        wave that migrates the strategies.
         """
         if self.bracket is not None:
             return self.bracket
         stop = self.metadata.get("stop_loss_price")
         target = self.metadata.get("target_price")
-        if stop is None or target is None:
+        if stop is None:
             return None
         warnings.warn(
             "Signal.metadata['stop_loss_price'/'target_price'] is deprecated; "
@@ -96,7 +96,10 @@ class Signal(Serializable):
             stacklevel=2,
         )
         as_price = lambda v: v if isinstance(v, Price) else Price(value=v)  # noqa: E731
-        return Bracket(stop=as_price(stop), target=as_price(target))
+        return Bracket(
+            stop=as_price(stop),
+            target=None if target is None else as_price(target),
+        )
 
 
 @dataclass(frozen=True, slots=True)

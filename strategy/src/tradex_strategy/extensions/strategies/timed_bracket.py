@@ -135,8 +135,8 @@ class TimedBracketStrategy:
     def _entry(self, reference: float, timestamp: Any) -> Signal:
         stop = target = None
         if self._stop_pct is not None or self._target_pct is not None:
-            # shortcut: the engine carries levels only as a pair, so a lone leg
-            # gets an unreachable partner; drop this if lone legs are supported.
+            # shortcut: live carries levels only as a pair, so a lone leg
+            # gets an unreachable partner; drop this if live carries a lone leg.
             stop_frac = (self._stop_pct or 0) / 100.0 or _UNREACHABLE
             target_frac = (self._target_pct or 0) / 100.0 or _UNREACHABLE
             stop = reference * (1.0 - stop_frac)

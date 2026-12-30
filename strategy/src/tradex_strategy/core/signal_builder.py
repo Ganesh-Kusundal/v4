@@ -23,18 +23,25 @@ def build_signal(
     metadata: dict[str, Any] | None = None,
     reduce_only: bool = False,
 ) -> Signal:
-    """``reduce_only`` marks an exit: it may close a position, never open one."""
+    """``reduce_only`` marks an exit: it may close a position, never open one.
+
+    ``stop`` may stand alone; ``target`` without ``stop`` raises ``ValueError``.
+    """
+    if target is not None and stop is None:
+        raise ValueError("a target needs a stop")
     meta = dict(metadata) if metadata else {}
     if reduce_only:
         meta[REDUCE_ONLY_KEY] = True
     bracket = None
-    if stop is not None and target is not None:
-        lo, hi = _as_price(stop, STOP_KEY), _as_price(target, TARGET_KEY)
-        if lo is not None and hi is not None:
+    if stop is not None:
+        lo = _as_price(stop, STOP_KEY)
+        hi = None if target is None else _as_price(target, TARGET_KEY)
+        if lo is not None and (target is None or hi is not None):
             bracket = Bracket(stop=lo, target=hi)
         else:  # unusable value: old metadata path, so the order drops it loudly
             meta[STOP_KEY] = stop
-            meta[TARGET_KEY] = target
+            if target is not None:
+                meta[TARGET_KEY] = target
     return Signal(
         instrument=instrument,
         direction=direction,

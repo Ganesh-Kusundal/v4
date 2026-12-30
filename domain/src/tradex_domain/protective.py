@@ -17,6 +17,13 @@ def target_hit(candle: Candle, target: Price, side: OrderSide) -> bool:
     return candle.ohlc.low.value <= target.value
 
 
+def is_valid_stop(side: OrderSide, entry: Price, stop: Price) -> bool:
+    """Whether a lone *stop* is on the losing side of *entry*."""
+    if side is OrderSide.BUY:
+        return stop.value < entry.value
+    return stop.value > entry.value
+
+
 def is_valid_bracket(side: OrderSide, entry: Price, stop: Price, target: Price) -> bool:
     """Whether the pair protects *entry* on the side being traded.
 

@@ -107,6 +107,7 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal, InvalidOperation
 from typing import Any, Final
 
 from tradex_domain.enums import AssetClass, OrderSide
+from tradex_domain.protective import is_valid_stop
 from tradex_domain.strategy import Signal
 from tradex_domain.value_objects import Price, Quantity
 
@@ -419,17 +420,19 @@ def _whole_lots(units: Decimal, lot: Decimal | None) -> tuple[Decimal, str | Non
 def _declared_bracket_ok(
     signal: Signal, price: Decimal, stop: Price | None, target: Price | None
 ) -> bool:
-    """Whether the declared levels are a pair ``protective_request`` would carry.
+    """Whether ``protective_request`` would carry the declared stop.
 
-    The sizer must size against a stop the order actually carries: a lone leg
-    or a pair that does not bracket *price* on the signal's side is dropped by
+    The sizer must size against a stop the order actually carries: a stop on the
+    wrong side of *price*, or a pair that does not bracket it, is dropped by
     ``brackets.protective_request``, so it is no risk distance here either.
     """
-    if stop is None or target is None:
+    if stop is None:
         return False
     side = getattr(signal, "direction", None)
     if side not in (OrderSide.BUY, OrderSide.SELL):
         return False
+    if target is None:
+        return is_valid_stop(side, Price(value=price), stop)
     return is_valid_bracket(side, Price(value=price), stop, target)
 
 
@@ -730,8 +733,8 @@ class PositionSizer:
             missing.append("no stop declared, so there is no risk distance")
         elif not _declared_bracket_ok(signal, price, stop, target):
             missing.append(
-                "no valid protective pair declared, so the declared stop is "
-                "not a risk distance the order carries"
+                "the declared levels do not protect the entry, so the declared "
+                "stop is not a risk distance the order carries"
             )
         elif distance is None or distance <= 0:
             missing.append("the declared stop is at the entry, so there is no risk distance")

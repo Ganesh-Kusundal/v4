@@ -16,16 +16,14 @@ none of those is dropped with a warning rather than crashing a run, because a
 strategy's arithmetic on a thin bar can produce ``None`` or ``NaN`` and the
 engine must not die on it.
 
-**Why a pair, and not a lone stop.** The venue's composite (super) endpoint is
-the only thing in the stack that understands a protective leg — a plain order's
-adapter builds its own payload and would silently discard one. A half-declared
-pair is therefore *ignored*, loudly, rather than shipped as a protection the
-strategy believes it has. ``BracketOrderRequest`` in the domain encodes the same
-rule as a hard invariant.
+**A stop may stand alone; a target may not.** A lone stop rides on a plain
+``OrderRequest``: backtest and paper simulate it, and live refuses it
+(``BrokerFillSource``) because a plain order's adapter would silently discard
+it. A lone target protects nothing and is dropped loudly.
 
 **Geometry is checked against the fill price, not the signal price.** With
 ``next_open`` the order fills at the *following* bar's open, which can gap past
-the declared target. A pair that no longer brackets the actual entry is dropped
+the declared target. A level on the wrong side of the actual entry is dropped
 and logged instead of raising mid-run: the venue would reject it anyway, and a
 run that dies on bar 4,000 of 5,000 is worse than a run with one unprotected
 trade. The dropped pair is visible in the log, never silently applied.
@@ -40,6 +38,7 @@ from typing import Any, Final, TypedDict
 from tradex_domain.enums import OrderSide, OrderType
 from tradex_domain.execution import BracketOrderRequest, OrderRequest
 from tradex_domain.protective import is_valid_bracket as _domain_is_valid_bracket
+from tradex_domain.protective import is_valid_stop
 from tradex_domain.value_objects import CorrelationId, Price, Quantity
 
 log = logging.getLogger(__name__)
@@ -142,9 +141,8 @@ def protective_request(
     """Build the order for *signal*, carrying its declared protective levels.
 
     Returns a ``BracketOrderRequest`` when the signal declared a usable,
-    side-valid pair, and a plain ``OrderRequest`` otherwise — so every caller
-    gets the order it would have built before, plus the legs when there are legs
-    to carry.
+    side-valid pair, and a plain ``OrderRequest`` otherwise — carrying
+    ``stop_loss_price`` for a lone side-valid stop.
     """
     stop, target = signal_levels(signal)
     metadata = getattr(signal, "metadata", None)
@@ -167,20 +165,26 @@ def protective_request(
             # unprotected order rather than raising mid-run — a strategy
             # declaration mistake must not discard a whole backtest or silently
             # drop a live order. Loud, because a missing bracket is a real loss
-            # of protection; never inferred, because a lone leg is not a pair.
+            # of protection.
             log.warning(
                 "signal %r declared protective levels that do not bracket the entry "
                 "(%s=%s, entry=%s, %s=%s); submitting unprotected",
                 getattr(signal, "reason", "") or "?",
                 STOP_KEY, stop.value, entry.value, TARGET_KEY, target.value,
             )
-    elif stop is not None or target is not None:
-        # The venue's composite endpoint is the only carrier, so a lone leg is
-        # dropped loudly — never fabricated into a pair.
+    elif stop is not None:
+        if is_valid_stop(signal.direction, entry, stop):
+            legs = {STOP_KEY: stop}
+        else:
+            log.warning(
+                "signal %r declared a stop on the wrong side of the entry "
+                "(%s=%s, entry=%s); submitting unprotected",
+                getattr(signal, "reason", "") or "?", STOP_KEY, stop.value, entry.value,
+            )
+    elif target is not None:
         log.warning(
-            "signal declared only one protective level (%s=%s, %s=%s); the venue "
-            "carries stops as a pair, so both are dropped",
-            STOP_KEY, stop, TARGET_KEY, target,
+            "signal declared only a target (%s=%s); a target without a stop is dropped",
+            TARGET_KEY, target.value,
         )
 
     # A trailing stop rides on a plain OrderRequest too (no bracket required):

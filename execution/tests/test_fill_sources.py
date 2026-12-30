@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import MagicMock
 
 import pytest
 from tradex_domain.enums import OrderSide, OrderStatus, OrderType, ProductType, TimeInForce
+from tradex_domain.errors import CapabilityNotSupportedError
 from tradex_domain.execution import BracketOrderRequest, OrderRequest
 from tradex_domain.instruments import Equity
 from tradex_domain.value_objects import OrderId, Price, Quantity
@@ -298,3 +300,18 @@ class TestBrokerFillSource:
         with pytest.raises(AttributeError, match="cancel_super_order"):
             fill_source.cancel_super_order(OrderId(value="super-1"))
         mock_broker.cancel_order.assert_not_called()
+
+
+@pytest.mark.parametrize("leg", [
+    {"stop_loss_price": Price(Decimal("95"))},
+    {"trailing_jump": Price(Decimal("2"))},
+])
+def test_live_refuses_a_protection_the_venue_cannot_carry(leg) -> None:
+    broker = MagicMock()
+    source = BrokerFillSource(broker)
+    request = replace(_make_request(price=Decimal("100")), **leg)
+    with pytest.raises(CapabilityNotSupportedError):
+        source.submit(request)
+    broker.submit_order.assert_not_called()
+    broker.submit_super_order.assert_not_called()
+    assert source.submission_boundary_crossed is False

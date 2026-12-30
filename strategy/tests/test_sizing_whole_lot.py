@@ -12,11 +12,8 @@ Two defects these tests pin:
   which a venue rejects. The whole-lot answer is 7 lots = 350 units. The
   ``_cap`` branch had the same shape (its ``cap / lot * lot`` was a no-op),
   so a cap of 999,999 must land on 350, not 399.
-* (b) The sizer read a **lone** ``stop_loss_price`` for its risk distance,
-  but ``protective_request`` drops a lone leg (the venue carries stops only
-  as a pair). A lone stop therefore sized the trade against protection the
-  order does not carry. It must take the no-stop (fallback) path, and the
-  resulting request must carry no legs.
+* (b) A **lone** ``stop_loss_price`` is carried on the order, so it sizes the
+  trade by its distance, the same as a stop with a target.
 """
 
 from __future__ import annotations
@@ -108,24 +105,19 @@ def test_the_notional_cap_also_lands_on_a_whole_lot() -> None:
     assert decision.quantity == Quantity(Decimal("350"))
 
 
-def test_a_lone_stop_sizes_by_the_no_stop_path_and_carries_no_leg() -> None:
-    sizer = _sizer(fallback_notional=Decimal("500000"))
-    lone = sizer.size(_signal(target=None), reference_price=ENTRY)
-    no_stop = sizer.size(_signal(stop=None, target=None), reference_price=ENTRY)
+def test_a_lone_stop_sizes_from_its_distance_and_is_carried() -> None:
+    decision = _sizer().size(_signal(target=None), reference_price=ENTRY)
 
-    # The lone stop is not protection the venue will carry, so it must not
-    # size the trade: identical size, by the fallback, as a signal with no
-    # stop at all (500,000 / 2,500 = 200 units, a whole 4 lots).
-    assert lone.source == no_stop.source == "fallback_notional"
-    assert lone.quantity == no_stop.quantity == Quantity(Decimal("200"))
+    assert decision.source == "stop_distance"
+    assert decision.quantity == Quantity(Decimal("400"))
 
     request = protective_request(
         signal=_signal(target=None),
         entry=Price(value=ENTRY),
-        quantity=lone.quantity,  # type: ignore[arg-type]
+        quantity=decision.quantity,
     )
-    assert getattr(request, "stop_loss_price", None) is None
-    assert getattr(request, "target_price", None) is None
+    assert request.stop_loss_price == Price(value=STOP)
+    assert request.target_price is None
 
 
 def test_an_invalid_pair_sizes_by_the_no_stop_path() -> None:
