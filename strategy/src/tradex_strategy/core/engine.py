@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterable
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
-from tradex_domain.enums import OrderStatus, OrderType, TimeInForce
+from tradex_domain.enums import OrderSide, OrderStatus, OrderType, TimeInForce
 from tradex_domain.events import ErrorOccurred, OrderCancelled, OrderFilled, OrderRejected
 from tradex_domain.execution import Order, OrderReceipt, OrderRequest, Position
 from tradex_domain.instruments import InstrumentId
@@ -92,6 +92,7 @@ class ReactiveStrategyEngine:
         signal_reasons_managed_externally: bool = False,
         positions_provider: Callable[[], Iterable[Position]] | None = None,
         balance_provider: Callable[[], Money] | None = None,
+        orders_provider: Callable[[], Iterable[Order]] | None = None,
         run_id: str | None = None,
         strict_brackets: bool = True,
     ) -> None:
@@ -152,6 +153,10 @@ class ReactiveStrategyEngine:
             balance_provider: optional zero-arg callable returning the account
                 balance as ``Money`` (e.g. ``lambda: engine.cash_snapshot().cash``).
                 Feeds the ``portfolio`` view's ``balance``.
+            orders_provider: optional zero-arg callable returning the orders
+                (e.g. ``cache.all_orders``). When wired, an exit is sized to
+                what this strategy's working closing orders leave open, so two
+                exits never close the same shares twice.
             run_id: names this engine's replay/live run. Correlation ids are
                 scoped to it, so the same tape in two runs yields distinct
                 ids while one run stays reproducible. ``None`` (default)
@@ -252,6 +257,7 @@ class ReactiveStrategyEngine:
         self._latest_quotes: dict[InstrumentId, Quote] = {}
         self._positions_provider = positions_provider
         self._balance_provider = balance_provider
+        self._orders_provider = orders_provider
         self._strict_brackets = strict_brackets
         # Warmup mode: bars prime analytics and strategy rolling state, but
         # emit no orders and flush no pending queue. Set only around a
@@ -323,7 +329,23 @@ class ReactiveStrategyEngine:
                 return Decimal(0)
             return pos.quantity.value
 
-        return HeldClampSizer(self._sizer, held)
+        def working(instrument: Any, side: OrderSide) -> Decimal:
+            if self._orders_provider is None:
+                return Decimal(0)
+            inst_id = getattr(instrument, "instrument_id", instrument)
+            return sum(
+                (
+                    order.quantity.value - order.filled_quantity.value
+                    for order in self._orders_provider()
+                    if order.strategy_id == strategy_id
+                    and order.side is side
+                    and order.instrument.instrument_id == inst_id
+                    and order.status not in _SETTLED_STATUSES
+                ),
+                Decimal(0),
+            )
+
+        return HeldClampSizer(self._sizer, held, working)
 
     def pipeline_for(self, strategy_id: str) -> DecisionPipeline:
         return DecisionPipeline(

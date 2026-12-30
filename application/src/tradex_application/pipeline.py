@@ -1062,6 +1062,7 @@ def build_pipeline(
         signal_reasons_managed_externally=True,
         positions_provider=lambda: cache.all_positions(),
         balance_provider=lambda: Money(amount=engine.cash_snapshot().cash),
+        orders_provider=lambda: cache.all_orders(),
         strict_brackets=execution.strict_brackets,
     )
 

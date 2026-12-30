@@ -101,6 +101,16 @@ def test_an_order_filled_on_the_last_bar_is_not_cancelled_or_counted_unfilled() 
     assert result.num_unfilled == 0
 
 
+def test_a_strategy_exit_beside_a_resting_protective_exit_never_goes_short() -> None:
+    result = _run(
+        {0: (BUY, 50, LEGS), 2: (SELL, 50, {})},
+        [_bar(0, 100), _bar(1, 100, vol=500), _bar(2, 98, low=90)]
+        + [_bar(i, 98) for i in range(3, 12)],
+    )
+    assert sum(_signed(result)) == 0.0
+    assert min(accumulate(_signed(result))) == 0.0
+
+
 def test_a_stop_beside_a_resting_strategy_exit_never_goes_short() -> None:
     result = _run(
         {0: (BUY, 50, LEGS), 1: (SELL, 50, {})},

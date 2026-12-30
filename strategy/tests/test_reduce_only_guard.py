@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from types import SimpleNamespace
 
+import pytest
 from tradex_domain import OrderSide
+from tradex_domain.enums import OrderStatus
 from tradex_domain.instruments import Equity
+from tradex_domain.value_objects import Quantity
+from tradex_reactive.bus import ReactiveBus
+from tradex_strategy.core.engine import ReactiveStrategyEngine
 from tradex_strategy.core.signal_builder import build_signal
 from tradex_strategy.core.sizing import HeldClampSizer, PositionSizer
 
@@ -81,3 +87,55 @@ def test_reduce_only_exit_does_not_call_inner_sizer_or_warn(caplog) -> None:
     assert flat.quantity is None
     assert open_pos.quantity is not None and open_pos.quantity.value == Decimal("10")
     assert caplog.records == []
+
+
+def _engine_exit(side: OrderSide, *, held: int, orders: list, reduce_only: bool = False):
+    position = SimpleNamespace(
+        instrument=INSTRUMENT, strategy_id="mine", quantity=Quantity(Decimal(held)),
+    )
+    engine = ReactiveStrategyEngine(
+        ReactiveBus(), lambda _r: None,
+        sizer=PositionSizer(max_order_value=Decimal("100000"), fallback_notional=Decimal("100000")),
+        positions_provider=lambda: [position], orders_provider=lambda: orders,
+    )
+    signal = build_signal(INSTRUMENT, side, "exit", reduce_only=reduce_only)
+    return engine._sizer_for("mine").size(signal, reference_price=PRICE)
+
+
+def _working(side: OrderSide, qty: int, filled: int = 0, *, owner: str = "mine",
+             status: OrderStatus = OrderStatus.ACK):
+    return SimpleNamespace(
+        instrument=INSTRUMENT, side=side, strategy_id=owner, status=status,
+        quantity=Quantity(Decimal(qty)), filled_quantity=Quantity(Decimal(filled)),
+    )
+
+
+@pytest.mark.parametrize("reduce_only", [False, True])
+@pytest.mark.parametrize(("side", "held"), [(OrderSide.SELL, 50), (OrderSide.BUY, -50)])
+def test_an_exit_is_sized_to_what_working_exits_leave_open(side, held, reduce_only) -> None:
+    orders = [_working(side, 30, filled=10)]
+    decision = _engine_exit(side, held=held, orders=orders, reduce_only=reduce_only)
+    assert decision.quantity.value == 30
+
+
+@pytest.mark.parametrize("reduce_only", [False, True])
+def test_an_exit_is_refused_when_working_exits_cover_the_holding(reduce_only) -> None:
+    decision = _engine_exit(
+        OrderSide.SELL, held=50, orders=[_working(OrderSide.SELL, 60)], reduce_only=reduce_only,
+    )
+    assert decision.quantity is None
+    assert "already working" in decision.reason
+
+
+def test_only_this_strategys_open_closing_orders_shrink_an_exit() -> None:
+    orders = [
+        _working(OrderSide.SELL, 20, owner="other"),
+        _working(OrderSide.BUY, 20),
+        _working(OrderSide.SELL, 20, status=OrderStatus.CANCELLED),
+    ]
+    assert _engine_exit(OrderSide.SELL, held=50, orders=orders).quantity.value == 50
+
+
+def test_working_orders_never_touch_an_entry() -> None:
+    orders = [_working(OrderSide.BUY, 20)]
+    assert _engine_exit(OrderSide.BUY, held=50, orders=orders).quantity.value == 100

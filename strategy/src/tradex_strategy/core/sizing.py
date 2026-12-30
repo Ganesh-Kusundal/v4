@@ -338,16 +338,39 @@ class HeldClampSizer:
     the other side to reduce it is **refused**, not passed through as an entry.
     That is the late exit — one that arrives after a protective leg already
     closed the trade — which would otherwise open a new position.
+
+    ``working(instrument, side)`` is the unfilled quantity this strategy already
+    has working on *side*. An exit is sized to what those orders leave open, and
+    refused when they cover the whole holding.
     """
 
-    def __init__(self, inner: Any, held: Callable[[Any], Decimal]) -> None:
+    def __init__(
+        self,
+        inner: Any,
+        held: Callable[[Any], Decimal],
+        working: Callable[[Any, OrderSide], Decimal] | None = None,
+    ) -> None:
         self._inner = inner
         self._held = held
+        self._working = working
 
     def size(self, signal: Signal, *, reference_price: Any) -> SizingDecision:
-        held = self._held(signal.instrument)
         sell = signal.direction == OrderSide.SELL
+        # Before the position: a fill landing in between is then counted twice,
+        # which shrinks the exit; the other order would miss it and oversell.
+        working = (
+            self._working(signal.instrument, signal.direction)
+            if self._working is not None else Decimal(0)
+        )
+        held = self._held(signal.instrument)
         reducing = held > 0 if sell else held < 0
+        if reducing and working > 0:
+            if working >= abs(held):
+                return SizingDecision.refused(
+                    f"{signal.direction} exit has nothing left to close: "
+                    f"{working} of held {held} is already working"
+                )
+            held = held - working if held > 0 else held + working
         reduce_only = bool((getattr(signal, "metadata", None) or {}).get(REDUCE_ONLY_KEY))
         if reduce_only:
             if not reducing:
