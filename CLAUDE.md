@@ -412,7 +412,7 @@ tradex lake stats --root /mnt/lake --top 10
 It walks the parquet files: file count, bytes, rows, symbols, first/last
 timestamp, trading-day count, the timeframe/kind/exchange breakdown, per-symbol
 day coverage, and where the lake falls short of its own density — measured
-*within a day* (against that day's densest symbol) and over 09:16–15:29, with
+*within a day* (against that day's densest symbol) and over 09:16–15:14 (Dhan's last served minute), with
 the two session-edge stamps (the 09:15 open and the 15:30 close) reported as
 their own counts so a source convention cannot be laundered into a gap figure.
 It measures bars present, not calendar gaps — for real gap detection use

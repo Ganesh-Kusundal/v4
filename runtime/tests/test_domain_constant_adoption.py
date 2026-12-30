@@ -56,13 +56,13 @@ def test_runtime_bar_aggregation_resolves_weekly() -> None:
 def test_datalake_stats_sql_matches_the_literal_it_replaced() -> None:
     """Calendar-derived SQL is byte-identical to the hand-written literal.
 
-    The interior band stays 1 minute inside each session edge: 09:16/15:29
-    are measured density, 09:15/15:30 are counted as session-edge stamps.
+    Density is measured over 09:16–15:14 (Dhan's last served minute);
+    09:15/15:30 are counted as session-edge stamps.
     """
     # W1B T3: datalake_stats.py deleted; constants now live in the lake_stats op.
     from tradex_market_data import lake_stats as stats
     sql = stats._PER_DAY_SQL
-    assert "BETWEEN TIME '09:16:00' AND TIME '15:29:00'" in sql
+    assert "BETWEEN TIME '09:16:00' AND TIME '15:14:00'" in sql
     assert "= TIME '09:15:00'" in sql
     assert "> TIME '15:29:00'" in sql
     # The band really is the interior, not the session bounds.

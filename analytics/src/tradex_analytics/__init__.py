@@ -59,6 +59,7 @@ from tradex_analytics.validation_report import (
     count_round_trips,
     oos_fills_in,
     parameter_set_hash,
+    rehydrate_report,
     round_trips_from_fills,
 )
 
@@ -89,6 +90,7 @@ __all__ = [
     "oos_fills_in",
     "options",
     "parameter_set_hash",
+    "rehydrate_report",
     "roc",
     "StrategyPnl",
     "pnl_by_strategy",

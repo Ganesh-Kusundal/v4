@@ -845,3 +845,16 @@ def test_fetch_chunks_tolerates_naive_candle_timestamp():
     )
     series, _stopped = _fetch_chunks(broker, equity(), Timeframe.M1, start, end)
     assert len(series.candles) == 1
+
+
+def test_attach_executor_does_not_replace_an_existing_one() -> None:
+    first, second = ThreadPoolExecutor(1), ThreadPoolExecutor(1)
+    directory, router = InstrumentDirectory({}), MarketDataRouter(gateway_config(), {})
+    svc = HistoryService(directory, router, executor=first, timeout=1.0)
+    svc.attach_executor(second, 9.0)
+    assert svc._executor is first and svc._timeout == 1.0
+    bare = HistoryService(directory, router)
+    bare.attach_executor(second, 9.0)
+    assert bare._executor is second and bare._timeout == 9.0
+    first.shutdown()
+    second.shutdown()

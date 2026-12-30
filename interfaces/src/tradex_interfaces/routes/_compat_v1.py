@@ -122,9 +122,8 @@ def wire_compat_state(
     history_timeout = cfg.request_timeout * 0.9
     if graph is not None:
         history_svc = graph.history
-        if getattr(history_svc, "_executor", None) is None and batch_executor is not None:
-            history_svc._executor = batch_executor
-            history_svc._timeout = history_timeout
+        if batch_executor is not None:
+            history_svc.attach_executor(batch_executor, history_timeout)
         app.state.history = history_svc
     else:
         app.state.history = HistoryService(

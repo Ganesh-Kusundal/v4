@@ -163,6 +163,11 @@ class HistoryService:
         self._cache = TTLCache()
         self._flight = SingleFlight()
 
+    def attach_executor(self, executor: Executor, timeout: float) -> None:
+        """Set the batch executor and its timeout, unless one is already set."""
+        if self._executor is None:
+            self._executor, self._timeout = executor, timeout
+
     def history(
         self,
         instrument_id: str,
