@@ -120,7 +120,7 @@ def _patch_both(tmp_path, monkeypatch):
     def _install(brokers: dict, available: bool = True) -> None:
         # The core route resolves its imports lazily inside _run_gap_sync,
         # so patch the source modules (and the route module for helpers).
-        monkeypatch.setattr(lake_route, "_load_env_local", lambda: None)
+        monkeypatch.setattr("tradex_config.env.load_env_file", lambda *a, **k: ())
         monkeypatch.setattr(lake_route, "_discover_existing_instruments", _discover)
         monkeypatch.setattr(lake_route, "ParquetStorage", _FakeStorage, raising=False)
         monkeypatch.setattr(lake_route, "SyncService", _make_service, raising=False)
