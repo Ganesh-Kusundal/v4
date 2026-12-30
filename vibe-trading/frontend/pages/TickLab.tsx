@@ -30,7 +30,8 @@ const pointAt = <P extends { time: number }>(points: P[], now: number) => points
 const DASH = "—";
 const pct = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
 
-export function TickLab() {
+/** `only` fixes the strategy: the page then runs that one and shows its rules (the Momentum page). */
+export function TickLab({ only }: { only?: "momentum_flag" } = {}) {
   const { t } = useTranslation();
   const [days, setDays] = useState<string[] | null>(null);
   const [day, setDay] = useState("");
@@ -38,6 +39,7 @@ export function TickLab() {
   const [capital, setCapital] = useState("1000000");
   const [slippage, setSlippage] = useState("5");
   const [flip, setFlip] = useState(false);
+  const [strategy, setStrategy] = useState<NonNullable<RunBody["strategy"]>>(only ?? "halftrend");
   const [stop, setStop] = useState("");
   const [target, setTarget] = useState("");
   const [tickExits, setTickExits] = useState(false);
@@ -101,7 +103,11 @@ export function TickLab() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const levels = () => (stop && target ? { stop_pct: Number(stop), target_pct: Number(target), tick_exits: tickExits } : {});
+  // Every strategy but HalfTrend sets its own stop and target, checked on every tick; the form's levels are HalfTrend's.
+  const sweep = strategy !== "halftrend";
+  const levels = () => (sweep
+    ? { strategy, tick_exits: true }
+    : stop && target ? { stop_pct: Number(stop), target_pct: Number(target), tick_exits: tickExits } : {});
   const paperCall = async (call: () => Promise<Paper>) => {
     setError(null);
     setCursor(null);
@@ -150,8 +156,8 @@ export function TickLab() {
     <div className="mx-auto max-w-7xl space-y-4 p-4 sm:p-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">{t("tickLab.title")}</h1>
-          <p className="text-sm text-muted-foreground">{t("tickLab.subtitle")}</p>
+          <h1 className="text-2xl font-semibold">{t(only ? "momentum.title" : "tickLab.title")}</h1>
+          <p className="text-sm text-muted-foreground">{t(only ? "momentum.subtitle" : "tickLab.subtitle")}</p>
         </div>
         {(view === "paper" ? paperActive : live) && (
           <span role="status" className="inline-flex items-center gap-2 rounded-full border border-success/40 bg-success/10 px-3 py-1 text-xs font-medium text-success">
@@ -161,31 +167,56 @@ export function TickLab() {
         )}
       </header>
 
+      {only && (
+        <section aria-label={t("momentum.rules")} className={cn(CARD, "p-4")}>
+          <h2 className="text-sm font-semibold">{t("momentum.rules")}</h2>
+          <p className="mt-2 rounded-md border border-warning/40 bg-warning/10 p-2 text-sm font-medium text-warning">{t("momentum.backtest")}</p>
+          <dl className="mt-2 grid gap-x-4 gap-y-1.5 text-sm sm:grid-cols-[7rem_1fr]">
+            {(["stocks", "entry", "exit", "size", "notDone"] as const).map((rule) => (
+              <div key={rule} className="contents">
+                <dt className="font-medium text-muted-foreground">{t(`momentum.${rule}Label`)}</dt>
+                <dd>{t(`momentum.${rule}`)}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+      )}
+
       <form onSubmit={run} className={cn(CARD, "flex flex-wrap items-end gap-3 p-3")}>
         {field(t("tickLab.day"), (
           <select className={INPUT} value={day} onChange={(e) => setDay(e.target.value)} required>
             {[...(days ?? [])].reverse().map((d) => <option key={d} value={d}>{d}</option>)}
           </select>
         ))}
+        {!only && field(t("tickLab.strategy"), (
+          <select className={INPUT} value={strategy} onChange={(e) => setStrategy(e.target.value as typeof strategy)}>
+            <option value="halftrend">{t("tickLab.strategyHalftrend")}</option>
+            <option value="sweep_poc">{t("tickLab.strategySweepPoc")}</option>
+          </select>
+        ))}
         {field(t("tickLab.topK"), <input className={cn(INPUT, "w-24")} type="number" min={1} max={15} required value={topK} onChange={(e) => setTopK(e.target.value)} />)}
         {field(t("tickLab.capital"), <input className={cn(INPUT, "w-36")} type="number" min={1} step="any" required value={capital} onChange={(e) => setCapital(e.target.value)} />)}
         {field(t("tickLab.slippage"), <input className={cn(INPUT, "w-24")} type="number" min={0} max={100} step="any" required value={slippage} onChange={(e) => setSlippage(e.target.value)} />)}
-        {field(t("tickLab.stop"), <input className={cn(INPUT, "w-24")} type="number" min={0.1} max={20} step="any" placeholder={t("tickLab.off")} required={Boolean(target)} value={stop} onChange={(e) => setStop(e.target.value)} />)}
-        {field(t("tickLab.target"), <input className={cn(INPUT, "w-24")} type="number" min={0.1} max={50} step="any" placeholder={t("tickLab.off")} required={Boolean(stop)} value={target} onChange={(e) => setTarget(e.target.value)} />)}
-        <label className="flex h-9 items-center gap-2 text-sm">
-          <input type="checkbox" className="h-4 w-4" disabled={!stop || !target} checked={tickExits} onChange={(e) => setTickExits(e.target.checked)} />
-          {t("tickLab.tickExits")}
-        </label>
-        <label className="flex h-9 items-center gap-2 text-sm">
-          <input type="checkbox" className="h-4 w-4" checked={flip} onChange={(e) => setFlip(e.target.checked)} />
-          {t("tickLab.flip")}
-        </label>
+        {!only && field(t("tickLab.stop"), <input className={cn(INPUT, "w-24")} type="number" min={0.1} max={20} step="any" placeholder={t("tickLab.off")} disabled={sweep} required={!sweep && Boolean(target)} value={stop} onChange={(e) => setStop(e.target.value)} />)}
+        {!only && field(t("tickLab.target"), <input className={cn(INPUT, "w-24")} type="number" min={0.1} max={50} step="any" placeholder={t("tickLab.off")} disabled={sweep} required={!sweep && Boolean(stop)} value={target} onChange={(e) => setTarget(e.target.value)} />)}
+        {!only && (
+          <>
+            <label className="flex h-9 items-center gap-2 text-sm">
+              <input type="checkbox" className="h-4 w-4" disabled={sweep || !stop || !target} checked={sweep || tickExits} onChange={(e) => setTickExits(e.target.checked)} />
+              {t("tickLab.tickExits")}
+            </label>
+            <label className="flex h-9 items-center gap-2 text-sm">
+              <input type="checkbox" className="h-4 w-4" disabled={sweep} checked={flip} onChange={(e) => setFlip(e.target.checked)} />
+              {t("tickLab.flip")}
+            </label>
+          </>
+        )}
         <button type="submit" disabled={running || !day} className="ml-auto h-9 rounded-md bg-primary px-5 text-sm font-medium text-primary-foreground disabled:opacity-50">
-          {running ? t("tickLab.running") : t("tickLab.run")}
+          {running ? t("tickLab.running") : t(only ? "momentum.run" : "tickLab.run")}
         </button>
         {paperActive
           ? <button type="button" onClick={() => paperCall(api.stopTickLabPaper)} className="h-9 rounded-md border border-danger/40 px-4 text-sm font-medium text-danger">{t("tickLab.paperStop")}</button>
-          : <button type="button" onClick={startPaper} className="h-9 rounded-md border px-4 text-sm font-medium">{t("tickLab.paperStart")}</button>}
+          : <button type="button" onClick={startPaper} className="h-9 rounded-md border px-4 text-sm font-medium">{t(only ? "momentum.paperStart" : "tickLab.paperStart")}</button>}
       </form>
 
       {paper && paper.status !== "idle" && (
@@ -196,6 +227,9 @@ export function TickLab() {
           </span>
           {/* Missed bars or a quiet feed make the paper result unreliable: the server says so in the message. */}
           <span className={paper.health && (paper.health.stale || paper.health.missed_minutes > 0 || paper.health.dropped_quotes > 0) ? "font-medium text-warning" : "text-muted-foreground"}>{paper.message}</span>
+          {only && paper.params && (paper.params.strategy ?? "halftrend") !== only && (
+            <span className="font-medium text-warning">{t("momentum.otherStrategy", { strategy: paper.params.strategy ?? "halftrend" })}</span>
+          )}
           {view === "run" && <button type="button" className="ml-auto underline" onClick={() => setView("paper")}>{t("tickLab.paperShow")}</button>}
         </div>
       )}
@@ -204,7 +238,7 @@ export function TickLab() {
       {days?.length === 0 && !error && <p className="text-sm text-muted-foreground">{t("tickLab.noDays")}</p>}
       {error && <div role="alert" className="rounded-lg border border-danger/30 bg-danger/5 p-4 text-sm text-danger">{error}</div>}
       {!shown && view === "run" && !error && !running && days !== null && days.length > 0 && (
-        <div className={cn(CARD, "p-10 text-center text-sm text-muted-foreground")}>{t("tickLab.empty")}</div>
+        <div className={cn(CARD, "p-10 text-center text-sm text-muted-foreground")}>{t(only ? "momentum.empty" : "tickLab.empty")}</div>
       )}
 
       {shown && (
@@ -254,7 +288,7 @@ export function TickLab() {
                 <table aria-label={t("tickLab.picks")} className="w-full whitespace-nowrap">
                   <thead>
                     <tr className="border-b">
-                      {[t("tickLab.rank"), t("tickLab.symbol"), t("tickLab.score"), t("tickLab.preRet"), t("tickLab.orWidth"), t("tickLab.gap"), t("tickLab.scanPrice"), t("tickLab.trades"), t("tickLab.pnl")]
+                      {[t("tickLab.rank"), t("tickLab.symbol"), t("tickLab.score"), t("tickLab.preRet"), t("tickLab.orWidth"), t("tickLab.gap"), t("tickLab.scanPrice"), ...(only ? [t("momentum.floatTraded"), t("momentum.news")] : []), t("tickLab.trades"), t("tickLab.pnl")]
                         .map((h) => <th key={h} className={TH}>{h}</th>)}
                     </tr>
                   </thead>
@@ -276,6 +310,8 @@ export function TickLab() {
                         <td className={TD}>{p.or_width_pct.toFixed(2)}%</td>
                         <td className={cn(TD, signed(p.gap_pct))}>{pct(p.gap_pct)}</td>
                         <td className={TD}>{p.scan_price.toFixed(2)}</td>
+                        {only && <td className={TD}>{p.float_traded_pct == null ? DASH : `${p.float_traded_pct.toFixed(2)}%`}</td>}
+                        {only && <td className="max-w-xs truncate px-3 py-2 text-xs" title={p.news ?? undefined}>{p.news ?? DASH}</td>}
                         <td className={TD}>{now === null ? p.trades : DASH}</td>
                         <PnlCell pick={p} now={now} />
                       </tr>

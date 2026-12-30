@@ -68,6 +68,8 @@ from tradex_interfaces.contracts import (
     HeatmapSyncRequest,
     HeatmapSyncResponse,
     ProposalResponse,
+    SelectionLogEntry,
+    SelectionLogResponse,
 )
 from tradex_interfaces.desk_evidence import SOURCE_NAMES, gather_inputs
 
@@ -227,6 +229,24 @@ def create_desk_router(
             raise HTTPException(status_code=503, detail="desk state not bound")
         return binding
 
+    def _respond(b: DeskBinding, state: DeskState, rev: int, **extra: Any) -> DeskWorkspaceResponse:
+        """The hydrated workspace, with any status change since the last one logged."""
+        hydrated = hydrate_workspace(state, b.limits)
+        log = getattr(b, "selection_log", None)
+        if log is not None:
+            log.record(
+                {h.record.symbol: h.record.status for h in hydrated.candidates},
+                datetime.combine(today(), datetime.now(IST).time()),
+            )
+        return workspace_response(hydrated, rev, **extra)
+
+    @router.get("/selection-log", response_model=SelectionLogResponse)
+    async def selection_log(day: str | None = None) -> SelectionLogResponse:
+        log = getattr(_binding(), "selection_log", None)
+        wanted = day or today().isoformat()
+        entries = log.day(wanted) if log is not None else []
+        return SelectionLogResponse(day=wanted, entries=[SelectionLogEntry(**e) for e in entries])
+
     def _rolled(b: DeskBinding) -> tuple[DeskState, int]:
         """Caller holds the lock. Persists the day roll, never hydrated state."""
         state, rev = b.get()
@@ -331,7 +351,7 @@ def create_desk_router(
         b = _binding()
         async with b.lock:
             state, rev = _rolled(b)
-        return workspace_response(hydrate_workspace(state, b.limits), rev)
+        return _respond(b, state, rev)
 
     @router.put(
         "/state",
@@ -350,7 +370,7 @@ def create_desk_router(
             except (WatchlistCapError, ChasingNotConfirmedError) as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
             rev = b.set(state, bump=True)
-        return workspace_response(hydrate_workspace(state, b.limits), rev)
+        return _respond(b, state, rev)
 
     async def _measure_and_merge(
         symbols: list[str], req: DeskImportRequest | None
@@ -405,7 +425,7 @@ def create_desk_router(
                 current[symbol] = _merge(rec, symbol, a, failed, req)
             state = dataclasses.replace(state, candidates=tuple(current.values()))
             rev = b.set(state, bump=added)
-        return workspace_response(hydrate_workspace(state, b.limits), rev, import_errors=errors)
+        return _respond(b, state, rev, import_errors=errors)
 
     @router.post("/candidates/import", response_model=DeskWorkspaceResponse)
     async def import_candidates(body: DeskImportRequest) -> DeskWorkspaceResponse:

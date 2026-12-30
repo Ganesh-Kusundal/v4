@@ -67,7 +67,10 @@ def ticklab_paper_start(body: TickLabPaperStartRequest, request: Request) -> Any
     with _PAPER_LOCK:
         session = getattr(state, "ticklab_paper", None)
         if session is None:
-            session = state.ticklab_paper = TickLabPaperSession(state.session.bus, registry)
+            news = getattr(state, "news", None)
+            session = state.ticklab_paper = TickLabPaperSession(
+                state.session.bus, registry, news=news.news if news is not None else None
+            )
     try:
         session.start(**body.model_dump())
     except PaperRefusedError as exc:

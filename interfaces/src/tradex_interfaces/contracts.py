@@ -843,6 +843,24 @@ class HeatmapSyncRequest(_Strict):
     as_of: str | None = None
 
 
+class SelectionLogEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    at: str
+    symbol: str
+    was: str | None = None
+    now: str | None = None
+
+
+class SelectionLogResponse(VersionedResponse):
+    """One trading day's changes to the desk's selection, oldest first."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    day: str
+    entries: list[SelectionLogEntry] = Field(default_factory=list)
+
+
 class HeatmapSyncResponse(VersionedResponse):
     model_config = ConfigDict(extra="forbid")
 
@@ -1319,6 +1337,11 @@ class TickLabPaperStartRequest(_Strict):
     stop_pct: float | None = Field(default=None, ge=0.1, le=20)
     target_pct: float | None = Field(default=None, ge=0.1, le=50)
     tick_exits: bool = Field(default=False, json_schema_extra=_not_required)
+    # sweep_poc and momentum_flag set their own stop and target and ignore stop_pct,
+    # target_pct and flip. momentum_flag also picks its stocks by its own rule.
+    strategy: Literal["halftrend", "sweep_poc", "momentum_flag"] = Field(
+        default="halftrend", json_schema_extra=_not_required
+    )
 
     @model_validator(mode="after")
     def _stop_and_target_together(self) -> Self:
@@ -1384,6 +1407,10 @@ class TickLabPick(_Strict):
     or_width_pct: float
     gap_pct: float
     scan_price: float
+    # momentum_flag only: the share of the free float traded by the scan, and a
+    # headline published since the last close. None when not known.
+    float_traded_pct: float | None = None
+    news: str | None = None
     fills: list[TickLabFill]
     rejected: list[TickLabRejectedOrder]
     trades: int
@@ -1699,6 +1726,8 @@ __all__ = [
     "GateResultResponse",
     "HeatmapSyncRequest",
     "HeatmapSyncResponse",
+    "SelectionLogEntry",
+    "SelectionLogResponse",
     "MarketViewBody",
     "OptionsCompareRequest",
     "OptionsCompareResponse",

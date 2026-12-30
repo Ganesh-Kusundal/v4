@@ -114,6 +114,21 @@ it("sends the stop, target and per tick switch together", async () => {
   expect(apiMock.runTickLab).toHaveBeenCalledWith(expect.objectContaining({ stop_pct: 1, target_pct: 2, tick_exits: true }));
 });
 
+it("sends the chosen strategy; the sweep strategy brings its own levels", async () => {
+  apiMock.runTickLab.mockResolvedValue({ day: "2026-12-24", trades: 0, fees: 0, pnl: 0, pnl_pct: 0, timeline: [], picks: [] });
+  render(<TickLab />);
+  await screen.findByRole("option", { name: "2026-12-24" });
+  fireEvent.change(screen.getByLabelText("Strategy"), { target: { value: "sweep_poc" } });
+  expect(screen.getByLabelText("Stop %")).toBeDisabled();
+  expect(screen.getByLabelText("Target %")).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Run" }));
+  await screen.findByRole("region", { name: "Run summary" });
+  expect(apiMock.runTickLab).toHaveBeenCalledWith({
+    day: "2026-12-24", top_k: 3, capital: 1000000, slippage_bps: 5, flip: false, scan_time: "09:45",
+    strategy: "sweep_poc", tick_exits: true,
+  });
+});
+
 it("replays a run: seeking back shows only what had happened by then", async () => {
   apiMock.runTickLab.mockResolvedValue({
     day: "2026-12-24", trades: 1, fees: 40, pnl: 500, pnl_pct: 0.05,

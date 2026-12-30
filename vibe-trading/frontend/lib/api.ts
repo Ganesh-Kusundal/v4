@@ -1331,6 +1331,8 @@ export const api = {
      to its view types and is the only caller. */
   getDeskState: () => getJson<Record<string, unknown>>("/api/desk/state"),
   putDeskState: (body: S["DeskStatePutRequest"]) => putJson<Record<string, unknown>>("/api/desk/state", body),
+  getDeskSelectionLog: (day?: string) =>
+    getJson<S["SelectionLogResponse"]>(`/api/desk/selection-log${qs({ day })}`),
   importDeskCandidates: (body: S["DeskImportRequest"]) =>
     postJson<Record<string, unknown>>("/api/desk/candidates/import", body),
   refreshDeskCandidates: (body: S["DeskRefreshRequest"]) =>

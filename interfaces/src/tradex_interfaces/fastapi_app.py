@@ -808,6 +808,7 @@ def create_app(
         from tradex_application.desk.state_codec import DeskBlobError
         from tradex_interfaces.desk_store import (
             DeskStateStore,
+            SelectionLog,
             StoreBinding,
             default_desk_db_path,
         )
@@ -817,6 +818,7 @@ def create_app(
         try:
             _desk_state, _desk_rev = _desk_store.load()
             _desk_binding = StoreBinding(_desk_limits, _desk_state, _desk_rev, _desk_store)
+            _desk_binding.selection_log = SelectionLog(_desk_db)
         except (DeskBlobError, _JSONDecodeError):
             import logging as _logging
 

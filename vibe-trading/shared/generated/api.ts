@@ -714,6 +714,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/desk/selection-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Selection Log */
+        get: operations["selection_log_api_desk_selection_log_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/desk/state": {
         parameters: {
             query?: never;
@@ -5364,6 +5381,32 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** SelectionLogEntry */
+        SelectionLogEntry: {
+            /** At */
+            at: string;
+            /** Now */
+            now?: string | null;
+            /** Symbol */
+            symbol: string;
+            /** Was */
+            was?: string | null;
+        };
+        /**
+         * SelectionLogResponse
+         * @description One trading day's changes to the desk's selection, oldest first.
+         */
+        SelectionLogResponse: {
+            /** Day */
+            day: string;
+            /** Entries */
+            entries?: components["schemas"]["SelectionLogEntry"][];
+            /**
+             * Schema Version
+             * @default 1.0.0
+             */
+            schema_version: string;
+        };
         /**
          * SeriesComputeRequest
          * @description POST /api/charts/transforms/{id} and /profiles/{id} —
@@ -5563,6 +5606,11 @@ export interface components {
             slippage_bps: number;
             /** Stop Pct */
             stop_pct?: number | null;
+            /**
+             * Strategy
+             * @enum {string}
+             */
+            strategy?: "halftrend" | "sweep_poc" | "momentum_flag";
             /** Target Pct */
             target_pct?: number | null;
             /** Tick Exits */
@@ -5605,10 +5653,14 @@ export interface components {
             fees: number;
             /** Fills */
             fills: components["schemas"]["TickLabFill"][];
+            /** Float Traded Pct */
+            float_traded_pct?: number | null;
             /** Gap Pct */
             gap_pct: number;
             /** Instrument */
             instrument: string;
+            /** News */
+            news?: string | null;
             /** Or Width Pct */
             or_width_pct: number;
             /** Pnl */
@@ -5692,6 +5744,11 @@ export interface components {
             slippage_bps: number;
             /** Stop Pct */
             stop_pct?: number | null;
+            /**
+             * Strategy
+             * @enum {string}
+             */
+            strategy?: "halftrend" | "sweep_poc" | "momentum_flag";
             /** Target Pct */
             target_pct?: number | null;
             /** Tick Exits */
@@ -7173,6 +7230,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProposalResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    selection_log_api_desk_selection_log_get: {
+        parameters: {
+            query?: {
+                day?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelectionLogResponse"];
                 };
             };
             /** @description Validation Error */

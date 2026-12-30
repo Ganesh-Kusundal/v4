@@ -84,6 +84,43 @@ class TestRestrictionsEndpoint:
         assert resp.status_code == 200
         assert resp.json()["isT2T"] == "yes"
 
+    def test_series_comes_from_the_broker_registry_when_the_instrument_has_none(self):
+        """A real broker keeps master-row metadata in its registry and the
+        instruments its search returns carry none. Read only the instrument and
+        every stock is series-less: T2T "unknown", Gate 3 failed for all."""
+        from tradex_domain.wire import InstrumentRegistry
+
+        inst = _equity("SBIN", None)
+        session = _FakeSession([inst])
+        session.broker.registry = InstrumentRegistry()
+        session.broker.registry.register_authoritative(
+            inst.instrument_id, "NSE_EQ|INE062A01020", {"series": "EQ"}
+        )
+
+        body = TestClient(create_app(session=session)).get(
+            "/api/market/restrictions/NSE:SBIN"
+        ).json()
+
+        assert body["series"] == "EQ"
+        assert body["isT2T"] == "no"
+
+    def test_the_instrument_on_the_asked_exchange_is_read_not_the_first_match(self):
+        """HFCL on 2026-12-30: the BSE row came first and its group "A" was served
+        as the NSE series, so T2T read "unknown"."""
+        bse = Equity(
+            instrument_id=InstrumentId.equity("BSE", "HFCL"),
+            symbol="HFCL",
+            exchange=ExchangeId.BSE,
+            tick_size=Decimal("0.05"),
+            lot_size=Decimal(1),
+            meta=InstrumentMeta(extra={"series": "A"}),
+        )
+
+        body = _client([bse, _equity("HFCL", "EQ")]).get("/api/market/restrictions/NSE:HFCL").json()
+
+        assert body["series"] == "EQ"
+        assert body["isT2T"] == "no"
+
     def test_unknown_symbol_is_404(self):
         resp = _client([_equity("TCS", "EQ")]).get("/api/market/restrictions/NSE:NOSUCH")
 

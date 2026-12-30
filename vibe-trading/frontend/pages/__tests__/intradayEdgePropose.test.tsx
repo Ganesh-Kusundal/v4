@@ -7,7 +7,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Toaster } from "sonner";
+import { toast, Toaster } from "sonner";
 import { IntradayEdge } from "@/pages/IntradayEdge";
 import { api } from "@/lib/api";
 import {
@@ -15,8 +15,10 @@ import {
   fetchIndianHeatmap,
   fetchIndianScreener,
   fetchIntradayWorkspace,
+  importIndianCandidateFromMarket,
   proposeIntradayOrder,
   saveIntradayWorkspace,
+  type IndianScreenerItem,
   type IntradayComputedPayload,
   type IntradayEdgeState,
   type IntradayOrderProposal,
@@ -30,8 +32,25 @@ vi.mock("@/hooks/useLiveQuotes", () => ({
   useLiveQuotes: () => ({ quotes: {}, status: "idle" as const, lastTickAt: null }),
 }));
 
+// Stands in for the scanner: one row whose button quick-adds DIXON.
 vi.mock("@/components/intraday/LiveDeskView", () => ({
-  LiveDeskView: () => <div data-testid="live-desk-stub" />,
+  LiveDeskView: ({ onQuickWatchlist }: { onQuickWatchlist: (item: IndianScreenerItem) => void }) => (
+    <button
+      type="button"
+      onClick={() =>
+        onQuickWatchlist({
+          symbol: "DIXON",
+          sector: "Consumer Durables",
+          bucket: "Volume Shockers",
+          volumeRatio: 5,
+          atrPctOfPrice: 3.5,
+          formattedPrice: "₹11,207.00",
+        } as IndianScreenerItem)
+      }
+    >
+      Add DIXON to Watchlist
+    </button>
+  ),
 }));
 
 vi.mock("@/lib/intradayEdge", async () => {
@@ -141,6 +160,7 @@ async function openWatchlistTab(user: ReturnType<typeof userEvent.setup>) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  toast.dismiss(); // sonner keeps toasts across renders: without this a test reads the last one's
   vi.mocked(fetchIntradayWorkspace).mockResolvedValue(workspacePayload([baseCandidate]));
   vi.mocked(fetchIndianScreener).mockResolvedValue(screener);
   vi.mocked(fetchIndianHeatmap).mockRejectedValue(new Error("heatmap unused in this test"));
@@ -205,5 +225,47 @@ describe("IntradayEdge watchlist tab", () => {
     expect(ask).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Check watchlist with NSE" }));
     expect(ask).toHaveBeenCalledWith("quote", expect.anything(), "SBIN");
+  });
+});
+
+describe("IntradayEdge quick-add from the scanner", () => {
+  const GATES = ["liquidity", "volatility", "restrictions", "catalyst", "technicalSetup"];
+
+  /** DIXON as the desk returns it: a status, and which of the five gates it fails. */
+  const dixon = (status: StockCandidate["status"], failing: string[] = []) =>
+    ({
+      ...baseCandidate,
+      id: "DIXON",
+      symbol: "DIXON",
+      status,
+      filters: Object.fromEntries(GATES.map((gate) => [gate, { passed: !failing.includes(gate), atrPctOfPrice: 1.2 }])),
+    }) as unknown as StockCandidate;
+
+  async function quickAdd(imported: StockCandidate, saved: StockCandidate) {
+    vi.mocked(fetchIntradayWorkspace).mockResolvedValue(workspacePayload([]));
+    vi.mocked(importIndianCandidateFromMarket).mockResolvedValue({
+      workspace: workspacePayload([imported]),
+      candidate: imported,
+      alreadyExists: false,
+    });
+    vi.mocked(saveIntradayWorkspace).mockResolvedValue(workspacePayload([saved]));
+    renderPage();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Add DIXON to Watchlist" }));
+  }
+
+  it("says the desk rejected the stock, and which gates it fails, instead of 'Added'", async () => {
+    // The server takes the save, re-checks the gates and demotes the stock.
+    const rejected = dixon("REJECTED", ["restrictions", "catalyst"]);
+    await quickAdd(rejected, rejected);
+
+    expect(await screen.findByText(/DIXON was not added.*restrictions, catalyst/i)).toBeInTheDocument();
+    expect(screen.queryByText(/^Added DIXON/)).not.toBeInTheDocument();
+  });
+
+  it("says 'Added' when the desk keeps the stock on the watchlist", async () => {
+    await quickAdd(dixon("RAW"), dixon("FINAL_WATCHLIST"));
+
+    expect(await screen.findByText(/^Added DIXON/)).toBeInTheDocument();
+    expect(screen.queryByText(/was not added/i)).not.toBeInTheDocument();
   });
 });

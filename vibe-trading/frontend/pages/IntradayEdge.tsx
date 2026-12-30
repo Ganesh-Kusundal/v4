@@ -12,6 +12,13 @@ import { IntradayChartSidecar } from "@/components/intraday/IntradayChartSidecar
 import { LiveDeskView } from "@/components/intraday/LiveDeskView";
 import { ProcessJournalTab } from "@/components/intraday/ProcessJournalTab";
 import { NsePreOpenCheck } from "@/components/intraday/NsePreOpenCheck";
+import {
+  failedGates,
+  isOnWatchlist,
+  PendingCandidates,
+  SelectionLog,
+  type Vouched,
+} from "@/components/intraday/SelectionDesk";
 import { WatchlistSizerTab } from "@/components/intraday/WatchlistSizerTab";
 import { useLiveQuotes, type LiveTickQuote } from "@/hooks/useLiveQuotes";
 import { isNseMarketHours, useSmartPolling } from "@/hooks/useSmartPolling";
@@ -31,6 +38,7 @@ import {
   saveIntradayWorkspace,
   syncIntradayHeatmap,
   WorkspaceConflictError,
+  type StockCandidate,
   type IndianMarketHeatmapResponse,
   type IndianScreenerItem,
   type IndianScreenerResponse,
@@ -45,6 +53,19 @@ import { cn } from "@/lib/utils";
 import { toDisplaySymbol } from "../../shared/symbols.ts";
 
 type ActiveTab = "desk" | "watchlist" | "journal";
+
+/** Say whether the desk kept the stock on the watchlist; true when it did. */
+function reportAdd(symbol: string, saved: StockCandidate | undefined, added: string): boolean {
+  if (isOnWatchlist(saved)) {
+    toast.success(added);
+    return true;
+  }
+  const failed = saved ? failedGates(saved) : [];
+  toast.warning(
+    `${symbol} was not added: the desk rejected it${failed.length ? ` (fails ${failed.join(", ")})` : ""}.`,
+  );
+  return false;
+}
 
 export function IntradayEdge() {
   const [workspace, setWorkspace] = useState<IntradayWorkspacePayload | null>(null);
@@ -230,14 +251,41 @@ export function IntradayEdge() {
         };
         const persisted = await saveIntradayWorkspace(nextState);
         setWorkspace(persisted);
+        // The server takes the save, re-checks the gates and may demote the stock.
+        const saved = persisted.state.candidates.find((c) => c.id === imported.id) ?? imported;
+        reportAdd(clean, saved, `Added ${clean} (${item.formattedPrice}) to Watchlist & Sizer.`);
       } else {
         setWorkspace(res.workspace);
+        toast.success(`Added ${clean} (${item.formattedPrice}) to Watchlist & Sizer.`);
       }
-      toast.success(`Added ${clean} (${item.formattedPrice}) to Watchlist & Sizer.`);
     } catch (err) {
       if (!recoverFromSaveError(err)) toast.error(`Unable to add ${clean} to Watchlist.`);
     } finally {
       setPinnedBusySymbol(null);
+    }
+  };
+
+  /** Add a desk stock to the watchlist with what the user vouched for; the server decides. */
+  const handleAddPending = async (id: string, vouched: Vouched) => {
+    const current = workspaceRef.current;
+    const target = current?.state.candidates.find((c) => c.id === id);
+    if (!current || !target) return;
+    try {
+      const persisted = await saveIntradayWorkspace({
+        ...current.state,
+        candidates: current.state.candidates.map((c) =>
+          c.id === id ? { ...c, status: "FINAL_WATCHLIST", attest: { ...c.attest, ...vouched } } : c,
+        ),
+      });
+      latestReqRef.current += 1;
+      setWorkspace(persisted);
+      reportAdd(
+        target.symbol,
+        persisted.state.candidates.find((c) => c.id === id),
+        `Added ${target.symbol} to Watchlist & Sizer.`,
+      );
+    } catch (err) {
+      if (!recoverFromSaveError(err)) toast.error(`Unable to add ${target.symbol} to Watchlist.`);
     }
   };
 
@@ -764,6 +812,12 @@ export function IntradayEdge() {
       )}
 
       {activeTab === "watchlist" && <NsePreOpenCheck symbols={[...watchlistSymbols]} />}
+      {activeTab === "watchlist" && workspace && (
+        <>
+          <PendingCandidates candidates={workspace.state.candidates} onAdd={(id, v) => void handleAddPending(id, v)} />
+          <SelectionLog changeKey={workspace.state.candidates.map((c) => `${c.symbol}:${c.status}`).join()} />
+        </>
+      )}
 
       {activeTab === "watchlist" && (
         <WatchlistSizerTab

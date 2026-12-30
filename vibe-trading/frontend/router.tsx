@@ -105,6 +105,10 @@ const TickLab = lazyWithRetry(() =>
   import("@/pages/TickLab").then((m) => ({ default: m.TickLab })),
 );
 
+const Momentum = lazyWithRetry(() =>
+  import("@/pages/Momentum").then((m) => ({ default: m.Momentum })),
+);
+
 /** Order Flow is a separate app (public/orderflow); the menu entry leaves this one. */
 function OrderFlowRedirect() {
   window.location.replace("/orderflow/index.html");
@@ -149,6 +153,7 @@ export const router = createBrowserRouter([
           { path: "/research-artifacts", element: wrap(ResearchArtifacts) },
           { path: "/backtesting-lab", element: wrap(BacktestingLab) },
           { path: "/tick-lab", element: wrap(TickLab) },
+          { path: "/momentum", element: wrap(Momentum) },
           { path: "/order-flow", element: <OrderFlowRedirect /> },
           { path: "/intraday-edge", element: wrap(IntradayEdge) },
           { path: "/portfolio", element: wrap(Portfolio) },

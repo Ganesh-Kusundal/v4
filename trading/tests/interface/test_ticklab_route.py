@@ -225,6 +225,19 @@ def test_days_and_refusals(lake):
         run_day(DAY, until="09:49")
 
 
+def test_the_strategy_is_chosen_by_name(lake):
+    _seed(lake)
+    plain = run_day(DAY)
+    sweep = run_day(DAY, strategy="sweep_poc", tick_exits=True)
+    # The same stocks are picked; only what trades them changes.
+    assert [p["symbol"] for p in sweep["picks"]] == [p["symbol"] for p in plain["picks"]]
+    known = {"entry", "stop", "target", "time_exit", "level_exit", "eod_exit", "open"}
+    assert {f["reason"] for p in sweep["picks"] for f in p["fills"]} <= known
+    assert sweep["pnl"] == pytest.approx(sum(p["pnl"] for p in sweep["picks"]), abs=0.02)
+    with pytest.raises(DayRunRefusedError, match="unknown strategy"):
+        run_day(DAY, strategy="nope")
+
+
 def test_a_late_scan_moves_the_first_entry(lake):
     _seed(lake)
     result = run_day(DAY, scan_time="11:00")
@@ -254,6 +267,10 @@ def test_route(lake):
     assert client.post("/api/ticklab/run", json={"day": "2026-09-21"}).status_code == 400
     bad = {"day": DAY.isoformat(), "stop": "tick"}
     assert client.post("/api/ticklab/run", json=bad).status_code == 422
+    bad = {"day": DAY.isoformat(), "strategy": "nope"}
+    assert client.post("/api/ticklab/run", json=bad).status_code == 422
+    sweep = {"day": DAY.isoformat(), "strategy": "sweep_poc", "tick_exits": True}
+    assert client.post("/api/ticklab/run", json=sweep).status_code == 200
     for extra in ({"stop_pct": 1}, {"target_pct": 1}, {"stop_pct": 0, "target_pct": 1}):
         bad = {"day": DAY.isoformat(), **extra}
         assert client.post("/api/ticklab/run", json=bad).status_code == 422

@@ -8122,6 +8122,74 @@
         "title": "SeasonalityResponse",
         "type": "object"
       },
+      "SelectionLogEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "now": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Now"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "was": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Was"
+          }
+        },
+        "required": [
+          "at",
+          "symbol"
+        ],
+        "title": "SelectionLogEntry",
+        "type": "object"
+      },
+      "SelectionLogResponse": {
+        "additionalProperties": false,
+        "description": "One trading day's changes to the desk's selection, oldest first.",
+        "properties": {
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/SelectionLogEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "schema_version": {
+            "default": "1.0.0",
+            "title": "Schema Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "day"
+        ],
+        "title": "SelectionLogResponse",
+        "type": "object"
+      },
       "SeriesComputeRequest": {
         "description": "POST /api/charts/transforms/{id} and /profiles/{id} \u2014\n``{id?, params?, bars: [{time, open, high, low, close, volume}]}``.\n\n``bars`` is required (the old ``body.get(\"bars\") or []`` rejected a\nmissing one with 422 too); the handler keeps its own non-empty check so\nthe endpoint-specific message survives. An ``id`` key in the body is\nignored \u2014 the path parameter is the one that dispatches, as before.",
         "properties": {
@@ -8549,6 +8617,15 @@
             ],
             "title": "Stop Pct"
           },
+          "strategy": {
+            "enum": [
+              "halftrend",
+              "sweep_poc",
+              "momentum_flag"
+            ],
+            "title": "Strategy",
+            "type": "string"
+          },
           "target_pct": {
             "anyOf": [
               {
@@ -8665,6 +8742,17 @@
             "title": "Fills",
             "type": "array"
           },
+          "float_traded_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Float Traded Pct"
+          },
           "gap_pct": {
             "title": "Gap Pct",
             "type": "number"
@@ -8672,6 +8760,17 @@
           "instrument": {
             "title": "Instrument",
             "type": "string"
+          },
+          "news": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "News"
           },
           "or_width_pct": {
             "title": "Or Width Pct",
@@ -8875,6 +8974,15 @@
               }
             ],
             "title": "Stop Pct"
+          },
+          "strategy": {
+            "enum": [
+              "halftrend",
+              "sweep_poc",
+              "momentum_flag"
+            ],
+            "title": "Strategy",
+            "type": "string"
           },
           "target_pct": {
             "anyOf": [
@@ -11345,6 +11453,55 @@
           }
         },
         "summary": "Propose",
+        "tags": [
+          "desk"
+        ]
+      }
+    },
+    "/api/desk/selection-log": {
+      "get": {
+        "operationId": "selection_log_api_desk_selection_log_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "day",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Day"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelectionLogResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Selection Log",
         "tags": [
           "desk"
         ]

@@ -64,6 +64,19 @@ def _seed(path, *recs, rev=1):
     )
 
 
+def test_selection_log_lists_the_days_status_changes(path):
+    _seed(path, _rec(1))  # circuit status unknown: the gates reject it on first read
+    client = TestClient(create_app())
+    client.get("/api/desk/state")
+    client.get("/api/desk/state")  # a second read changes nothing
+
+    body = client.get("/api/desk/selection-log").json()
+
+    assert body["day"] == TODAY
+    changes = [(e["symbol"], e["was"], e["now"]) for e in body["entries"]]
+    assert changes == [("C1", None, "REJECTED")]
+
+
 def test_get_returns_revision_and_todays_trading_day(client):
     body = client.get("/api/desk/state").json()
     assert body["revision"] >= 1 and body["trading_day"]["date"]

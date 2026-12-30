@@ -12,6 +12,31 @@ from tradex_interfaces.desk_store import LAYOUT_ID, DeskStateStore, default_desk
 from tradex_interfaces.workspace_store import WorkspaceStore  # noqa: E402
 
 
+def test_selection_log_records_each_status_change_once_and_survives_reopening(tmp_path):
+    from datetime import datetime
+
+    from tradex_interfaces.desk_store import SelectionLog
+
+    path = tmp_path / "desk.sqlite"
+    at = datetime(2026, 12, 30, 10, 5)
+    log = SelectionLog(path)
+    log.record({"DIXON": "REJECTED"}, at)
+    log.record({"DIXON": "REJECTED"}, at.replace(minute=6))  # nothing changed: no row
+    log.record({"DIXON": "FINAL_WATCHLIST"}, at.replace(minute=7))
+    log.close()
+
+    again = SelectionLog(path)
+    again.record({"DIXON": "FINAL_WATCHLIST"}, at.replace(minute=8))  # known from the file
+    again.record({}, at.replace(minute=9))  # dropped from the desk
+
+    assert [(e["at"][11:16], e["symbol"], e["was"], e["now"]) for e in again.day("2026-12-30")] == [
+        ("10:05", "DIXON", None, "REJECTED"),
+        ("10:07", "DIXON", "REJECTED", "FINAL_WATCHLIST"),
+        ("10:09", "DIXON", "FINAL_WATCHLIST", None),
+    ]
+    assert again.day("2026-12-29") == []
+
+
 def test_empty_store_loads_a_blank_state(tmp_path):
     assert DeskStateStore(tmp_path / "desk.sqlite").load() == (DeskState(), 0)
 

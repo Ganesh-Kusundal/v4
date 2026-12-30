@@ -6,6 +6,7 @@ one cash account, the same pipeline backtest, replay, paper and live use.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -30,11 +31,14 @@ from tradex_execution.fees import FeeCalculator
 from tradex_execution.fill_sources import SimulatedFillSource
 from tradex_execution.recovery import InMemoryEventStore
 from tradex_execution.slippage import PercentageSlippageModel
+from tradex_market_data.fundamentals.store import FundamentalsStore
 from tradex_market_data.intraday_selector import load_intraday_candidates, stored_trading_days
 from tradex_market_data.paths import datalake_root
 from tradex_market_data.window_loader import MarketWindowLoader
 from tradex_strategy.core.sizing import PositionSizer
 from tradex_strategy.extensions.strategies.halftrend_momentum import HalfTrendMomentumStrategy
+from tradex_strategy.extensions.strategies.momentum_flag import MomentumFlagStrategy
+from tradex_strategy.extensions.strategies.sweep_poc import SweepPocStrategy
 
 from tradex_runtime.clocks import SimClock
 
@@ -44,6 +48,35 @@ _DEFAULT_ENTRY_START = "09:50"
 _LAST_MINUTE = time(15, 29)
 #: The strategy's end-of-day exit is decided here; a day whose bars stop sooner is unfinished.
 _DAY_DONE = time(15, 14)
+
+
+#: What the picks can be traded with; the key is the ``strategy`` parameter.
+STRATEGIES: dict[str, tuple[str, type[HalfTrendMomentumStrategy]]] = {
+    "halftrend": ("halftrend_momentum", HalfTrendMomentumStrategy),
+    "sweep_poc": ("sweep_poc", SweepPocStrategy),
+    "momentum_flag": ("momentum_flag", MomentumFlagStrategy),
+}
+
+#: Which stocks a strategy trades: the biggest morning moves, either way.
+_PICKS: dict[str, Any] = {
+    "rank_by": "abs_morn_x_or", "direction": "both", "min_price": Decimal(0),
+    "above_sma_days": None, "rel_vol_min": None,
+}
+#: ``momentum_flag`` instead takes stocks that are up since the open on at least
+#: twice their usual volume and above their 20-day average, the biggest rise on
+#: the most volume first.
+_MOMENTUM_PICKS: dict[str, Any] = {
+    "rank_by": "orb_strength", "direction": "long", "min_price": Decimal(50),
+    "above_sma_days": 20, "rel_vol_min": Decimal(2), "pre_ret_min_pct": Decimal(0),
+}
+#: Of that many strongest (the selector's longest list), ``momentum_flag`` puts
+#: first the stocks with a news story since the last close, then those that have
+#: traded the largest share of their free float; a stock whose float is not
+#: stored comes after those whose is.
+_STRONGEST = 15
+
+#: Asked for some symbols, answers ``{symbol: headline}`` for those with fresh news.
+News = Callable[[tuple[str, ...]], dict[str, str]]
 
 
 class DayRunRefusedError(ValueError):
@@ -69,8 +102,12 @@ def run_day(
     target_pct: float | None = None,
     tick_exits: bool = False,
     until: str | None = None,
+    strategy: str = "halftrend",
 ) -> dict[str, Any]:
     """Pick and trade one stored day.
+
+    ``strategy`` is a key of :data:`STRATEGIES`. ``sweep_poc`` sets its own stop and
+    target, so it ignores ``stop_pct``, ``target_pct`` and ``flip``.
 
     ``stop_pct`` and ``target_pct`` (percent, both or neither) protect every
     entry. ``tick_exits`` checks them on each bar's modelled ticks, not once a bar.
@@ -89,7 +126,7 @@ def run_day(
     if day not in days:
         raise DayRunRefusedError(f"the lake has no bars for {day}")
 
-    by_symbol, symbols = select_picks(root, day, scan_time, top_k)
+    by_symbol, symbols, notes = select_picks(root, day, scan_time, top_k, strategy)
     bars = load_bars(symbols, warmup_start(days, day), day, until)
     records = (
         _run(
@@ -104,13 +141,14 @@ def run_day(
             flip=flip,
             stop_pct=stop_pct,
             target_pct=target_pct,
+            strategy=strategy,
         )
         if symbols
         else []
     )
     return summarise(
         day, by_symbol, symbols, bars, records, top_k=top_k, scan_time=scan_time,
-        entry_start=first_entry, capital=capital, slippage_bps=slippage_bps,
+        entry_start=first_entry, capital=capital, slippage_bps=slippage_bps, notes=notes,
     )
 
 
@@ -129,16 +167,58 @@ def warmup_start(days: list[date], day: date) -> date:
 
 
 def select_picks(
-    root: Path, day: date, scan_time: str, top_k: int
-) -> tuple[dict[str, IntradayCandidate], tuple[str, ...]]:
-    """Every candidate of *day* by symbol, and the picked symbols in rank order."""
-    spec = SelectorSpec(
-        scan_time=scan_time, rank_by="abs_morn_x_or", top_k=top_k, direction="both",
-        min_price=Decimal(0), above_sma_days=None, rel_vol_min=None,
-    )
+    root: Path,
+    day: date,
+    scan_time: str,
+    top_k: int,
+    strategy: str = "halftrend",
+    news: News | None = None,
+) -> tuple[dict[str, IntradayCandidate], tuple[str, ...], dict[str, dict[str, Any]]]:
+    """Every candidate of *day* by symbol, the picked symbols in rank order, and
+    per pick what ``momentum_flag`` ranked it on (see :data:`_STRONGEST`).
+
+    The float is the latest one stored, also for a past *day*. *news* is only
+    known for today, so a stored day is ranked without it.
+    """
+    momentum = strategy == "momentum_flag"
+    rule = _MOMENTUM_PICKS if momentum else _PICKS
+    spec = SelectorSpec(scan_time=scan_time, top_k=_STRONGEST if momentum else top_k, **rule)
     candidates = load_intraday_candidates(root, spec, day, day).get(day, [])
+    by_symbol = {c.symbol: c for c in candidates}
     picks = rank_intraday_candidates(candidates, spec, day=day).picks
-    return {c.symbol: c for c in candidates}, picks
+    if not momentum or not picks:
+        return by_symbol, picks, {}
+    floats = FundamentalsStore(root / "fundamentals").read_many([f"NSE:{s}" for s in picks])
+    traded = {
+        s: float(by_symbol[s].scan_volume) / known.float_shares * 100
+        for s in picks
+        if (known := floats.get(f"NSE:{s}")) is not None and known.float_shares
+    }
+    fresh = news(picks) if news is not None else {}
+    # The sort is stable: stocks that tie keep the selector's order.
+    order = sorted(picks, key=lambda s: (s not in fresh, -traded.get(s, -1.0)))[:top_k]
+    notes = {s: {"float_traded_pct": traded.get(s), "news": fresh.get(s)} for s in order}
+    return by_symbol, tuple(order), notes
+
+
+def fresh_headlines(items: list[dict[str, Any]], since: datetime) -> dict[str, str]:
+    """The newest headline published after *since* for each symbol the news service tags.
+
+    *items* are ``NewsService.news`` items; their time is epoch seconds or milliseconds.
+    """
+    fresh: dict[str, tuple[float, str]] = {}
+    for item in items:
+        stamp = item.get("published_time")
+        if not isinstance(stamp, (int, float)) or not item.get("heading"):
+            continue
+        seconds = stamp / 1000 if stamp > 1e11 else stamp
+        if seconds <= since.timestamp():
+            continue
+        for instrument in item.get("instruments", ()):
+            symbol = str(instrument).rpartition(":")[2]
+            if seconds > fresh.get(symbol, (0.0, ""))[0]:
+                fresh[symbol] = (seconds, str(item["heading"]))
+    return {symbol: heading for symbol, (_, heading) in fresh.items()}
 
 
 def summarise(
@@ -154,6 +234,7 @@ def summarise(
     capital: int,
     slippage_bps: float,
     day_over: bool = True,
+    notes: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The result of a day from the *records* a pipeline kept and the *bars* it saw.
 
@@ -181,6 +262,8 @@ def summarise(
             "or_width_pct": float(c.or_width_pct),
             "gap_pct": float(c.gap_pct),
             "scan_price": float(c.scan_px),
+            "float_traded_pct": (notes or {}).get(symbol, {}).get("float_traded_pct"),
+            "news": (notes or {}).get(symbol, {}).get("news"),
             "fills": fills,
             "rejected": [
                 {k: r[k] for k in ("time", "side", "qty", "reason")} for r in mine if r["rejected"]
@@ -266,12 +349,21 @@ def in_order(bars: dict[str, list[Any]]) -> list[Any]:
 
 
 def build_day_pipeline(
-    symbols: tuple[str, ...], capital: int, slippage_bps: float, tick_exits: bool, **params: Any
+    symbols: tuple[str, ...],
+    capital: int,
+    slippage_bps: float,
+    tick_exits: bool,
+    *,
+    strategy: str = "halftrend",
+    **params: Any,
 ) -> Pipeline:
     """One pipeline with its own bus, cash and simulated fills, and a strategy per symbol."""
+    if strategy not in STRATEGIES:
+        raise DayRunRefusedError(f"unknown strategy {strategy!r}; choose from {sorted(STRATEGIES)}")
+    strategy_id, build = STRATEGIES[strategy]
     strategies = [
-        HalfTrendMomentumStrategy(
-            f"halftrend_momentum:{symbol}",
+        build(
+            f"{strategy_id}:{symbol}",
             Equity.of("NSE", symbol),
             **params,
         )
@@ -290,7 +382,7 @@ def build_day_pipeline(
             universe=tuple(sorted(str(s.instrument.instrument_id) for s in strategies)),
             screen=None,
             scan=None,
-            strategy=StrategySpec(id="halftrend_momentum"),
+            strategy=StrategySpec(id=strategy_id),
             risk=limits,
             sizing={},
             fill_model="simulated",

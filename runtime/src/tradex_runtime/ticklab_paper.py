@@ -41,6 +41,7 @@ from tradex_reactive.bus import ReactiveBus
 from tradex_runtime.ticklab_day import (
     build_day_pipeline,
     first_entry_time,
+    fresh_headlines,
     in_order,
     load_bars,
     select_picks,
@@ -93,6 +94,8 @@ class TickLabPaperSession:
         now: the clock; naive values are IST.
         poll_seconds: how often the session's thread runs :meth:`poll`; ``None``
             starts no thread and leaves the calls to the caller.
+        news: ``NewsService.news``; without it, or when it fails, the momentum
+            picks are ranked without news.
     """
 
     def __init__(
@@ -102,7 +105,9 @@ class TickLabPaperSession:
         *,
         now: Callable[[], datetime] | None = None,
         poll_seconds: float | None = 1.0,
+        news: Callable[[list[str]], dict[str, Any]] | None = None,
     ) -> None:
+        self._news = news
         self._served_bus = bus
         self._registry = registry
         self._clock = now or (lambda: datetime.now(IST))
@@ -132,6 +137,7 @@ class TickLabPaperSession:
         self._subscription: Any = None
         self._subscribed: tuple[Any, ...] = ()
         self._candidates: dict[str, Any] = {}
+        self._notes: dict[str, dict[str, Any]] = {}
         self._symbols: tuple[str, ...] | None = None
         self._bars: dict[str, list[Any]] = {}
         self._warm_through: datetime | None = None
@@ -154,6 +160,7 @@ class TickLabPaperSession:
         tick_exits: bool = False,
         max_trades: int | None = None,
         entry_start: str | None = None,
+        strategy: str = "halftrend",
     ) -> None:
         """Start today's session; the parameters are :func:`run_day`'s.
 
@@ -162,7 +169,7 @@ class TickLabPaperSession:
         params = {
             "top_k": top_k, "capital": capital, "slippage_bps": slippage_bps, "flip": flip,
             "stop_pct": stop_pct, "target_pct": target_pct, "tick_exits": tick_exits,
-            "max_trades": max_trades, "entry_start": entry_start,
+            "max_trades": max_trades, "entry_start": entry_start, "strategy": strategy,
         }
         first_entry_time(entry_start, SCAN_TIME)
         with self._control, self._lock:
@@ -270,8 +277,9 @@ class TickLabPaperSession:
                 self._retry_at = now + _SCAN_RETRY
                 self._say("waiting_for_bars", f"Waiting for the lake: {have}.")
             return
-        candidates, symbols = self._read(
-            select_picks, root, self._day, SCAN_TIME, self._params["top_k"]
+        candidates, symbols, notes = self._read(
+            select_picks, root, self._day, SCAN_TIME, self._params["top_k"],
+            self._params["strategy"], self._fresh_news,
         )
         if not symbols:
             with self._lock:
@@ -298,13 +306,27 @@ class TickLabPaperSession:
         through = self._now().replace(second=0, microsecond=0)
         with self._lock:
             self._subscribed = instruments  # a stop() meanwhile may have cleared it
-            self._candidates, self._symbols = candidates, symbols
+            self._candidates, self._symbols, self._notes = candidates, symbols, notes
             self._warm_through = through
             self._retry_at = through + _MINUTE
         self._say(
             "waiting_for_bars",
             f"Picked {', '.join(symbols)}. Waiting for their stored {through:%H:%M} bars.",
         )
+
+    def _fresh_news(self, symbols: tuple[str, ...]) -> dict[str, str]:
+        """Headlines since the last close. News only orders the picks, so a failure costs none."""
+        if self._news is None:
+            return {}
+        last = self._now().date() - timedelta(days=1)
+        while not is_trading_day(last):
+            last -= timedelta(days=1)
+        try:
+            items = self._news([f"NSE:{s}" for s in symbols])["items"]
+        except Exception:
+            log.warning("ticklab paper: no news, the picks are ranked without it", exc_info=True)
+            return {}
+        return fresh_headlines(items, datetime.combine(last, MARKET_CLOSE, tzinfo=IST))
 
     def _warm_up(self) -> None:
         now, through, symbols = self._now(), self._warm_through, self._symbols
@@ -331,6 +353,7 @@ class TickLabPaperSession:
             flip=p["flip"],
             stop_pct=p["stop_pct"],
             target_pct=p["target_pct"],
+            strategy=p["strategy"],
         )
         for bar in in_order(bars):
             pipeline.step(bar, warmup=True)
@@ -491,6 +514,7 @@ class TickLabPaperSession:
             capital=p["capital"],
             slippage_bps=p["slippage_bps"],
             day_over=self._status == "finished",
+            notes=self._notes,
         )
 
 
