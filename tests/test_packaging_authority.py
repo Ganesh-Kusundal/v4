@@ -40,7 +40,9 @@ def test_nothing_imports_tradex_shared() -> None:
     else left on disk.
     """
     offenders: list[str] = []
-    for path in _tracked_python_files(_ROOT):
+    scanned = _tracked_python_files(_ROOT)
+    assert _SELF in [p.resolve() for p in scanned], "the scan found no source files"
+    for path in scanned:
         if {"__pycache__", ".venv", ".worktrees", ".git"} & set(path.parts):
             continue
         if path.resolve() == _SELF:

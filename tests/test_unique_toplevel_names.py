@@ -38,7 +38,9 @@ _ALLOWED = {
     "market_history", "get_portfolio", "compute_indicator",
     "run_intraday_screener",  # agent/MCP tool vs lake service: same verb, different layers
     "run_breadth",  # agent/MCP tool vs lake service: same verb, different layers
-    "halftrend",  # strategy-local copy of the analytics study; merge tracked in the audit backlog
+    # Strategy-local copy of the analytics study; the merge is listed under Backlog in
+    # docs/superpowers/plans/2026-12-30-gates-green-and-audit-fixes.md
+    "halftrend",
 }
 
 

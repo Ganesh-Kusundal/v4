@@ -82,7 +82,7 @@ def _parse_levels(data: bytes, total_slots: int) -> list[tuple[Price, Quantity]]
         price = struct.unpack_from("<d", data, offset)[0]
         quantity = struct.unpack_from("<I", data, offset + 8)[0]
         # Skip, not fail: one bad price must not drop the whole frame.
-        if quantity > 0 and math.isfinite(price) and price > 0:
+        if quantity > 0 and math.isfinite(price) and round(price, 2) > 0:
             levels.append((
                 Price(value=Decimal(str(round(price, 2)))),
                 Quantity(value=Decimal(str(quantity))),

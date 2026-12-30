@@ -69,7 +69,7 @@ def _chunk(levels: list[tuple[float, int]]) -> bytes:
     return bytes(HEADER_SIZE) + b"".join(struct.pack("<dII", p, q, 1) for p, q in levels)
 
 
-@pytest.mark.parametrize("bad", [-1.0, 0.0, math.nan, math.inf])
+@pytest.mark.parametrize("bad", [-1.0, 0.0, 0.004, math.nan, math.inf])
 def test_a_level_with_an_invalid_price_is_skipped(bad: float) -> None:
     levels = _parse_levels(_chunk([(100.5, 75), (bad, 75), (100.4, 50)]), 3)
     assert [(p.value, q.value) for p, q in levels] == [
