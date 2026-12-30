@@ -34,6 +34,7 @@ instead of inheriting the host's wall clock.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
@@ -138,6 +139,24 @@ class _PaperCache(TradingCacheProtocol):
 
 
 _PAPER_STARTING_CASH = DEFAULT_INITIAL_CAPITAL
+
+
+def _starting_cash() -> Decimal:
+    """The opening balance: ``TRADEX_PAPER_STARTING_CASH`` rupees, else the default.
+
+    A bad amount is refused: silently trading the default would size every
+    order against a balance the operator did not ask for.
+    """
+    raw = os.environ.get("TRADEX_PAPER_STARTING_CASH", "").strip()
+    if not raw:
+        return _PAPER_STARTING_CASH
+    try:
+        cash = Decimal(raw)
+    except ArithmeticError:
+        cash = Decimal(0)
+    if not cash.is_finite() or cash <= 0:
+        raise ValueError(f"TRADEX_PAPER_STARTING_CASH must be a positive amount, got {raw!r}")
+    return cash
 _CURRENCY = "INR"
 _DEPTH_SIZE = Quantity(value=Decimal(100))
 _DEFAULT_LTP = Price(value=Decimal("100"))
@@ -262,7 +281,7 @@ class PaperBroker(BaseBroker):
             holidays=set(NSE_HOLIDAYS)
         )
         self._clock = clock if clock is not None else _DEFAULT_CLOCK
-        self._cash = starting_cash if starting_cash is not None else _PAPER_STARTING_CASH
+        self._cash = starting_cash if starting_cash is not None else _starting_cash()
         self._quotes: dict[str, Quote] = {}
         self._depths: dict[str, Depth] = {}
         self._instruments: dict[str, Instrument] = {}
