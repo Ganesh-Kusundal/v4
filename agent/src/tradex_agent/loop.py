@@ -21,7 +21,8 @@ import json
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
-from zoneinfo import ZoneInfo
+
+from tradex_domain.timezones import IST_ZONE
 
 from tradex_agent.events import (
     Event,
@@ -209,7 +210,7 @@ def run_turn(
     store.title_if_empty(session_id, " ".join(user_text.split())[:MAX_TITLE_CHARS])
 
     # The model has no clock: without this "yesterday" cannot be resolved to a date.
-    today = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%A %Y-%m-%d")
+    today = datetime.now(IST_ZONE).strftime("%A %Y-%m-%d")
     history: list[ChatMessage] = [
         ChatMessage(
             role="system",

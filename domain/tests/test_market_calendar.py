@@ -87,3 +87,11 @@ def test_is_market_open_takes_an_explicit_instant() -> None:
     # 04:30 UTC == 10:00 IST: open. Judged on UTC wall time (04:30) it would not be.
     assert cal.is_market_open(datetime(2026, 8, 6, 4, 30, tzinfo=UTC).astimezone(IST)) is True
     assert cal.is_market_open(datetime(2026, 8, 6, 16, 0, tzinfo=IST)) is False
+
+
+def test_is_session_includes_both_edges() -> None:
+    from tradex_domain.market_calendar import is_session
+    assert is_session(datetime(2026, 8, 6, 9, 15)) is True
+    assert is_session(datetime(2026, 8, 6, 15, 30)) is True
+    assert is_session(datetime(2026, 8, 6, 9, 14)) is False
+    assert is_session(datetime(2026, 8, 6, 15, 31)) is False

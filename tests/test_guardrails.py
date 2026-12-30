@@ -505,3 +505,21 @@ def test_dict_route_body_guard_sees_the_order_mutations() -> None:
 # ``test_gateway_in_coverage_list`` was deleted at wave 4c with the gateway
 # package: there is no ``tradex_gateway`` left for the coverage ratchet to
 # keep in the quality-gate workflow.
+
+
+def test_session_and_ist_literals_have_one_home() -> None:
+    """Session bounds live only in market_calendar.py; IST only in timezones.py."""
+    calendar = "domain/src/tradex_domain/market_calendar.py"
+    cases = [
+        (re.compile(r"\btime\(\s*9\s*,\s*15\s*\)"), calendar),
+        (re.compile(r"\btime\(\s*15\s*,\s*30\s*\)"), calendar),
+        (re.compile(r"timedelta\(\s*hours=5\s*,\s*minutes=30\s*\)"), calendar),
+    ]
+    for pattern, home in cases:
+        bad = [h for h in _scan_hits(pattern) if not h.startswith(home)]
+        assert not bad, f"{pattern.pattern} declared outside {home}:\n" + "\n".join(bad)
+        assert _scan_hits(pattern), f"scan found no {pattern.pattern} — the scan is blind"
+    # ZoneInfo with the IANA name must not be re-derived; no copy should exist at all.
+    zone = re.compile(r'ZoneInfo\(\s*["\']Asia/Kolkata["\']\s*\)')
+    bad = _scan_hits(zone)
+    assert not bad, "ZoneInfo(\"Asia/Kolkata\") re-derived; use IST_ZONE:\n" + "\n".join(bad)

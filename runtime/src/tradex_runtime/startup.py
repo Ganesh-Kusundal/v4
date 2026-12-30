@@ -1634,17 +1634,16 @@ def _boot_tail(
     _day_open_blockers: list[str] = []
     day_machine: Any = None
     if event_store is not None:
-        from zoneinfo import ZoneInfo
-
         from tradex_application.pipeline import CallableClock
         from tradex_domain.enums import DayState as _DayState
+        from tradex_domain.timezones import IST_ZONE
 
         from tradex_runtime.day import TradingDayMachine
 
         _machine_clock = clock if hasattr(clock, "now") else CallableClock(clock)
         _now = _machine_clock.now()
         _session_date = (
-            _now.astimezone(ZoneInfo("Asia/Kolkata")).date()
+            _now.astimezone(IST_ZONE).date()
             if _now.tzinfo is not None
             else _now.date()
         )

@@ -22,7 +22,7 @@ from collections import deque
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
-from datetime import datetime, time
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Final, Literal, Protocol
 
@@ -41,7 +41,7 @@ from tradex_domain.events import (
 from tradex_domain.execution import Fill
 from tradex_domain.instruments import Equity
 from tradex_domain.market import OHLC, Candle, Depth, Quote
-from tradex_domain.market_calendar import to_ist_naive
+from tradex_domain.market_calendar import MARKET_CLOSE, MARKET_OPEN, to_ist_naive
 from tradex_domain.plan import PlanSpec
 from tradex_domain.risk_budget import RiskLimits, is_unbounded
 from tradex_domain.strategy import Signal
@@ -65,8 +65,6 @@ from tradex_strategy.core.scanner import ScannerEngine
 from tradex_strategy.core.sizing import DEFAULT_MAX_ORDER_VALUE, PositionSizer, account_sizer
 
 log = logging.getLogger(__name__)
-# NSE cash session, IST. Ticks outside it are ignored by the tick path.
-_SESSION_OPEN, _SESSION_CLOSE = time(9, 15), time(15, 30)
 
 
 class CashSource(Protocol):
@@ -471,7 +469,7 @@ class Pipeline:
         """Fill waiting entries, then check stops and targets, at one tick."""
         inst = quote.instrument.instrument_id
         at = to_ist_naive(stamp)
-        if not _SESSION_OPEN <= at.time() <= _SESSION_CLOSE:
+        if not MARKET_OPEN <= at.time() <= MARKET_CLOSE:
             return  # a pre-open or post-close print must not fill or stop anything
         previous = self._last_tick_at.get(inst)
         if previous is not None and at < previous:

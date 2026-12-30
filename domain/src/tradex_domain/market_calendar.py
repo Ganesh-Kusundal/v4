@@ -19,7 +19,7 @@ MARKET_CLOSE: time = time(15, 30)
 # Canonical Indian market timezone (moved here from ``tradex_domain.constants``
 # so the calendar owns the one copy its session bounds are read in).
 #
-# A fixed +05:30 offset, deliberately not ``ZoneInfo("Asia/Kolkata")``. The two
+# A fixed +05:30 offset, deliberately not a named ``ZoneInfo`` zone. The two
 # agree on every instant after 1945 (India has observed no DST since), but a
 # ``ZoneInfo`` answers ``utcoffset(None)`` with ``None`` because its offset is
 # date-dependent, and callers that ask the zone for its offset without a

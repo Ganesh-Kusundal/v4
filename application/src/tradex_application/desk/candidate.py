@@ -19,11 +19,12 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
 from tradex_domain.enums import PositionSide
 from tradex_domain.risk_budget import RiskLimits
+from tradex_domain.timezones import IST_ZONE
 
 from tradex_application.desk._num import round_to_tick, to_fixed
 from tradex_application.desk.indicators import (
@@ -37,8 +38,6 @@ from tradex_application.desk.indicators import (
 )
 from tradex_application.desk.sizing import PositionPlan, plan_position
 from tradex_application.desk.types import Candidate, MarketEvidence
-
-IST = timezone(timedelta(hours=5, minutes=30))
 
 # Thresholds (each pinned on both sides by test_desk_candidate.py).
 VWAP_DIST_PCT = 0.08
@@ -79,7 +78,7 @@ def bar_session_day(t: str | float | int | None) -> str | None:
     if not math.isfinite(t) or t <= 0:
         return None
     ms = t if t > 1e11 else t * 1000
-    return datetime.fromtimestamp(ms / 1000, tz=UTC).astimezone(IST).date().isoformat()
+    return datetime.fromtimestamp(ms / 1000, tz=UTC).astimezone(IST_ZONE).date().isoformat()
 
 
 def is_weekend_date_iso(iso_date: str) -> bool:
@@ -654,7 +653,7 @@ def assemble_candidate(inputs: CandidateInputs, limits: RiskLimits) -> Assembled
                 item.published_time if item.published_time > 1e11 else item.published_time * 1000
             )
         pub_iso = (
-            datetime.fromtimestamp(pub_ms / 1000, tz=UTC).astimezone(IST).date().isoformat()
+            datetime.fromtimestamp(pub_ms / 1000, tz=UTC).astimezone(IST_ZONE).date().isoformat()
             if pub_ms > 0
             else ""
         )

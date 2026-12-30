@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from tradex_analytics import ValidationReportError, round_trips_from_fills
+from tradex_domain.timezones import IST_ZONE
 from tradex_domain.utils import q2
 from tradex_domain.value_objects import Money
 from tradex_execution.fees import FeeCalculator
@@ -845,9 +846,7 @@ def _api(method: str, path: str, *, body: Any = None) -> Any:
 
 def _ist_epoch(day: str, *, end_of_day: bool = False) -> int:
     """A YYYY-MM-DD IST day as the chart routes' epoch seconds."""
-    from zoneinfo import ZoneInfo
-
-    stamp = datetime.fromisoformat(str(day).strip()[:10]).replace(tzinfo=ZoneInfo("Asia/Kolkata"))
+    stamp = datetime.fromisoformat(str(day).strip()[:10]).replace(tzinfo=IST_ZONE)
     return int((stamp + timedelta(days=1 if end_of_day else 0)).timestamp())
 
 
@@ -857,10 +856,8 @@ def _ist_text(epoch: Any) -> Any:
     Measured, not assumed: the last 5m bar of a session comes back as 09:40 UTC,
     which is 15:10 IST, so the routes send real epochs.
     """
-    from zoneinfo import ZoneInfo
-
     try:
-        stamp = datetime.fromtimestamp(int(epoch), ZoneInfo("Asia/Kolkata"))
+        stamp = datetime.fromtimestamp(int(epoch), IST_ZONE)
     except (TypeError, ValueError, OverflowError):
         return epoch
     return stamp.replace(tzinfo=None).isoformat()

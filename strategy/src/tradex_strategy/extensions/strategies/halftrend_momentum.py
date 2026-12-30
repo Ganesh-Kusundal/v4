@@ -34,7 +34,7 @@ from typing import Any
 from tradex_domain import OrderSide, Signal, Timeframe
 from tradex_domain.enums import ExchangeId
 from tradex_domain.instruments import Equity
-from tradex_domain.market_calendar import to_ist_naive
+from tradex_domain.market_calendar import MARKET_OPEN, to_ist_naive
 from tradex_domain.ohlcv import aggregate_candles
 from tradex_domain.strategy import StrategyContext, StrategySpec
 from tradex_domain.value_objects import Quantity
@@ -44,7 +44,6 @@ from tradex_strategy.core.signal_builder import build_signal, register_strategy
 
 _BUY, _SELL = OrderSide.BUY, OrderSide.SELL
 _BUCKET_MINUTES = 5
-_SESSION_START = time(9, 15)
 _LAST_MINUTE = time(15, 29)
 _ENTRY_END = time(14, 0)
 _TIME_EXIT = time(15, 10)  # the 15:10 bar closes at 15:14, so the exit fills at the 15:15 open
@@ -177,7 +176,7 @@ class HalfTrendMomentumStrategy:
         if candle.timeframe is not Timeframe.M1:
             raise ValueError("halftrend_momentum needs 1-minute bars")
         stamp = to_ist_naive(candle.timestamp)
-        if not _SESSION_START <= stamp.time() <= _LAST_MINUTE:
+        if not MARKET_OPEN <= stamp.time() <= _LAST_MINUTE:
             return None
         signal = self._reverse(context, candle)
         slot = _slot(stamp)
