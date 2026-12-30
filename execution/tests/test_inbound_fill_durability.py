@@ -11,18 +11,21 @@ Two ordering defects this pins:
 
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal
 from unittest.mock import MagicMock
 
-from tradex_domain.enums import OrderSide
+from tradex_domain.enums import OrderSide, OrderStatus, OrderType, TimeInForce
 from tradex_domain.events import OrderFilled
-from tradex_domain.execution import Fill
+from tradex_domain.execution import Fill, OrderRequest
 from tradex_domain.instruments import Equity
+from tradex_domain.order_factory import create_order
 from tradex_domain.value_objects import OrderId, Price, Quantity
 from tradex_execution.engine import ExecutionEngine
 from tradex_execution.fees import FeeCalculator
 from tradex_execution.fill_sources import SimulatedFillSource
 from tradex_execution.recovery import InMemoryEventStore
+from tradex_execution.risk import RiskManager
 from tradex_execution.trading_cache import TradingCache
 
 INSTRUMENT = Equity.of("NSE", "RELIANCE")
@@ -129,3 +132,60 @@ def test_a_fill_without_a_recorded_fee_still_computes_one() -> None:
     assert engine.cash_snapshot().total_fees > Decimal("0"), (
         "a live fill with no recorded fee must still be charged"
     )
+
+
+def _held_long_with_a_working_close(store=None):
+    """Long 10, and a venue-working SELL 10 for all of it."""
+    engine = _engine(store or InMemoryEventStore())
+    engine._apply_fill(OrderFilled(fill=_fill("buy")))  # noqa: SLF001
+    close = OrderRequest(
+        instrument=INSTRUMENT, side=OrderSide.SELL, order_type=OrderType.MARKET,
+        quantity=Quantity(value=Decimal("10")), price=Price(value=Decimal("100")),
+        time_in_force=TimeInForce.DAY,
+    )
+    engine.cache.update_order(create_order(close, "c1", status=OrderStatus.ACK))
+    risk = RiskManager(positions_provider=engine.cache.all_positions)
+    risk.set_orders_provider(engine.cache.all_orders)
+    fill = replace(_fill("sell"), order_id=OrderId("c1"), side=OrderSide.SELL)
+    return engine, risk, close, fill
+
+
+def test_a_second_close_is_never_proven_around_the_booking_of_the_first() -> None:
+    """The order may not read FILLED while its shares still read as held."""
+    engine, risk, close, fill = _held_long_with_a_working_close()
+    proofs = []
+    for name in ("update_position", "update_order"):
+        write = getattr(engine.cache, name)
+
+        def spied(value, write=write):
+            proofs.append(risk._is_proven_reduction(close))  # noqa: SLF001
+            write(value)
+            proofs.append(risk._is_proven_reduction(close))  # noqa: SLF001
+
+        setattr(engine.cache, name, spied)
+
+    engine._apply_fill(OrderFilled(fill=fill))  # noqa: SLF001
+
+    assert len(proofs) >= 4 and not any(proofs)
+    assert engine.cache.get_order("c1").status is OrderStatus.FILLED
+    assert engine.cache.get_position(INSTRUMENT).quantity.value == 0
+
+
+def test_a_fill_that_is_not_durable_or_is_a_duplicate_books_nothing() -> None:
+    store = InMemoryEventStore()
+    engine, _, _, fill = _held_long_with_a_working_close(store)
+    append = store.append
+
+    def full(event):
+        raise RuntimeError("disk full")
+
+    before = engine.cash_snapshot()
+    store.append = full  # type: ignore[method-assign]
+    engine._apply_fill(OrderFilled(fill=fill))  # noqa: SLF001
+    store.append = append  # type: ignore[method-assign]
+    engine._record_applied_fill = lambda _fill: True  # type: ignore[method-assign]
+    engine._apply_fill(OrderFilled(fill=fill))  # noqa: SLF001
+
+    assert engine.cache.get_position(INSTRUMENT).quantity.value == 10
+    assert engine.cache.get_order("c1").status is OrderStatus.ACK
+    assert engine.cash_snapshot() == before

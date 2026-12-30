@@ -2013,6 +2013,21 @@ class ExecutionEngine:
                     # durable dedup says duplicate, so the fill must NOT book twice.
                     outcome = "duplicate"
                 else:
+                    if not owns_projection:
+                        # Position, notional and fee as ONE operation under the
+                        # ledger lock that proved affordability above (AC-21), and
+                        # BEFORE the order is marked: a filled order whose position
+                        # is not booked yet would let the risk check prove a second
+                        # close of the same shares. Lock order: ledger -> order ->
+                        # position; no position-lock holder takes an order lock.
+                        if _unaffordable:
+                            self._apply_fill_effect(
+                                fill, charged_fee, skip_proof=True, allow_overdraft=True,
+                            )
+                        else:
+                            self._apply_fill_effect(fill, charged_fee)
+                        if fee_accrued_after is not None:
+                            self._fee_processor.commit_fee(fill, fee_accrued_after)
                     latest = self._cache.get_order(fill.order_id.value)
                     if latest is None:
                         # Unknown order — a minimal FILLED so reconciliation sees
@@ -2057,18 +2072,6 @@ class ExecutionEngine:
                     fill.order_id,
                 )
                 return
-            if not owns_projection:
-                # Position, notional and fee as ONE operation under the ledger lock
-                # that proved affordability above (AC-21). Outside the order lock so
-                # a slow position write never blocks a cancel's order commit.
-                if _unaffordable:
-                    self._apply_fill_effect(
-                        fill, charged_fee, skip_proof=True, allow_overdraft=True,
-                    )
-                else:
-                    self._apply_fill_effect(fill, charged_fee)
-                if fee_accrued_after is not None:
-                    self._fee_processor.commit_fee(fill, fee_accrued_after)
         log.info(
             "Inbound fill applied: %s qty=%s price=%s (engine fill bridge)",
             fill.order_id, fill.quantity, fill.price,
