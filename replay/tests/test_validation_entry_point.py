@@ -10,10 +10,27 @@ from __future__ import annotations
 
 import ast
 import io
+import subprocess
 import tokenize
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[2]
+
+
+def _tracked_python_files(root: Path) -> list[Path]:
+    """Git-tracked ``*.py`` under *root*; every ``*.py`` on disk without git."""
+    if (root / ".git").exists():
+        try:
+            listed = subprocess.run(
+                ["git", "ls-files", "-z", "*.py"],
+                cwd=root, capture_output=True, text=True, check=True,
+            ).stdout
+        except (OSError, subprocess.CalledProcessError):
+            pass
+        else:
+            # A tracked file deleted in the working tree is still listed.
+            return [root / name for name in listed.split("\0") if (root / name).is_file()]
+    return sorted(root.rglob("*.py"))
 
 
 def _imported_modules(source: str) -> set[str]:
@@ -83,7 +100,7 @@ def _constructs_a_report(source: str) -> bool:
 def test_reports_are_constructed_only_for_rehydration():
     """Only stored-metric reconstruction may construct a report."""
     writers: list[str] = []
-    for path in sorted(_ROOT.rglob("*.py")):
+    for path in _tracked_python_files(_ROOT):
         parts = path.parts
         if any(
             p in {"node_modules", "__pycache__", ".git", "openalgo-charts", ".worktrees"}
