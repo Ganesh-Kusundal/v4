@@ -811,7 +811,9 @@ def run_intraday_screener(**params: Any) -> dict[str, Any]:
     Arguments arrive as the route's own request body does, so the tool and the
     route cannot diverge on a filter default.
     """
-    return dict(_lake()._run_run_intraday_screener(dict(params)))
+    from tradex_interfaces.lake import intraday
+
+    return dict(intraday.run_intraday_screener_run(dict(params)))
 
 
 def backtest_intraday_screener(**params: Any) -> dict[str, Any]:

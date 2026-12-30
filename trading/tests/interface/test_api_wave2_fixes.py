@@ -12,6 +12,10 @@ import pytest
 fastapi = pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient  # noqa: E402
 from tradex_interfaces.fastapi_app import create_app  # noqa: E402
+from tradex_interfaces.lake.intraday import (  # noqa: E402
+    build_intraday_screener_ctes,
+    run_intraday_screener_run,
+)
 from tradex_interfaces.routes import lake_query  # noqa: E402
 from tradex_interfaces.routes.lake_simulator import _align_equity_curves  # noqa: E402
 
@@ -48,7 +52,7 @@ def test_entry_on_the_scan_bar_is_look_ahead():
 
 
 @pytest.mark.parametrize(
-    "runner", [lake_query._run_backtest_intraday_screener, lake_query._run_run_intraday_screener]
+    "runner", [lake_query._run_backtest_intraday_screener, run_intraday_screener_run]
 )
 def test_unknown_rank_by_is_an_error_not_rel_vol(runner):
     out = runner({"rank_by": "bogus"})
@@ -58,7 +62,7 @@ def test_unknown_rank_by_is_an_error_not_rel_vol(runner):
 @pytest.mark.parametrize("rank_by", ["rel_vol", "pre_ret", "gap_pct"])
 @pytest.mark.parametrize("direction", ["long", "short"])
 def test_day_rank_ordering_ends_in_symbol(rank_by, direction):
-    sql = lake_query._build_intraday_screener_ctes(
+    sql = build_intraday_screener_ctes(
         scan_time="09:45", vol_lookback_days=5, above_sma_days=None,
         gap_min_pct=None, gap_max_pct=None, pre_ret_min_pct=None,
         pre_ret_max_pct=None, rel_vol_min=None, close_pos_min=None,

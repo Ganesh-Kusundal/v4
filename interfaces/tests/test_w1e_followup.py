@@ -611,7 +611,7 @@ def test_sql_and_engine_screeners_agree(tmp_path, monkeypatch):
     gives it the top score. (Pins today's ScannerEngine sort,
     scanner.py:754; W2C T4 re-runs this in wave 2b if the tie-break moves.)
     """
-    from tradex_interfaces.routes.lake_query import _run_intraday_screener
+    from tradex_interfaces.lake.intraday import run_intraday_screener
 
     tied = [100.0] * 19 + [110.0]
     strong = [100.0] * 19 + [130.0]
@@ -620,7 +620,7 @@ def test_sql_and_engine_screeners_agree(tmp_path, monkeypatch):
     )
     monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(root))
 
-    body = _run_intraday_screener(limit=10, min_price=5, min_avg_volume=1)
+    body = run_intraday_screener(limit=10, min_price=5, min_avg_volume=1)
     assert body["ok"] is True, body
     symbols = [r["symbol"] for r in body["rows"]]
     # Engine rule applied to the known fixture scores (CCC > AAA == BBB):
@@ -676,10 +676,10 @@ _MORNING, _LATE = (9, 45), (10, 0)
 
 
 def _screen(tmp_path, monkeypatch, series, **kwargs) -> dict:
-    from tradex_interfaces.routes.lake_query import _run_intraday_screener
+    from tradex_interfaces.lake.intraday import run_intraday_screener
 
     monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(_seed_minute_lake(tmp_path, series)))
-    body = _run_intraday_screener(10, 5, 50_000, **kwargs)
+    body = run_intraday_screener(10, 5, 50_000, **kwargs)
     assert body["ok"] is True, body
     return body
 
@@ -735,11 +735,11 @@ def test_named_stocks_skip_the_list_filters(tmp_path, monkeypatch):
 
 
 def test_named_stocks_not_in_the_store_read_nothing(tmp_path, monkeypatch):
-    from tradex_interfaces.routes.lake_query import _run_intraday_screener
+    from tradex_interfaces.lake.intraday import run_intraday_screener
 
     root = _seed_minute_lake(tmp_path, {"AAA": [[(_LATE, 100_000)]] * 18})
     monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(root))
-    body = _run_intraday_screener(10, 5, 50_000, symbols=["NOSUCH"])
+    body = run_intraday_screener(10, 5, 50_000, symbols=["NOSUCH"])
     assert body["error"] == "no_matching_existing_symbols" and body["rows"] == []
 
 
@@ -767,7 +767,7 @@ def test_pace_leaves_out_sessions_with_nothing_up_to_the_cutoff(tmp_path, monkey
 
 
 def test_order_by_pace_keeps_stale_stocks_behind_the_newest_day(tmp_path, monkeypatch):
-    from tradex_interfaces.routes.lake_query import _run_intraday_screener
+    from tradex_interfaces.lake.intraday import run_intraday_screener
 
     usual = [[(_LATE, 100_000)]] * 17
     series = {
@@ -776,13 +776,13 @@ def test_order_by_pace_keeps_stale_stocks_behind_the_newest_day(tmp_path, monkey
         "FAST": usual + [[(_LATE, 100_000)], [(_LATE, 300_000)]],
     }
     monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(_seed_minute_lake(tmp_path, series)))
-    body = _run_intraday_screener(2, 5, 50_000, order_by="pace")
+    body = run_intraday_screener(2, 5, 50_000, order_by="pace")
     assert [r["symbol"] for r in body["rows"]] == ["FAST", "SLOW"]
 
 
 def test_52_week_range_leaves_out_bars_older_than_a_year(tmp_path, monkeypatch):
     import duckdb
-    from tradex_interfaces.routes.lake_query import _run_intraday_screener
+    from tradex_interfaces.lake.intraday import run_intraday_screener
 
     root = _seed_minute_lake(tmp_path, {"AAA": [[(_LATE, 100_000)]] * 18})
     old = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=380)  # 12.5 months
@@ -795,7 +795,7 @@ def test_52_week_range_leaves_out_bars_older_than_a_year(tmp_path, monkeypatch):
         f"TO '{folder / 'data.parquet'}' (FORMAT PARQUET)"
     )
     monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(root))
-    row = _rows(_run_intraday_screener(10, 5, 50_000))["AAA"]
+    row = _rows(run_intraday_screener(10, 5, 50_000))["AAA"]
     assert (row["high_52w"], row["low_52w"]) == (100.0, 100.0)
 
 
@@ -808,7 +808,9 @@ def test_intraday_screener_route_upper_cases_names(monkeypatch):
         seen.append(symbols)
         return {"ok": False, "error": "empty_datalake"}
 
-    monkeypatch.setattr(lake_query, "_run_intraday_screener", fake)
+    monkeypatch.setattr(
+        "tradex_interfaces.lake.intraday.run_intraday_screener", fake
+    )
     body = lake_query.LakeIntradayScreenerRequest(symbols=["m&m", "M&M", "aaa"])
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
     asyncio.run(lake_query.lake_intraday_screener(body, request))
@@ -854,10 +856,10 @@ def _lake_row(**kwargs) -> dict:
 
 
 def test_official_close_replaces_the_last_bar():
-    from tradex_interfaces.routes.lake_query import _with_official_change
+    from tradex_interfaces.lake.intraday import with_official_change
 
     lake_row = _lake_row()
-    [row] = _with_official_change([lake_row], {"NSE:AAA": {"prev_close": 1000.0}}, _TODAY)
+    [row] = with_official_change([lake_row], {"NSE:AAA": {"prev_close": 1000.0}}, _TODAY)
     assert row["prev_close"] == 1000
     assert row["day_change_pct"] == pytest.approx(-1.0)
     assert row["gap_pct"] == pytest.approx(0.5)
@@ -867,10 +869,10 @@ def test_official_close_replaces_the_last_bar():
 
 
 def test_a_row_from_an_earlier_day_keeps_its_own_change():
-    from tradex_interfaces.routes.lake_query import _with_official_change
+    from tradex_interfaces.lake.intraday import with_official_change
 
     old = _lake_row(last_date="2026-12-23")
-    [row] = _with_official_change([old], {"NSE:AAA": {"prev_close": 1000.0}}, _TODAY)
+    [row] = with_official_change([old], {"NSE:AAA": {"prev_close": 1000.0}}, _TODAY)
     assert row == {**old, "change_basis": "last_bar"}
 
 
@@ -878,9 +880,9 @@ def test_a_row_from_an_earlier_day_keeps_its_own_change():
     "quotes", [{}, {"NSE:AAA": {"prev_close": None}}, {"NSE:AAA": {"prev_close": 0.0}}]
 )
 def test_a_missing_or_zero_official_close_keeps_the_row(quotes):
-    from tradex_interfaces.routes.lake_query import _with_official_change
+    from tradex_interfaces.lake.intraday import with_official_change
 
-    [row] = _with_official_change([_lake_row()], quotes, _TODAY)
+    [row] = with_official_change([_lake_row()], quotes, _TODAY)
     assert row == _lake_row(change_basis="last_bar")
 
 
@@ -898,7 +900,10 @@ def _screener_post(monkeypatch, quotes) -> "object":
         "expected_last_closed_date": today, "has_gap": False,
         "rows": [_lake_row(last_date=today)],
     }
-    monkeypatch.setattr(lake_query, "_run_intraday_screener", lambda *a, **k: result)
+    monkeypatch.setattr(
+        "tradex_interfaces.lake.intraday.run_intraday_screener",
+        lambda *a, **k: result,
+    )
     lake_store.invalidate_lake_cache()
     app = create_app()
     app.state.quotes = SimpleNamespace(quotes=quotes)
@@ -951,7 +956,11 @@ def test_screener_answers_without_waiting_for_slow_quotes(monkeypatch):
         quote = {"prev_close": 1000.0, "ts": _epoch_ms(timedelta())}
         return {"quotes": {"NSE:AAA": quote}, "errors": {}}
 
-    monkeypatch.setattr(lake_query, "_OFFICIAL_CHANGE_TIMEOUT_S", 0.05, raising=False)
+    monkeypatch.setattr(
+        "tradex_interfaces.lake.intraday.OFFICIAL_CHANGE_TIMEOUT_S",
+        0.05,
+        raising=False,
+    )
     response = _screener_post(monkeypatch, quotes)
     assert response.status_code == 200
     [row] = response.json()["rows"]

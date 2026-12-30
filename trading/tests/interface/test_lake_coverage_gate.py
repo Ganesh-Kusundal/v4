@@ -34,6 +34,7 @@ import pytest
 
 fastapi = pytest.importorskip("fastapi")
 
+from tradex_interfaces.lake import intraday as lake_intraday  # noqa: E402
 from tradex_interfaces.routes import lake_query as lake  # noqa: E402
 from tradex_market_data.paths import BENCHMARK_SYMBOLS  # noqa: E402
 
@@ -148,7 +149,7 @@ def requested_body(recorded_lake: list[str]) -> dict:
     mp = pytest.MonkeyPatch()
     mp.setenv("TRADEX_DATALAKE_ROOT", str(_REPO / "data"))
     try:
-        return lake._run_run_intraday_screener(
+        return lake_intraday.run_intraday_screener_run(
             {
                 "scan_time": _SCAN_TIME,
                 "as_of_date": _RECORDED_DATE.isoformat(),
@@ -165,7 +166,7 @@ def gate_body(recorded_lake: list[str]) -> dict:
     mp = pytest.MonkeyPatch()
     mp.setenv("TRADEX_DATALAKE_ROOT", str(_REPO / "data"))
     try:
-        return lake._run_run_intraday_screener({"scan_time": _SCAN_TIME, "max_picks": 5})
+        return lake_intraday.run_intraday_screener_run({"scan_time": _SCAN_TIME, "max_picks": 5})
     finally:
         mp.undo()
 
