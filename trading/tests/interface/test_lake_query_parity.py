@@ -19,7 +19,6 @@ fastapi = pytest.importorskip("fastapi")
 
 from fastapi.testclient import TestClient  # noqa: E402
 from tradex_interfaces.fastapi_app import create_app  # noqa: E402
-from tradex_interfaces.routes import lake_query as lake_route  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -50,7 +49,10 @@ class _FakeService:
 @pytest.fixture()
 def _install(monkeypatch):
     def _do(service: _FakeService) -> _FakeService:
-        monkeypatch.setattr(lake_route, "_make_query_service", lambda: (_FakeCatalog(), service))
+        monkeypatch.setattr(
+            "tradex_interfaces.lake.store.make_query_service",
+            lambda *args, **kwargs: (_FakeCatalog(), service),
+        )
         return service
 
     return _do

@@ -349,13 +349,10 @@ class _FakeService:
 
 @pytest.fixture()
 def _patch_query_service(monkeypatch):
-    from tradex_interfaces.routes import lake_query as lake_route
-
     def _install(error: Exception | None) -> None:
         monkeypatch.setattr(
-            lake_route,
-            "_make_query_service",
-            lambda: (_FakeCatalog(), _FakeService(error=error)),
+            "tradex_interfaces.lake.store.make_query_service",
+            lambda *args, **kwargs: (_FakeCatalog(), _FakeService(error=error)),
         )
 
     return _install

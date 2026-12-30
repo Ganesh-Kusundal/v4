@@ -498,6 +498,12 @@ def _lake_store() -> Any:
     return store
 
 
+def _lake_queries() -> Any:
+    from tradex_interfaces.lake import queries
+
+    return queries
+
+
 def instrument_search(
     *, query: str, asset_class: str | None = None, limit: int = DEFAULT_SEARCH_LIMIT
 ) -> dict[str, Any]:
@@ -689,7 +695,6 @@ def get_top_movers(
 def _top_movers(*, date: str | None, direction: str, limit: int) -> dict[str, Any]:
     from duck_analytics.config import months_between
 
-    lake = _lake()
     latest_day, _ = _lake_store().latest_lake_date()
     if not latest_day:
         return {"ok": False, "error": "lake_empty", "detail": "no stored session bars"}
@@ -701,7 +706,7 @@ def _top_movers(*, date: str | None, direction: str, limit: int) -> dict[str, An
     capped = max(1, min(50, int(limit)))
     end = datetime.fromisoformat(day_s).date()
     # Only the months the comparison reads: 18s over the whole-lake view, ~1s scoped.
-    res = lake._run_query(  # noqa: SLF001
+    res = _lake_queries().run_query(
         f"""WITH d AS (
               SELECT symbol, CAST(timestamp AS DATE) AS day,
                      arg_max(close, timestamp) AS close, max(timestamp) AS last_ts
@@ -779,13 +784,12 @@ def query_datalake_sql(
         if last < first:
             raise ValueError("invalid window: end is before start")
         months = months_between(first, last)
-    lake = _lake()
     # Single-flight on the exact statement: a model that re-sends a slow query
     # waits for the first run instead of starting a second scan beside it.
     result = dict(
         _lake_store().cached_lake_call(
             ("agent_sql", text, capped, scope, months),
-            lambda: lake._run_query(text, capped, symbols=scope, months=months),  # noqa: SLF001
+            lambda: _lake_queries().run_query(text, capped, symbols=scope, months=months),
         )
     )
     if not scope and not months:

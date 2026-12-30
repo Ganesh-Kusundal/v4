@@ -34,7 +34,7 @@ from tradex_interfaces.contracts import (
     LakeSchemaResponse,
     LakeSymbolsResponse,
 )
-from tradex_interfaces.lake import store
+from tradex_interfaces.lake import queries, store
 
 router = APIRouter(prefix="/api/lake", tags=["lake"])
 logger = logging.getLogger(__name__)
@@ -1708,127 +1708,6 @@ def _run_momentum(
         cat.close()
 
 
-def _run_query(
-    sql: str,
-    limit: int,
-    symbols: tuple[str, ...] = (),
-    months: tuple[tuple[int, int], ...] = (),
-) -> dict[str, Any]:
-    import duckdb
-    from duck_analytics.query import QueryNotAllowedError
-
-    try:
-        # Unscoped calls pass no arguments, as they always have.
-        cat, svc = (
-            store.make_query_service(symbols=symbols, months=months)
-            if symbols or months
-            else store.make_query_service()
-        )
-    except (FileNotFoundError, ValueError) as exc:
-        return {"ok": False, "error": "empty_scope", "detail": str(exc)}
-    try:
-        res = svc.execute(sql, limit=limit)
-        return {
-            "ok": True,
-            "source": "datalake",
-            "columns": list(res.columns),
-            "rows": [[store.json_safe(v) for v in row] for row in res.rows],
-            "row_count": res.row_count,
-            "truncated": res.truncated,
-            "point_in_time_safe": res.point_in_time_safe,
-        }
-    except QueryNotAllowedError as exc:
-        return {"ok": False, "error": "query_not_allowed", "detail": str(exc)}
-    except (duckdb.ProgrammingError, duckdb.DataError) as exc:
-        # The caller's SQL is wrong (unknown column, bad cast, syntax): theirs
-        # to fix, so not a 500 that reads as "the server broke" and gets retried.
-        return {"ok": False, "error": "invalid_sql", "detail": str(exc)}
-    except Exception as exc:
-        return {"ok": False, "error": "query_failed", "detail": str(exc)}
-    finally:
-        cat.close()
-
-
-# ── Plain data access: what the lake holds, and its bars at any timeframe ──
-
-
-def _run_schema(view: str) -> dict[str, Any]:
-    cat, _svc = store.make_query_service()
-    try:
-        columns = cat.schema_of(view)
-    except ValueError as exc:
-        return {"ok": False, "error": "invalid_window", "detail": str(exc)}
-    finally:
-        cat.close()
-    return {
-        "ok": True,
-        "source": "datalake",
-        "view": view,
-        "columns": [{"name": name, "type": dtype} for name, dtype in columns],
-    }
-
-
-def _run_symbols() -> dict[str, Any]:
-    # Partition directory names, not a DISTINCT over 27,000 files.
-    names = sorted(
-        p.name.removeprefix("symbol=") for p in store.ohlcv_base_path().glob("symbol=*") if p.is_dir()
-    )
-    return {"ok": True, "source": "datalake", "symbols": names, "count": len(names)}
-
-
-def _run_date_range(symbol: str) -> dict[str, Any]:
-    missing = {
-        "ok": False,
-        "error": "no_matching_existing_symbols",
-        "detail": f"the lake holds no bars for {symbol!r}",
-    }
-    try:
-        cat, _svc = store.make_query_service(symbols=(symbol,))
-    except (FileNotFoundError, ValueError):
-        return missing
-    try:
-        found = cat.date_range(symbol)
-    finally:
-        cat.close()
-    if found is None:
-        return missing
-    start, end = found
-    return {
-        "ok": True,
-        "source": "datalake",
-        "symbol": symbol,
-        "start": store.json_safe(start),
-        "end": store.json_safe(end),
-    }
-
-
-def _run_bars(body: LakeBarsRequest) -> dict[str, Any]:
-    from duck_analytics.config import months_between
-    from duck_analytics.resample import canonical_timestamp, resample_sql
-
-    symbols = tuple(dict.fromkeys(s.strip().upper() for s in body.symbols if s.strip()))
-    if not 1 <= len(symbols) <= 50:
-        return {"ok": False, "error": "invalid_window", "detail": "name 1 to 50 symbols"}
-    # A date-only end means the whole of that day, not its midnight.
-    end_text = body.end if ":" in body.end else f"{body.end.strip()} 23:59:59"
-    try:
-        start = datetime.fromisoformat(canonical_timestamp(body.start))
-        end = datetime.fromisoformat(canonical_timestamp(end_text))
-        if end < start:
-            raise ValueError("end is before start")
-        sql = resample_sql(body.timeframe, body.start, end_text, list(symbols))
-    except ValueError as exc:
-        return {"ok": False, "error": "invalid_window", "detail": str(exc)}
-    # Scoped to the named symbols and months: the unscoped views list the whole
-    # lake before any filter can prune it.
-    return _run_query(
-        sql,
-        max(1, min(50_000, int(body.limit or 5000))),
-        symbols=symbols,
-        months=months_between(start.date(), end.date()),
-    )
-
-
 @router.get("/schema", response_model=LakeSchemaResponse)
 async def lake_schema(view: str = "ohlcv") -> Any:
     """Columns of a lake view: ``ohlcv`` (session bars) or ``ohlcv_raw`` (everything stored)."""
@@ -1836,7 +1715,7 @@ async def lake_schema(view: str = "ohlcv") -> Any:
         await asyncio.to_thread(
             store.cached_lake_call,
             ("schema", str(store.ohlcv_base_path()), view),
-            lambda: _run_schema(view),
+            lambda: queries.run_schema(view),
         )
     )
 
@@ -1844,19 +1723,19 @@ async def lake_schema(view: str = "ohlcv") -> Any:
 @router.get("/symbols", response_model=LakeSymbolsResponse)
 async def lake_symbols() -> Any:
     """Every symbol the lake holds."""
-    return _lake_response(await asyncio.to_thread(_run_symbols))
+    return _lake_response(await asyncio.to_thread(queries.run_symbols))
 
 
 @router.get("/date-range/{symbol}", response_model=LakeDateRangeResponse)
 async def lake_date_range(symbol: str) -> Any:
     """First and last stored bar for one symbol."""
-    return _lake_response(await asyncio.to_thread(_run_date_range, symbol.strip().upper()))
+    return _lake_response(await asyncio.to_thread(queries.run_date_range, symbol.strip().upper()))
 
 
 @router.post("/bars", response_model=LakeQueryResponse)
 async def lake_bars(body: LakeBarsRequest) -> Any:
     """OHLCV bars for up to 50 symbols, rolled up from 1-minute bars to ``timeframe``."""
-    return _lake_response(await asyncio.to_thread(_run_bars, body))
+    return _lake_response(await asyncio.to_thread(queries.run_bars, body))
 
 
 @router.post(
@@ -1870,7 +1749,7 @@ async def lake_query(body: LakeQueryRequest) -> Any:
             {"ok": False, "error": "sql_required", "detail": "sql parameter is required"}
         )
     limit = max(1, min(500, int(body.limit or 100)))
-    return _lake_response(await asyncio.to_thread(_run_query, sql, limit))
+    return _lake_response(await asyncio.to_thread(queries.run_query, sql, limit))
 
 
 def latest_breadth() -> dict[str, Any] | None:
