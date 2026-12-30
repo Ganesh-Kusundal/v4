@@ -119,7 +119,8 @@ def _stub_datalake_read(monkeypatch):
     heartbeat test pass without having exercised the defect at all.
     """
     monkeypatch.setattr(
-        chart_module, "_backtest_candles", lambda *args, **kwargs: _stub_candles()
+        "tradex_interfaces.backtest_support.backtest_candles",
+        lambda *args, **kwargs: _stub_candles(),
     )
 
 

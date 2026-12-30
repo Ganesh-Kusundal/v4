@@ -133,9 +133,9 @@ class TestTheRouteArmsTheCashGate:
         is ``risk_manager is None`` — so a risk manager is what *disarms*
         overdrafts, and its absence is what permits them.
         """
-        from tradex_interfaces.routes.chart import _backtest_engine
+        from tradex_interfaces.backtest_support import backtest_engine
 
-        engine = _backtest_engine({"initial_capital": 100_000})
+        engine = backtest_engine({"initial_capital": 100_000})
         assert engine._risk_manager is not None
         assert engine._risk_manager.fail_closed_cash is True
         assert engine._fee_calculator is not None
@@ -147,13 +147,13 @@ class TestTheRouteArmsTheCashGate:
     def test_falsy_initial_capital_falls_back_to_default(self) -> None:
         """Falsy capital means 'use the default', preserving pre-d9eeeecb semantics."""
         from tradex_domain.constants import DEFAULT_INITIAL_CAPITAL
-        from tradex_interfaces.routes.chart import _backtest_engine
+        from tradex_interfaces.backtest_support import backtest_engine
 
         for falsy in (None, 0, 0.0, "", False):
-            engine = _backtest_engine(falsy)
+            engine = backtest_engine(falsy)
             assert engine._initial_capital == int(DEFAULT_INITIAL_CAPITAL)
         # Backward-compat dict shape: same falsy-as-default rule.
-        engine = _backtest_engine({"initial_capital": 0})
+        engine = backtest_engine({"initial_capital": 0})
         assert engine._initial_capital == int(DEFAULT_INITIAL_CAPITAL)
 
     def test_costs_cannot_be_switched_off_by_the_caller(self) -> None:
@@ -210,9 +210,9 @@ class TestAnUnaffordableRunIsA422:
     def _route_with_engine(
         self, monkeypatch: pytest.MonkeyPatch, engine: object,
     ) -> object:
-        import tradex_interfaces.routes.chart as chart
-
-        monkeypatch.setattr(chart, "_backtest_engine", lambda body: engine)
+        monkeypatch.setattr(
+            "tradex_interfaces.backtest_support.backtest_engine", lambda body: engine
+        )
         return _client()
 
     def test_the_refusal_is_a_422_with_the_typed_envelope(

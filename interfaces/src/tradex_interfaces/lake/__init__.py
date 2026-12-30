@@ -19,6 +19,7 @@ from tradex_interfaces.lake.intraday import (
     run_intraday_screener_run,
     with_official_change,
 )
+from tradex_interfaces.lake.intraday_backtest import run_intraday_screener_backtest
 from tradex_interfaces.lake.screeners import latest_breadth, run_breadth, run_momentum
 
 __all__ = [
@@ -31,6 +32,7 @@ __all__ = [
     "latest_breadth",
     "parse_hhmm",
     "run_intraday_screener",
+    "run_intraday_screener_backtest",
     "run_intraday_screener_run",
     "with_official_change",
     "run_bars",

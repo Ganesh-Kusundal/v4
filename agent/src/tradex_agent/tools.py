@@ -818,7 +818,9 @@ def run_intraday_screener(**params: Any) -> dict[str, Any]:
 
 def backtest_intraday_screener(**params: Any) -> dict[str, Any]:
     """MCP tool: backtest the intraday screener over the stored sessions."""
-    return dict(_lake()._run_backtest_intraday_screener(dict(params)))
+    from tradex_interfaces.lake import intraday_backtest
+
+    return dict(intraday_backtest.run_intraday_screener_backtest(dict(params)))
 
 
 _API_TIMEOUT_S = 120.0

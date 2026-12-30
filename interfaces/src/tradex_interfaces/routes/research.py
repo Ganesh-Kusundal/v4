@@ -29,6 +29,7 @@ from tradex_domain.enums import Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.risk_budget import REQUIRED_RISK_LIMITS, UNBOUNDED
 
+from tradex_interfaces import backtest_support
 from tradex_interfaces.contracts import (
     ResearchPlanRequest,
     ResearchRunListItem,
@@ -36,15 +37,7 @@ from tradex_interfaces.contracts import (
     ResearchRunResponse,
     ResearchRunSubmitResponse,
 )
-from tradex_interfaces.routes.chart import (
-    _STRATEGY_FACTORIES,
-    _backtest_candles,
-    _backtest_driver_payload,
-    _backtest_engine,
-    _build_strategy,
-    _scanner_decision_instant,
-    _window,
-)
+from tradex_interfaces.routes.chart import _scanner_decision_instant, _window
 
 logger = logging.getLogger(__name__)
 
@@ -181,12 +174,12 @@ def _effective_spec(body: ResearchPlanRequest) -> Any:
         except Exception as exc:
             raise HTTPException(status_code=422, detail=f"invalid plan: {exc}") from exc
 
-    if body.strategy.id not in _STRATEGY_FACTORIES:
+    if body.strategy.id not in backtest_support.STRATEGY_FACTORIES:
         raise HTTPException(
             status_code=422,
             detail=(
                 f"unknown strategy {body.strategy.id!r}; "
-                f"one of {sorted(_STRATEGY_FACTORIES)}"
+                f"one of {sorted(backtest_support.STRATEGY_FACTORIES)}"
             ),
         )
     from tradex_interfaces.routes.chart import INTERVAL_TIMEFRAME
@@ -244,14 +237,14 @@ def _execute_backtested(spec: Any) -> dict[str, Any]:
     from tradex_application.backtest_runs import BacktestRunService
 
     service = BacktestRunService(
-        loader=_backtest_candles,
-        engine_factory=_backtest_engine,
-        strategy_factory=lambda strategy_id, inst, params: _build_strategy(
+        loader=backtest_support.backtest_candles,
+        engine_factory=backtest_support.backtest_engine,
+        strategy_factory=lambda strategy_id, inst, params: backtest_support.build_strategy(
             strategy_id, inst, params
         ),
     )
     output = service.run(spec)
-    payload = _backtest_driver_payload(
+    payload = backtest_support.backtest_driver_payload(
         output.result,
         output.window_candles,
         report=True,

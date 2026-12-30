@@ -311,19 +311,22 @@ def test_chart_and_research_agree_on_the_in_window_run():
 
 
 def test_report_keys_leave_the_old_payload_untouched():
+    from tradex_interfaces import backtest_support
     from tradex_interfaces.routes import chart
 
     instrument = chart._resolve_instrument("NSE", "ZZWAVE")
     tf = chart.INTERVAL_TIMEFRAME["5m"]
-    candles = chart._backtest_candles(
+    candles = backtest_support.backtest_candles(
         instrument, tf, datetime.combine(_DAYS[0], datetime.min.time()),
         datetime.combine(_DAYS[1] + timedelta(days=1), datetime.min.time()),
     )
-    strategy = chart._build_strategy("sma_cross", instrument, {})
-    result = chart._backtest_engine(100000).run(strategy, candles)
+    strategy = backtest_support.build_strategy("sma_cross", instrument, {})
+    result = backtest_support.backtest_engine(100000).run(strategy, candles)
 
-    plain = chart._backtest_driver_payload(result, candles)
-    reported = chart._backtest_driver_payload(result, candles, report=True, initial_capital=100000)
+    plain = backtest_support.backtest_driver_payload(result, candles)
+    reported = backtest_support.backtest_driver_payload(
+        result, candles, report=True, initial_capital=100000
+    )
 
     assert set(plain) == {"metrics", "equity_curve", "trades"}
     assert reported["metrics"].keys() > plain["metrics"].keys()
@@ -334,7 +337,7 @@ def test_report_keys_leave_the_old_payload_untouched():
 
 
 def test_report_figures_on_a_hand_computed_run():
-    from tradex_interfaces.routes.chart import _backtest_driver_payload
+    from tradex_interfaces.backtest_support import backtest_driver_payload
 
     def candle(when: datetime, close: str) -> Any:
         price = SimpleNamespace(value=Decimal(close))
@@ -351,18 +354,18 @@ def test_report_figures_on_a_hand_computed_run():
         num_unfilled=0, total_fees=0.0, fills=[], volatility=0.0, sortino=0.0, calmar=0.0,
         exposure=0.0,
     )
-    reported = _backtest_driver_payload(result, candles, report=True, initial_capital=5000)
+    reported = backtest_driver_payload(result, candles, report=True, initial_capital=5000)
     metrics = reported["metrics"]
     assert metrics["net_profit"] == 500.0
     assert metrics["benchmark_return"] == pytest.approx(0.21)
     assert metrics["cagr"] == pytest.approx(1.1 ** (365 / 91) - 1)
 
     # The stated capital, not the seed, is what net profit is measured from.
-    stated = _backtest_driver_payload(result, candles, report=True, initial_capital=4000)
+    stated = backtest_driver_payload(result, candles, report=True, initial_capital=4000)
     assert stated["metrics"]["net_profit"] == 1500.0
     assert [p["value"] for p in stated["benchmark_curve"]] == pytest.approx([4000, 4400, 4840])
     # With none stated, the seed is the capital.
-    assert _backtest_driver_payload(result, candles, report=True)["metrics"]["net_profit"] == 500.0
+    assert backtest_driver_payload(result, candles, report=True)["metrics"]["net_profit"] == 500.0
 
 
 def test_run_carries_its_metadata_drawdown_and_no_intraday_cagr(client):

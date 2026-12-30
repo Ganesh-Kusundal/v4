@@ -120,12 +120,13 @@ class TestBacktestEndpoint:
         it.
         """
         from tradex_application.backtest_runs import warmup_for
-        from tradex_interfaces.routes.chart import _backtest_candles, _window
+        from tradex_interfaces.backtest_support import backtest_candles
+        from tradex_interfaces.routes.chart import _window
 
         client = _client()
         start, end = _window(_WINDOW["from"], _WINDOW["to"])
         instrument = _instrument()
-        candles = _backtest_candles(
+        candles = backtest_candles(
             instrument, _timeframe("D"), start - warmup_for("sma_cross", {}, _timeframe("D")), end
         )
         if len(candles) < 25:

@@ -324,9 +324,10 @@ def test_rejected_bracket_receipt_is_422():
 
 def test_backtest_without_bars_is_404(monkeypatch):
     from tradex_interfaces.fastapi_app import create_app
-    from tradex_interfaces.routes import chart as chart_route
 
-    monkeypatch.setattr(chart_route, "_backtest_candles", lambda *a, **k: [])
+    monkeypatch.setattr(
+        "tradex_interfaces.backtest_support.backtest_candles", lambda *a, **k: []
+    )
     client = TestClient(create_app(session=None))
     resp = client.post(
         "/api/analytics/backtest",

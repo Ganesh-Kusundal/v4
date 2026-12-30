@@ -12,9 +12,13 @@ import pytest
 fastapi = pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient  # noqa: E402
 from tradex_interfaces.fastapi_app import create_app  # noqa: E402
+from tradex_interfaces import backtest_support  # noqa: E402
 from tradex_interfaces.lake.intraday import (  # noqa: E402
     build_intraday_screener_ctes,
     run_intraday_screener_run,
+)
+from tradex_interfaces.lake.intraday_backtest import (  # noqa: E402
+    run_intraday_screener_backtest,
 )
 from tradex_interfaces.routes import lake_query  # noqa: E402
 from tradex_interfaces.routes.lake_simulator import _align_equity_curves  # noqa: E402
@@ -45,14 +49,14 @@ def _lake_frame(candles):
 
 
 def test_entry_on_the_scan_bar_is_look_ahead():
-    out = lake_query._run_backtest_intraday_screener(
+    out = run_intraday_screener_backtest(
         {"scan_time": "09:45", "entry_time": "09:45", "exit_time": "15:15"}
     )
     assert out["ok"] is False and out["error"] == "look_ahead_bias"
 
 
 @pytest.mark.parametrize(
-    "runner", [lake_query._run_backtest_intraday_screener, run_intraday_screener_run]
+    "runner", [run_intraday_screener_backtest, run_intraday_screener_run]
 )
 def test_unknown_rank_by_is_an_error_not_rel_vol(runner):
     out = runner({"rank_by": "bogus"})
@@ -92,7 +96,9 @@ def test_equity_curve_rides_candle_times_without_duplicate_tail(monkeypatch):
                 volume=Quantity(value=Decimal(1000)), timestamp=t0 + timedelta(days=i),
             )
         )
-    monkeypatch.setattr(chart, "_backtest_candles", lambda *a, **k: candles)
+    monkeypatch.setattr(
+        "tradex_interfaces.backtest_support.backtest_candles", lambda *a, **k: candles
+    )
     client = TestClient(create_app(session=None))
     r = client.post(
         "/api/analytics/backtest",
@@ -103,7 +109,7 @@ def test_equity_curve_rides_candle_times_without_duplicate_tail(monkeypatch):
     times = [p["time"] for p in r.json()["equity_curve"]]
     start, end = chart._window(1780262400, 1784496000)
     windowed = [c for c in candles if start <= c.timestamp <= end]
-    assert times == [chart._ist_to_utc_seconds(c.timestamp) for c in windowed]
+    assert times == [backtest_support.ist_to_utc_seconds(c.timestamp) for c in windowed]
 
 
 # (3) orders under an active replay run -------------------------------------

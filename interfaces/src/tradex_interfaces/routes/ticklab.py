@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
+from tradex_interfaces.backtest_support import ist_to_utc_seconds
 from tradex_interfaces.contracts import (
     TickLabDaysResponse,
     TickLabPaperStartRequest,
@@ -15,7 +16,6 @@ from tradex_interfaces.contracts import (
     TickLabRunRequest,
     TickLabRunResponse,
 )
-from tradex_interfaces.routes.chart import _ist_to_utc_seconds
 from tradex_interfaces.routes.deps import live_feed_registry
 
 router = APIRouter(prefix="/api/ticklab", tags=["ticklab"])
@@ -92,7 +92,7 @@ def ticklab_paper_stop(request: Request) -> Any:
 def _paper_state(session: Any) -> dict[str, Any]:
     state = session.state()
     if state["started_at"] is not None:
-        state["started_at"] = _ist_to_utc_seconds(state["started_at"])
+        state["started_at"] = ist_to_utc_seconds(state["started_at"])
     if state["run"] is not None:
         _to_chart_times(state["run"])
     return state
@@ -103,5 +103,5 @@ def _to_chart_times(run: dict[str, Any]) -> dict[str, Any]:
     for pick in run["picks"]:
         records += pick["fills"] + pick["rejected"] + pick["timeline"]
     for record in records:
-        record["time"] = _ist_to_utc_seconds(record["time"])
+        record["time"] = ist_to_utc_seconds(record["time"])
     return run
