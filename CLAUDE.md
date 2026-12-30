@@ -325,29 +325,31 @@ Signal.metadata  →  protective_request()  →  BracketOrderRequest  →  Order
                                                                   →  chart SL/TP lines
 ```
 
+Build every signal-driven order" through "`strategy/src/tradex_strategy/extensions/strategies/bracket_breakout.py`." with:
+
 Build every signal-driven order with `protective_request()` — the engine's
 `next_open` flush, its `signal_close` submit, and the backtest's recording-only
 bridge all do, and hand-rolling an `OrderRequest` at a fourth site would drop the
-legs there silently. Three rules the module enforces: the levels are a **pair**
-(the venue's composite endpoint is the only carrier, so a lone leg is dropped
-loudly), the geometry is checked against the price the order **actually fills
-at** (an invalid pair degrades to unprotected rather than raising mid-run), and
-nothing is ever inferred from a missing level.
+legs there silently. A stop may stand alone; a target without a stop is not
+valid. Live refuses a plain order carrying a stop or trail, because the venue
+takes stop and target only as a pair. By default (`strict_brackets=True`), in
+every mode, an entry whose stop or target is on the wrong side of the price it
+**actually fills at** is refused and logged; with strict mode off the level is
+dropped and the order goes unprotected. A `reduce_only` exit is never refused for
+its levels and carries none. Nothing is inferred from a missing level.
 
-The backtest **does** simulate the protective exit, and deliberately not at the
-declared level. A triggered stop is a stop-*market*: it fills at the worse of the
-modelled gap past the trigger (`DEFAULT_STOP_GAP_BPS` in
-`replay/src/tradex_replay/backtest.py`, 25 bps) and the worst price the triggering
-bar actually printed — so a bar that gapped through the stop reports what the
-market did, and a bar that merely traded through it cannot manufacture a loss. A
-take-profit is a limit order and gets none of that: it fills at its level whenever
-the bar reaches it, which is the one optimism left in the model and a stated
-simplification rather than a claim. Stop wins when both legs pierce one bar. A
-split also re-bases an open bracket's levels **and** its size, and is applied only
-to a lot that already existed at the ex-date — so a pre-split stop is never
-compared against a post-split market, and a lot opened after the ex-date is not
-re-based at all. A drawn bracket is therefore evidence of what the model did, not
-only of what the strategy declared; the reference producer is
+The backtest **does** simulate the protective exit. The default
+(`execution_policy="ohlc"`): if the bar opens past the stop it fills at the open;
+otherwise at the stop less `DEFAULT_STOP_GAP_BPS`
+(`execution/src/tradex_execution/fill_sources.py`, 25 bps), never outside the bar.
+A target fills at its level, or at the open if that is better. `"stress"` is
+opt-in: a stop fills at the worse of the 25 bps gap and the bar's worst price.
+With tick exits each bar is four modelled prices, not a recorded tape, and under
+`ohlc` a triggered leg fills at the price that crossed it with no further slip.
+Stop wins when both legs pierce one bar. A split also re-bases an open bracket's
+levels **and** its size, and is applied only to a lot that already existed at the
+ex-date. A drawn bracket is therefore evidence of what the model did, not only of
+what the strategy declared; the reference producer is
 `strategy/src/tradex_strategy/extensions/strategies/bracket_breakout.py`.
 
 ---
