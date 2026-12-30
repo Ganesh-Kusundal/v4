@@ -323,7 +323,7 @@ class ReactiveStrategyEngine:
 
         return HeldClampSizer(self._sizer, held)
 
-    def _pipeline_for(self, strategy_id: str) -> DecisionPipeline:
+    def pipeline_for(self, strategy_id: str) -> DecisionPipeline:
         return DecisionPipeline(
             self._sizer_for(strategy_id),
             strict_brackets=self._strict_brackets,
@@ -632,7 +632,7 @@ class ReactiveStrategyEngine:
                 # Declared protective levels ride the deferred signal onto the
                 # order, validated against the open this order actually fills
                 # at — not the close the strategy saw when it declared them.
-                request = self._pipeline_for(pending["strategy_id"]).build_request(
+                request = self.pipeline_for(pending["strategy_id"]).build_request(
                     pending["signal"], open_price, pending["strategy_id"],
                     correlation_id=pending["correlation_id"],
                     tag=f"{pending['strategy_id']}@{version}",
@@ -894,7 +894,7 @@ class ReactiveStrategyEngine:
                 f"strategy {strategy_id} emitted {result.reason!r} without a "
                 "priced event (candle/quote/depth) to reference"
             )
-        request = self._pipeline_for(strategy_id).build_request(
+        request = self.pipeline_for(strategy_id).build_request(
             result, price, strategy_id,
             correlation_id=correlation_id,
             tag=tag,

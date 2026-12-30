@@ -481,3 +481,48 @@ def test_record_backtest_state_false_disables_recording_bridge_under_next_open()
         assert [ev.order.strategy_id for ev in placed] == ["returning"]
     finally:
         pipeline.close()
+
+
+class _ScriptedRecordingStrategy(_RecordingOnlyStrategy):
+    """Appends the scripted ``(side, qty, metadata)`` signal of each bar, returns None."""
+
+    def __init__(self, *script: tuple[OrderSide, str, dict[str, Any]]) -> None:
+        super().__init__("scripted-recording")
+        self._script = script
+
+    def on_bar(self, context: Any, candle: Candle) -> Signal | None:
+        del context
+        if self._bar < len(self._script):
+            side, qty, metadata = self._script[self._bar]
+            self._signals.append(Signal(
+                instrument=candle.instrument,
+                direction=side,
+                strength=1.0,
+                quantity=Quantity(value=Decimal(qty)),
+                reason=f"rec-{self._bar}",
+                timestamp=candle.timestamp,
+                metadata=metadata,
+            ))
+        self._bar += 1
+        return None
+
+
+def _run_scripted(*script: tuple[OrderSide, str, dict[str, Any]]) -> list[dict[str, Any]]:
+    pipeline = _build(allow_short=True)
+    try:
+        pipeline.register_strategy(_ScriptedRecordingStrategy(*script))
+        for bar in range(4):
+            pipeline.step(_candle(bar, "100", "101", "99", "100"))
+        return pipeline.recorded_fills
+    finally:
+        pipeline.close()
+
+
+def test_recorded_exit_is_clamped_to_what_is_held() -> None:
+    fills = _run_scripted((OrderSide.BUY, "10", {}), (OrderSide.SELL, "50", {}))
+
+    assert [f["qty"] for f in fills] == [10.0, 10.0]
+
+
+def test_recorded_reduce_only_exit_while_flat_does_nothing() -> None:
+    assert _run_scripted((OrderSide.SELL, "5", {"reduce_only": True})) == []

@@ -60,7 +60,6 @@ from tradex_execution.risk import RiskBudget, RiskManager
 from tradex_execution.trading_cache import TradingCache
 from tradex_reactive.bus import ReactiveBus
 from tradex_reactive.thread_safe_bus import ThreadSafeReactiveBus
-from tradex_strategy.core.brackets import protective_request
 from tradex_strategy.core.engine import ReactiveStrategyEngine
 from tradex_strategy.core.scanner import ScannerEngine
 from tradex_strategy.core.sizing import DEFAULT_MAX_ORDER_VALUE, PositionSizer, account_sizer
@@ -667,14 +666,6 @@ class Pipeline:
     def _bridge_signal(self, signal: Signal, candle: Candle) -> None:
         self._bridge_seq += 1
         open_price = Price(value=Decimal(str(candle.ohlc.open.value)))
-        decision = self.sizer.size(signal, reference_price=open_price)
-        if decision.quantity is None:
-            log.error(
-                "pipeline bridge: dropped signal %r for %s — %s",
-                getattr(signal, "reason", ""), signal.instrument.instrument_id,
-                decision.reason,
-            )
-            return
         owner = next(
             (s for s in self.strategy_instances if signal in (getattr(s, "signals", []) or [])),
             None,
@@ -685,15 +676,15 @@ class Pipeline:
             value=mint_correlation_id("backtest-bridge", self._bridge_seq)
         )
         self.strategy_engine.note_signal_reason(correlation_id, getattr(signal, "reason", "") or "")
-        request = protective_request(
-            signal=signal,
-            entry=open_price,
-            quantity=decision.quantity,
+        request = self.strategy_engine.pipeline_for(sid).build_request(
+            signal, open_price, sid,
             correlation_id=correlation_id,
             tag=f"{sid}@{version}",
-            strategy_id=sid,
             reference_timestamp=candle.timestamp,
         )
+        if request is None:
+            self.strategy_engine.prune_signal_reason(correlation_id)
+            return
         self.engine.submit(request)
 
     def _flush_bridge_pending(self, candle: Candle) -> None:
