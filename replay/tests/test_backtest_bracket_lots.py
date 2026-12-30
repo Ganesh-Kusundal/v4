@@ -165,3 +165,19 @@ def test_protective_exit_is_capped_by_current_position() -> None:
     # cash: 100000 -10100 +4040 +5991 - fees(11.10, W3A mandatory) = 99919.90;
     # flat at end
     assert result.equity_curve[-1] == 99919.9
+
+
+def test_two_lots_stopped_on_one_bar_both_exit_on_it() -> None:
+    legs = {"stop_loss_price": 1000.0, "target_price": 1100.0}
+    script = [(1, OrderSide.BUY, 10, legs), (2, OrderSide.BUY, 10, legs)]
+    bars = [
+        _flat(ENTRY, 1),
+        _flat(ENTRY, 2),
+        _bar(ENTRY, ENTRY, 995.0, 998.0, 3),
+        _flat(900.0, 4),
+    ]
+    result = BacktestEngine(
+        initial_capital=CAPITAL, stop_gap_bps=0, execution_policy="stress",
+    ).run(_Scripted(script), bars)
+    sells = [f for f in result.fills if f["side"] == "SELL"]
+    assert [(f["qty"], f["price"]) for f in sells] == [(10.0, 995.0), (10.0, 995.0)]

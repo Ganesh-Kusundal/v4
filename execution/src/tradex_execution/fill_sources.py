@@ -1274,149 +1274,144 @@ class ProtectiveExitModel:
             return
         high = candle.ohlc.high.value
         low = candle.ohlc.low.value
-        # Test each (strategy_id, instrument_id) bucket independently on the
-        # same bar, checking its lots FIFO against the stop as it stood at the
-        # bar's open (ratcheted by *prior* bars), THEN ratchet trailing stops
-        # on every surviving non-triggered lot using this bar's extreme.
+        # Every lot of every (strategy_id, instrument_id) bucket is visited
+        # once per bar, FIFO, against the stop as it stood at the bar's open
+        # (ratcheted by *prior* bars). Only lots that did not trigger ratchet.
         for key in inst_keys:
-            lots = self._active_brackets.get(key)
-            if not lots:
-                continue
-            # TradingCache stores one net aggregate Position per instrument_id;
-            # a flat net position leaves no account exposure to close.
-            pos = self._cache.get_position(candle.instrument)
-            if pos is None or pos.quantity.value == Decimal("0"):
-                self._clear_instrument_brackets(inst_id)
-                return
-            bracket: OpenBracket | None = None
-            kind: str | None = None
-            level: Decimal | None = None
-            for lot in lots:
-                # A stop-out on an already-submitted exit waits: its outcome
-                # (fill/reject/zero-fill) is still being settled, and a second
-                # submit against the same lot would double-exit the remainder.
-                if any(rec["lot"] is lot for rec in self._pending.values()):
+            # Snapshot: each exit's fill settles inside submit and rewrites the bucket.
+            for bracket in list(self._active_brackets.get(key, ())):
+                # A lot with an exit still settling (fill/reject/zero-fill)
+                # waits: a second submit would double-exit the remainder.
+                if any(rec["lot"] is bracket for rec in self._pending.values()):
                     continue
-                lot_kind, lot_level = protective_trigger(
-                    candle, lot.side, lot.stop, lot.target,
+                kind, level = protective_trigger(
+                    candle, bracket.side, bracket.stop, bracket.target,
                 )
-                if lot_level is not None and lot_kind is not None:
-                    bracket, kind, level = lot, lot_kind, lot_level
-                    break
-            if bracket is None or level is None or kind is None:
-                for lot in lots:
-                    if not any(rec["lot"] is lot for rec in self._pending.values()):
-                        self._ratchet_lot(lot, high, low)
-                continue
-            # A triggered stop does not fill at its own level: it fills at the
-            # worse of the modelled slippage past the trigger and the worst
-            # price the bar actually printed (AC-19). A take-profit is a limit
-            # order and is left alone — see `stop_gap_price`.
-            exit_price = protective_fill_price(
-                self._policy, kind, bracket.side, level, candle, self._stop_gap_bps,
-            )
-            # Stop-first on a bar that pierces both legs is a convention, not an
-            # observation: record that the bar was ambiguous.
-            dual_hit = bracket.target is not None and stop_hit(
-                candle, Price(value=bracket.stop), bracket.side
-            ) and target_hit(
-                candle, Price(value=bracket.target), bracket.side
-            )
-            # Cap by both the live net account position and this strategy's
-            # net lot quantity. Because TradingCache holds a single net
-            # Position per instrument_id, require pos.quantity to share the
-            # bracket's direction (LONG > 0, SHORT < 0) so an opposing
-            # strategy cannot cause a LONG bracket to sell into a net SHORT
-            # book (or a SHORT bracket to buy into a net LONG book).
-            net_strat_qty = sum(
+                if kind is None or level is None:
+                    self._ratchet_lot(bracket, high, low)
+                    continue
+                # Re-read before every submit: TradingCache stores one net
+                # aggregate Position per instrument_id, and an earlier exit on
+                # this bar has already reduced it. Flat leaves nothing to close.
+                pos = self._cache.get_position(candle.instrument)
+                if pos is None or pos.quantity.value == Decimal("0"):
+                    self._clear_instrument_brackets(inst_id)
+                    return
+                self._submit_exit(candle, key, bracket, kind, level, pos.quantity.value)
+
+    def _submit_exit(
+        self,
+        candle: Candle,
+        key: tuple[str | None, Any],
+        bracket: OpenBracket,
+        kind: str,
+        level: Decimal,
+        pos_qty: Decimal,
+    ) -> None:
+        inst_id = candle.instrument.instrument_id
+        lots = self._active_brackets.get(key, [])
+        # A triggered stop does not fill at its own level: it fills at the
+        # worse of the modelled slippage past the trigger and the worst
+        # price the bar actually printed (AC-19). A take-profit is a limit
+        # order and is left alone — see `stop_gap_price`.
+        exit_price = protective_fill_price(
+            self._policy, kind, bracket.side, level, candle, self._stop_gap_bps,
+        )
+        # Stop-first on a bar that pierces both legs is a convention, not an
+        # observation: record that the bar was ambiguous.
+        dual_hit = bracket.target is not None and stop_hit(
+            candle, Price(value=bracket.stop), bracket.side
+        ) and target_hit(
+            candle, Price(value=bracket.target), bracket.side
+        )
+        # Cap by both the live net account position and this strategy's
+        # net lot quantity. Because TradingCache holds a single net
+        # Position per instrument_id, require pos.quantity to share the
+        # bracket's direction (LONG > 0, SHORT < 0) so an opposing
+        # strategy cannot cause a LONG bracket to sell into a net SHORT
+        # book (or a SHORT bracket to buy into a net LONG book).
+        net_strat_qty = sum(
+            (
                 (lot.quantity.value if lot.side is OrderSide.BUY else -lot.quantity.value)
                 for lot in lots
-            )
-            pos_qty = pos.quantity.value
-            if (bracket.side is OrderSide.BUY and net_strat_qty > 0 and pos_qty > 0) or (
-                bracket.side is OrderSide.SELL and net_strat_qty < 0 and pos_qty < 0
-            ):
-                strat_cap = min(abs(pos_qty), abs(net_strat_qty))
-            else:
-                strat_cap = Decimal("0")
-            exit_qty = min(bracket.quantity.value, strat_cap)
-            if exit_qty <= 0:
-                for lot in lots:
-                    if lot is not bracket and not any(
-                        rec["lot"] is lot for rec in self._pending.values()
-                    ):
-                        self._ratchet_lot(lot, high, low)
-                continue
-            # Register the pending exit BEFORE submitting (Finding 11):
-            # the fill settles synchronously inside submit, so the record
-            # must exist first or there is nothing to settle against.
-            self._protective_seq += 1
-            correlation_id = CorrelationId(
-                # The counter restarts at 0 every boot while the idempotency
-                # store outlives the process, so the counter alone repeats an
-                # id from the last run and the exit is answered as a replay.
-                # Instrument and bar time keep it unique and still
-                # deterministic for a backtest.
-                value=mint_correlation_id(
-                    "backtest-protect",
-                    f"{self._protective_seq}:{inst_id}:{candle.timestamp.isoformat()}",
-                ),
-            )
-            pending_key = self._pending_key(correlation_id) or ""
-            self._pending[pending_key] = {
-                "lot": bracket,
-                "bracket_key": key,
-                "inst_id": inst_id,
-                "order_id": None,
-                "stop": bracket.stop,
-                "target": bracket.target,
-                "trailing_jump": bracket.trailing_jump,
-                "kind": kind,
-                "dual_hit": dual_hit,
-            }
-            exit_side = OrderSide.SELL if bracket.side is OrderSide.BUY else OrderSide.BUY
-            request = OrderRequest(
-                instrument=bracket.instrument,
-                side=exit_side,
-                order_type=OrderType.MARKET,
-                quantity=Quantity(value=exit_qty),
-                price=Price(value=exit_price),
-                correlation_id=correlation_id,
-                tag=self.EXIT_TAG,
-                strategy_id=bracket.strategy_id,
-                reference_timestamp=candle.timestamp,
-                stop_loss_price=Price(value=bracket.stop),
-                target_price=(
-                    None if bracket.target is None
-                    else Price(value=bracket.target)
-                ),
-                trailing_jump=(
-                    None if bracket.trailing_jump is None
-                    else Price(value=bracket.trailing_jump)
-                ),
-            )
-            # Straight to the engine (AC-22) — the bus is not an order door.
-            try:
-                receipt = self._engine.submit(request)
-            except BaseException:
-                # A record left behind marks the lot as exiting forever, and
-                # its stop and target never fire again.
-                self._pending.pop(pending_key, None)
-                raise
-            rec = self._pending.get(pending_key)
-            if rec is not None:
-                rec["order_id"] = str(receipt.order_id.value)
-            confirmed = self._cache.get_order(receipt.order_id.value)
-            if confirmed is not None and confirmed.filled_quantity.value <= 0:
-                # Zero-fill ACK (no liquidity this bar): nothing executed,
-                # so the lot stays whole and armed; the next pierce bar
-                # re-submits.
-                self._pending.pop(pending_key, None)
-            for lot in self._active_brackets.get(key, ()):
-                if lot is not bracket and not any(
-                    rec["lot"] is lot for rec in self._pending.values()
-                ):
-                    self._ratchet_lot(lot, high, low)
+            ),
+            Decimal("0"),
+        )
+        if (bracket.side is OrderSide.BUY and net_strat_qty > 0 and pos_qty > 0) or (
+            bracket.side is OrderSide.SELL and net_strat_qty < 0 and pos_qty < 0
+        ):
+            strat_cap = min(abs(pos_qty), abs(net_strat_qty))
+        else:
+            strat_cap = Decimal("0")
+        exit_qty = min(bracket.quantity.value, strat_cap)
+        if exit_qty <= 0:
+            return
+        # Register the pending exit BEFORE submitting (Finding 11):
+        # the fill settles synchronously inside submit, so the record
+        # must exist first or there is nothing to settle against.
+        self._protective_seq += 1
+        correlation_id = CorrelationId(
+            # The counter restarts at 0 every boot while the idempotency
+            # store outlives the process, so the counter alone repeats an
+            # id from the last run and the exit is answered as a replay.
+            # Instrument and bar time keep it unique and still
+            # deterministic for a backtest.
+            value=mint_correlation_id(
+                "backtest-protect",
+                f"{self._protective_seq}:{inst_id}:{candle.timestamp.isoformat()}",
+            ),
+        )
+        pending_key = self._pending_key(correlation_id) or ""
+        self._pending[pending_key] = {
+            "lot": bracket,
+            "bracket_key": key,
+            "inst_id": inst_id,
+            "order_id": None,
+            "stop": bracket.stop,
+            "target": bracket.target,
+            "trailing_jump": bracket.trailing_jump,
+            "kind": kind,
+            "dual_hit": dual_hit,
+        }
+        exit_side = OrderSide.SELL if bracket.side is OrderSide.BUY else OrderSide.BUY
+        request = OrderRequest(
+            instrument=bracket.instrument,
+            side=exit_side,
+            order_type=OrderType.MARKET,
+            quantity=Quantity(value=exit_qty),
+            price=Price(value=exit_price),
+            correlation_id=correlation_id,
+            tag=self.EXIT_TAG,
+            strategy_id=bracket.strategy_id,
+            reference_timestamp=candle.timestamp,
+            stop_loss_price=Price(value=bracket.stop),
+            target_price=(
+                None if bracket.target is None
+                else Price(value=bracket.target)
+            ),
+            trailing_jump=(
+                None if bracket.trailing_jump is None
+                else Price(value=bracket.trailing_jump)
+            ),
+        )
+        # Straight to the engine (AC-22) — the bus is not an order door.
+        try:
+            receipt = self._engine.submit(request)
+        except BaseException:
+            # A record left behind marks the lot as exiting forever, and
+            # its stop and target never fire again.
+            self._pending.pop(pending_key, None)
+            raise
+        rec = self._pending.get(pending_key)
+        if rec is not None:
+            rec["order_id"] = str(receipt.order_id.value)
+        confirmed = self._cache.get_order(receipt.order_id.value)
+        if getattr(receipt, "status", None) is OrderStatus.REJECTED or (
+            confirmed is not None and confirmed.filled_quantity.value <= 0
+        ):
+            # Refused, or a zero-fill ACK (no liquidity this bar): nothing
+            # executed, so the lot stays whole and armed for the next bar.
+            self._pending.pop(pending_key, None)
 
     def track_resting(self, ev: OrderPlaced) -> None:
         if self._partial_fills and ev.order.order_type is OrderType.MARKET:

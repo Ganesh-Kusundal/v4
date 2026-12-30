@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 
-from tradex_domain import OHLC, Candle, OrderSide, Timeframe
+from tradex_domain import OHLC, Candle, OrderSide, OrderStatus, Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.value_objects import OrderId, Price, Quantity
 from tradex_execution.fill_sources import ProtectiveExitModel
@@ -101,3 +101,21 @@ def test_untriggered_bar_ratchets_the_trailing_stop_without_exiting():
     # stop is now high-water - jump = 1050 - 10; a dip to 1035 exits.
     model.maybe_exit(_bar(1040.0, 1041.0, 1035.0, 1036.0))
     assert len(engine.requests) == 1
+
+
+class _RefusingEngine(_Engine):
+    def submit(self, request):
+        receipt = super().submit(request)
+        receipt.status = OrderStatus.REJECTED
+        return receipt
+
+
+def test_a_refused_exit_is_tried_once_per_bar_and_stays_armed():
+    engine = _RefusingEngine()
+    model = _model(engine)
+    model.register_bracket(_entry_fill(), _d(1000.0), _d(1100.0), None)
+    bar = _bar(1010.0, 1010.0, 990.0, 995.0)
+    model.maybe_exit(bar)
+    assert len(engine.requests) == 1
+    model.maybe_exit(bar)
+    assert len(engine.requests) == 2
