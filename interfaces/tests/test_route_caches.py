@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from tradex_application.desk.indicators import Bar
+from tradex_interfaces.lake import store as lake_store
 from tradex_interfaces.routes import lake_query, market_overview
 
 
@@ -20,9 +21,9 @@ def test_lake_cache_copies_results_skips_failures_and_is_bounded() -> None:
         calls.append(1)
         return {"ok": True, "rows": [1]}
 
-    first = lake_query._cached_lake_call(("ok",), ok)
+    first = lake_store.cached_lake_call(("ok",), ok)
     first["extra"] = 2
-    second = lake_query._cached_lake_call(("ok",), ok)
+    second = lake_store.cached_lake_call(("ok",), ok)
     assert len(calls) == 1
     assert second == {"ok": True, "rows": [1]}
 
@@ -32,17 +33,17 @@ def test_lake_cache_copies_results_skips_failures_and_is_bounded() -> None:
         failures.append(1)
         return {"ok": False, "error": "boom"}
 
-    lake_query._cached_lake_call(("bad",), bad)
-    lake_query._cached_lake_call(("bad",), bad)
+    lake_store.cached_lake_call(("bad",), bad)
+    lake_store.cached_lake_call(("bad",), bad)
     assert len(failures) == 2
 
-    for i in range(lake_query._LAKE_CACHE_MAXSIZE + 50):
-        lake_query._cached_lake_call(("many", i), ok)
-    assert len(lake_query._lake_result_cache._entries) <= lake_query._LAKE_CACHE_MAXSIZE
-    assert lake_query._lake_flights.entries == {}
+    for i in range(lake_store.CACHE_MAXSIZE + 50):
+        lake_store.cached_lake_call(("many", i), ok)
+    assert len(lake_store.result_cache._entries) <= lake_store.CACHE_MAXSIZE
+    assert lake_store.flights.entries == {}
 
-    lake_query._invalidate_lake_cache()
-    assert lake_query._lake_result_cache._entries == {}
+    lake_store.invalidate_lake_cache()
+    assert lake_store.result_cache._entries == {}
 
 
 def test_lake_cache_expired_entry_is_recomputed() -> None:
@@ -52,16 +53,16 @@ def test_lake_cache_expired_entry_is_recomputed() -> None:
         calls.append(1)
         return {"ok": True, "n": len(calls)}
 
-    lake_query._cached_lake_call(("ttl",), fn, ttl_seconds=-1)
-    lake_query._cached_lake_call(("ttl",), fn, ttl_seconds=-1)
+    lake_store.cached_lake_call(("ttl",), fn, ttl_seconds=-1)
+    lake_store.cached_lake_call(("ttl",), fn, ttl_seconds=-1)
     assert len(calls) == 2
 
 
 def test_live_sync_write_does_not_make_the_next_reader_wait() -> None:
     """Live sync writes every few seconds; clearing here made every page load slow."""
-    lake_query._invalidate_lake_cache()
-    lake_query._cached_lake_call(("live",), lambda: {"ok": True, "n": 1})
-    lake_query._mark_lake_cache_stale()
+    lake_store.invalidate_lake_cache()
+    lake_store.cached_lake_call(("live",), lambda: {"ok": True, "n": 1})
+    lake_store.mark_lake_cache_stale()
 
     release = threading.Event()
 
@@ -70,15 +71,15 @@ def test_live_sync_write_does_not_make_the_next_reader_wait() -> None:
         return {"ok": True, "n": 2}
 
     try:
-        assert lake_query._cached_lake_call(("live",), slow) == {"ok": True, "n": 1}
+        assert lake_store.cached_lake_call(("live",), slow) == {"ok": True, "n": 1}
     finally:
         release.set()
     deadline = time.monotonic() + 5.0
     while time.monotonic() < deadline:
-        if lake_query._cached_lake_call(("live",), slow)["n"] == 2:
+        if lake_store.cached_lake_call(("live",), slow)["n"] == 2:
             break
         time.sleep(0.001)
-    assert lake_query._cached_lake_call(("live",), slow)["n"] == 2
+    assert lake_store.cached_lake_call(("live",), slow)["n"] == 2
 
 
 def test_screener_cache_keeps_different_requests_apart(monkeypatch) -> None:
@@ -89,7 +90,7 @@ def test_screener_cache_keeps_different_requests_apart(monkeypatch) -> None:
         return {"ok": True}
 
     monkeypatch.setattr(lake_query, "_run_intraday_screener", fake)
-    lake_query._invalidate_lake_cache()
+    lake_store.invalidate_lake_cache()
     for body in (
         {"symbols": ["AAA"]},
         {"symbols": ["BBB"]},
@@ -103,7 +104,7 @@ def test_screener_cache_keeps_different_requests_apart(monkeypatch) -> None:
             )
         )
     assert len(calls) == 3
-    lake_query._invalidate_lake_cache()
+    lake_store.invalidate_lake_cache()
 
 
 def test_market_overview_cache_hits_per_range_and_market() -> None:

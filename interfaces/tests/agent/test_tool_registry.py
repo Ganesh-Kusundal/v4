@@ -144,10 +144,10 @@ def test_top_movers_compares_against_the_previous_session_only(tmp_path, monkeyp
     write("UP", 12, [("2026-12-01 15:14", 110.0)])
     write("NEW", 12, [("2026-12-01 15:14", 50.0)])  # no previous session: not compared
     # The real lake routes over a tiny lake: the scoped views and the SQL both run.
-    from tradex_interfaces.routes import lake_query
+    from tradex_interfaces.lake import store as lake_store
 
-    monkeypatch.setattr(lake_query, "_ohlcv_base_path", lambda: tmp_path)
-    lake_query._invalidate_lake_cache()
+    monkeypatch.setattr(lake_store, "ohlcv_base_path", lambda: tmp_path)
+    lake_store.invalidate_lake_cache()
 
     out = tools.get_top_movers(date="2026-12-01'; DROP TABLE x", direction="losers", limit=999)
     assert out["day"] == "2026-12-01" and out["direction"] == "losers"
@@ -183,7 +183,7 @@ def test_instrument_search_falls_back_to_stored_symbols(tmp_path, monkeypatch) -
 
     for name in ("RELIANCE", "RELINFRA", "TCS"):
         (tmp_path / f"symbol={name}").mkdir()
-    monkeypatch.setattr(tools, "_lake", lambda: SimpleNamespace(_ohlcv_base_path=lambda: tmp_path))
+    monkeypatch.setattr("tradex_interfaces.lake.store.ohlcv_base_path", lambda: tmp_path)
     services.install(services.AgentServices(directory=SimpleNamespace(search=lambda *a, **k: [])))
     try:
         out = tools.instrument_search(query="Reliance Industries")

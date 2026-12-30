@@ -123,6 +123,7 @@ def test_overview_breadth_is_empty_without_a_stock_count() -> None:
 
 def test_latest_breadth_is_the_newest_row_and_survives_a_failed_scan(monkeypatch) -> None:
     import duckdb
+    from tradex_interfaces.lake import store as lake_store
     from tradex_interfaces.routes import lake_query
 
     def answer(result: Any) -> Any:
@@ -132,7 +133,7 @@ def test_latest_breadth_is_the_newest_row_and_survives_a_failed_scan(monkeypatch
             return result
 
         monkeypatch.setattr(lake_query, "_run_breadth", scan)
-        lake_query._invalidate_lake_cache()
+        lake_store.invalidate_lake_cache()
         return lake_query.latest_breadth()
 
     older = {**_BREADTH_ROW, "date": "2026-12-23"}
@@ -140,7 +141,7 @@ def test_latest_breadth_is_the_newest_row_and_survives_a_failed_scan(monkeypatch
     assert answer({"ok": False, "error": "empty_datalake", "rows": []}) is None
     assert answer(OSError("partition replaced while reading")) is None
     assert answer(duckdb.IOException("no files found")) is None
-    lake_query._invalidate_lake_cache()
+    lake_store.invalidate_lake_cache()
 
 
 def test_app_route_and_chat_tool_share_the_stock_breadth(monkeypatch) -> None:

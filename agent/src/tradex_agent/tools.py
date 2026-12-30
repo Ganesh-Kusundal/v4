@@ -492,6 +492,12 @@ def _lake() -> Any:
     return bound("lake")
 
 
+def _lake_store() -> Any:
+    from tradex_interfaces.lake import store
+
+    return store
+
+
 def instrument_search(
     *, query: str, asset_class: str | None = None, limit: int = DEFAULT_SEARCH_LIMIT
 ) -> dict[str, Any]:
@@ -508,7 +514,7 @@ def instrument_search(
     # what the model did with a bare [] here.
     needle = (text.upper().split(":")[-1].split() or [""])[0]
     stored = sorted(
-        p.name.split("=", 1)[1] for p in _lake()._ohlcv_base_path().glob("symbol=*")  # noqa: SLF001
+        p.name.split("=", 1)[1] for p in _lake_store().ohlcv_base_path().glob("symbol=*")
     )
     hits = [s for s in stored if needle and needle in s][:capped]
     return {
@@ -674,7 +680,7 @@ def get_top_movers(
     # one scan through the lake routes' single-flight cache.
     key = ("agent_top_movers", str(date or "")[:10], str(direction).strip().lower()[:3], int(limit))
     return dict(
-        _lake()._cached_lake_call(  # noqa: SLF001 - the route's own cache
+        _lake_store().cached_lake_call(
             key, lambda: _top_movers(date=date, direction=direction, limit=limit)
         )
     )
@@ -684,7 +690,7 @@ def _top_movers(*, date: str | None, direction: str, limit: int) -> dict[str, An
     from duck_analytics.config import months_between
 
     lake = _lake()
-    latest_day, _ = lake._latest_lake_date()  # noqa: SLF001 - the route's own implementation
+    latest_day, _ = _lake_store().latest_lake_date()
     if not latest_day:
         return {"ok": False, "error": "lake_empty", "detail": "no stored session bars"}
     latest_day = str(latest_day)[:10]
@@ -777,7 +783,7 @@ def query_datalake_sql(
     # Single-flight on the exact statement: a model that re-sends a slow query
     # waits for the first run instead of starting a second scan beside it.
     result = dict(
-        lake._cached_lake_call(  # noqa: SLF001
+        _lake_store().cached_lake_call(
             ("agent_sql", text, capped, scope, months),
             lambda: lake._run_query(text, capped, symbols=scope, months=months),  # noqa: SLF001
         )

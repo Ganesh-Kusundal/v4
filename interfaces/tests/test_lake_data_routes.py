@@ -10,7 +10,7 @@ import pytest
 from duck_analytics.testing import DAYS, make_bars, write_partition
 from fastapi.testclient import TestClient
 from tradex_interfaces.fastapi_app import create_app
-from tradex_interfaces.routes import lake_query as lake_route
+from tradex_interfaces.lake import store as lake_store
 
 
 @pytest.fixture()
@@ -19,7 +19,7 @@ def client(tmp_path, monkeypatch):
         write_partition(tmp_path / "ohlcv", "RELIANCE", make_bars("RELIANCE", day))
         write_partition(tmp_path / "ohlcv", "TCS", make_bars("TCS", day))
     monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(tmp_path))
-    lake_route._lake_result_cache.clear()
+    lake_store.result_cache.clear()
     return TestClient(create_app(session=None))
 
 

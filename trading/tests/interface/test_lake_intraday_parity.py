@@ -63,6 +63,7 @@ fastapi = pytest.importorskip("fastapi")
 
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from tradex_interfaces.lake import store as lake_store  # noqa: E402
 from tradex_interfaces.routes import lake_query as lake  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -190,7 +191,7 @@ def lake_client(lake_root: Path = DATA_ROOT) -> Iterator[TestClient]:
     """The lake router over ``lake_root`` with the clock pinned to ``PIN_AS_OF``."""
     mp = pytest.MonkeyPatch()
     mp.setenv("TRADEX_DATALAKE_ROOT", str(lake_root))
-    mp.setattr(lake, "datetime", PinnedClock)
+    mp.setattr(lake_store, "datetime", PinnedClock)
     app = FastAPI()
     app.include_router(lake.router)
     try:
@@ -388,7 +389,7 @@ def test_the_pinned_anchors_are_recorded() -> None:
 def test_the_pinned_instant_lands_on_a_fully_recorded_session() -> None:
     """Every universe symbol holds bars on :data:`RECORDED_SESSION` at the pin."""
     with lake_client():
-        assert lake.datetime.now() == PIN_AS_OF, "the clock pin does not reach the route"
+        assert lake_store.now() == PIN_AS_OF, "the clock pin does not reach the route"
         body = post("/api/lake/intraday-screener/run", RUN_PAYLOAD)
     assert body["as_of_date"] == RECORDED_SESSION
     assert body["data_max_date"] == RECORDED_SESSION

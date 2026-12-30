@@ -60,6 +60,7 @@ fastapi = pytest.importorskip("fastapi")
 
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from tradex_interfaces.lake import store as lake_store  # noqa: E402
 from tradex_interfaces.routes import lake_query as lake  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -137,7 +138,8 @@ def lake_client() -> Iterator[TestClient]:
     """The lake router over the recorded lake with the clock pinned to the anchor."""
     mp = pytest.MonkeyPatch()
     mp.setenv("TRADEX_DATALAKE_ROOT", str(DATA_ROOT))
-    mp.setattr(lake, "datetime", PinnedClock)
+    mp.setattr(lake_store, "datetime", PinnedClock)
+    assert lake_store.now() == PIN_AS_OF
     app = FastAPI()
     app.include_router(lake.router)
     try:

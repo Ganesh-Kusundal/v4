@@ -29,12 +29,7 @@ from tradex_interfaces.contracts import (
     LakeSimulatePortfolioResponse,
     LakeSimulateResponse,
 )
-from tradex_interfaces.routes.lake_query import (
-    _cached_lake_call,
-    _make_query_service,
-    _normalize_lake_symbol,
-    _ohlcv_base_path,
-)
+from tradex_interfaces.lake import store
 
 router = APIRouter(prefix="/api/lake", tags=["lake"])
 
@@ -66,9 +61,9 @@ def _load_daily_bars_batch(
     raw_to_lake: dict[str, str] = {}
     valid_lake_syms: list[str] = []
     seen_lake: set[str] = set()
-    ohlcv_base = _ohlcv_base_path()
+    ohlcv_base = store.ohlcv_base_path()
     for raw in symbols_raw:
-        lake = _normalize_lake_symbol(raw)
+        lake = store.normalize_lake_symbol(raw)
         if not lake or not re.fullmatch(r"[A-Z0-9.\-&]+", lake):
             continue
         if not (ohlcv_base / f"symbol={lake}").is_dir():
@@ -88,7 +83,7 @@ def _load_daily_bars_batch(
     first = today.year * 12 + today.month - months_back  # 0-based month index
     months = months_between(date(first // 12, first % 12 + 1, 1), today)
     try:
-        cat, svc = _make_query_service(symbols=tuple(valid_lake_syms), months=months)
+        cat, svc = store.make_query_service(symbols=tuple(valid_lake_syms), months=months)
     except FileNotFoundError:
         return {raw: [] for raw in symbols_raw}
     try:
@@ -143,14 +138,14 @@ def _load_daily_bars(
         fast = _load_daily_bars_batch([symbol_raw], limit_days, None).get(symbol_raw, [])
         if fast:
             return fast
-    sym = _normalize_lake_symbol(symbol_raw)
+    sym = store.normalize_lake_symbol(symbol_raw)
     if not sym or not re.fullmatch(r"[A-Z0-9.\-&]+", sym):
         return []
-    sym_dir = _ohlcv_base_path() / f"symbol={sym}"
+    sym_dir = store.ohlcv_base_path() / f"symbol={sym}"
     if not sym_dir.is_dir():
         return []
-    start_year = max(2020, datetime.now().year - max(1, (limit_days // 220) + 2))
-    cat, svc = _make_query_service(symbols=(sym,))
+    start_year = max(2020, store.now().year - max(1, (limit_days // 220) + 2))
+    cat, svc = store.make_query_service(symbols=(sym,))
     try:
         where_end = f"AND timestamp::DATE <= DATE '{end_date}'" if end_date else ""
         sql = f"""
@@ -666,9 +661,9 @@ async def lake_correlation(body: LakeCorrelationRequest) -> LakeCorrelationRespo
     days = max(30, min(730, int(body.days or 180)))
     method = "spearman" if str(body.method or "pearson").lower() == "spearman" else "pearson"
     include_regime = bool(body.include_regime)
-    cache_key = ("correlation", str(_ohlcv_base_path()), codes_key, days, method, include_regime)
+    cache_key = ("correlation", str(store.ohlcv_base_path()), codes_key, days, method, include_regime)
     return LakeCorrelationResponse.model_validate(
-        await asyncio.to_thread(_cached_lake_call, cache_key, lambda: _run_correlation(body))
+        await asyncio.to_thread(store.cached_lake_call, cache_key, lambda: _run_correlation(body))
     )
 
 

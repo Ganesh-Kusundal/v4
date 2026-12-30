@@ -10,13 +10,9 @@ bridge uses; this route only replaces the per-call subprocess spawn.
 from __future__ import annotations
 
 import asyncio
-import glob
 import logging
-import os
 import re
 import threading
-import time
-from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -24,7 +20,6 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
-from tradex_market_data.cache import SingleFlight, TTLCache, cached_call
 
 from tradex_interfaces.contracts import (
     LakeBacktestIntradayScreenerResponse,
@@ -39,6 +34,7 @@ from tradex_interfaces.contracts import (
     LakeSchemaResponse,
     LakeSymbolsResponse,
 )
+from tradex_interfaces.lake import store
 
 router = APIRouter(prefix="/api/lake", tags=["lake"])
 logger = logging.getLogger(__name__)
@@ -162,55 +158,6 @@ def _lake_response(payload: Any) -> Any:
     return payload
 
 
-def _json_safe(value: Any) -> Any:
-    if value is None or isinstance(value, (str, int, float, bool)):
-        return value
-    if hasattr(value, "isoformat"):
-        return value.isoformat()
-    return str(value)
-
-
-def _ohlcv_base_path() -> Path:
-    override = os.environ.get("TRADEX_DATALAKE_ROOT", "").strip()
-    if override:
-        return Path(override) / "ohlcv"
-    return Path(__file__).resolve().parents[4] / "data" / "ohlcv"
-
-
-def _discover_existing_instruments(symbols_filter: list[str] | None) -> list:
-    from tradex_domain.instruments import Equity
-    from tradex_domain.universe import load_universe
-
-    ohlcv_dir = _ohlcv_base_path()
-    existing_names = sorted(
-        p.name.split("=", 1)[1].upper()
-        for p in ohlcv_dir.glob("symbol=*")
-        if p.is_dir() and "=" in p.name
-    )
-    if symbols_filter:
-        wanted = {s.strip().upper() for s in symbols_filter if s.strip()}
-        existing_set = set(existing_names)
-        target_names = sorted(wanted & existing_set)
-    else:
-        target_names = existing_names
-
-    universe_by_sym: dict[str, Any] = {}
-    try:
-        for inst in load_universe("nifty500"):
-            universe_by_sym[inst.symbol.upper()] = inst
-    except Exception:
-        universe_by_sym = {}
-
-    return [universe_by_sym.get(sym) or Equity.of("NSE", sym) for sym in target_names]
-
-
-def _data_root() -> Path:
-    override = os.environ.get("TRADEX_DATALAKE_ROOT", "").strip()
-    if override:
-        return Path(override)
-    return Path(__file__).resolve().parents[4] / "data"
-
-
 def _run_gap_sync(args: dict[str, Any]) -> dict[str, Any]:
     """Bridge ``cmd_gap_sync`` contract behind the core lake door.
 
@@ -232,7 +179,7 @@ def _run_gap_sync(args: dict[str, Any]) -> dict[str, Any]:
     budget_seconds = max(10, min(3600, int(args.get("budget_seconds", 900) or 900)))
     dry_run = bool(args.get("dry_run", False))
 
-    instruments = _discover_existing_instruments(symbols_filter)
+    instruments = store.discover_existing_instruments(symbols_filter)
     if not instruments:
         return {
             "ok": False,
@@ -249,9 +196,9 @@ def _run_gap_sync(args: dict[str, Any]) -> dict[str, Any]:
         sync_lock,
     )
 
-    end = datetime.now()
+    end = store.now()
     start = end - timedelta(days=lookback_days)
-    store = ParquetStorage(_data_root())
+    parquet_store = ParquetStorage(store.data_root())
 
     if dry_run:
         from tradex_brokers import PaperBroker
@@ -259,7 +206,7 @@ def _run_gap_sync(args: dict[str, Any]) -> dict[str, Any]:
         broker = PaperBroker()
         svc = SyncService(
             broker,
-            store,
+            parquet_store,
             SyncConfig(
                 timeframe="1m",
                 batch_size=20,
@@ -309,7 +256,7 @@ def _run_gap_sync(args: dict[str, Any]) -> dict[str, Any]:
 
     svc = SyncService(
         broker,
-        store,
+        parquet_store,
         SyncConfig(
             timeframe="1m",
             batch_size=20,
@@ -319,7 +266,7 @@ def _run_gap_sync(args: dict[str, Any]) -> dict[str, Any]:
     )
 
     try:
-        with sync_lock(_data_root()):
+        with sync_lock(store.data_root()):
             report = svc.converge(
                 active_instruments, start, end, holidays=NSE_HOLIDAYS
             )
@@ -331,7 +278,7 @@ def _run_gap_sync(args: dict[str, Any]) -> dict[str, Any]:
         }
 
     if getattr(report, "written", 0) > 0:
-        _invalidate_lake_cache()
+        store.invalidate_lake_cache()
 
     return {
         "ok": True,
@@ -379,7 +326,7 @@ def _gap_sync_worker(args: dict[str, Any]) -> None:
     except Exception as exc:  # converge failures settle as a failed job
         report = {"ok": False, "error": "gap_sync_failed", "detail": str(exc)}
     with _gap_sync_lock:
-        _gap_sync_job["finished_at"] = datetime.now().isoformat()
+        _gap_sync_job["finished_at"] = store.now().isoformat()
         _gap_sync_job["last_report"] = report
         if report.get("ok") is True:
             _gap_sync_job["status"] = "completed"
@@ -391,142 +338,10 @@ def _gap_sync_worker(args: dict[str, Any]) -> None:
             )
 
 
-_LAKE_CACHE_TTL_S = 300.0
-_LAKE_CACHE_MAXSIZE = 256
-
-_lake_result_cache = TTLCache(maxsize=_LAKE_CACHE_MAXSIZE)
-_lake_flights = SingleFlight()
-
-
-def _invalidate_lake_cache() -> None:
-    _lake_result_cache.clear()
-
-
-def _mark_lake_cache_stale() -> None:
-    """After a live-sync write: serve what is cached while it is recomputed."""
-    _lake_result_cache.mark_stale(time.monotonic())
-
-
-def _cached_lake_call(
-    key: tuple[Any, ...],
-    fn: Callable[[], dict[str, Any]],
-    ttl_seconds: float = _LAKE_CACHE_TTL_S,
-) -> dict[str, Any]:
-    result = cached_call(
-        _lake_result_cache,
-        _lake_flights,
-        key,
-        fn,
-        ttl_seconds,
-        keep=lambda value: isinstance(value, dict) and value.get("ok") is True,
-    )
-    return dict(result) if isinstance(result, dict) else result
-
-
-def _make_query_service(
-    symbols: tuple[str, ...] = (), months: tuple[tuple[int, int], ...] = ()
-):
-    """A query service over the lake, or over only ``symbols``/``months`` of it.
-
-    Scope it whenever the caller knows what it reads: the unscoped views list
-    every file in the lake before a filter can prune them (seconds per query),
-    while a scoped one names the partitions and answers in a fraction of that.
-    Raises ``FileNotFoundError`` when the scope holds no partition at all.
-    """
-    from duck_analytics import AnalyticsConfig, DuckDBCatalog
-    from duck_analytics.query import QueryService
-
-    cfg = AnalyticsConfig(base_path=_ohlcv_base_path(), symbols=symbols, months=months)
-    cat = DuckDBCatalog(cfg)
-    cat.connection.execute("SET enable_progress_bar = false;")
-    cat.connection.execute("SET threads TO 4;")
-    return cat, QueryService(cat, cfg)
-
-
-def _lake_universe_symbols() -> list[str]:
-    """Every stock ``symbol=*`` partition on disk, sorted (benchmarks left out).
-
-    One definition serves both the denominator the coverage floor divides by and
-    the member set the ``coverage`` statement enumerates, so the two cannot drift
-    into describing different universes. It is a directory listing, not a dated
-    membership source — which is exactly why the coverage policy shipped beside
-    it says ``exploratory_named_subset``.
-    """
-    from tradex_market_data.paths import BENCHMARK_SYMBOLS
-
-    ohlcv_dir = _ohlcv_base_path()
-    return sorted(
-        name
-        for p in ohlcv_dir.glob("symbol=*")
-        if p.is_dir() and "=" in p.name
-        and (name := p.name.split("=", 1)[1]) not in BENCHMARK_SYMBOLS
-    )
-
-
-def _recent_parquet_files(
-    months_back: int = 3, symbols: list[str] | None = None
-) -> tuple[list[str], int]:
-    ohlcv_dir = _ohlcv_base_path()
-    existing_symbols = _lake_universe_symbols()
-    now = datetime.now()
-    ym_pairs: list[tuple[int, int]] = []
-    cur_y, cur_m = now.year, now.month
-    for _ in range(max(1, months_back)):
-        ym_pairs.append((cur_y, cur_m))
-        cur_m -= 1
-        if cur_m == 0:
-            cur_m = 12
-            cur_y -= 1
-    files: list[str] = []
-    sym_globs = [f"symbol={s}" for s in symbols] if symbols else ["symbol=*"]
-    for sym_glob in sym_globs:
-        for y, m in ym_pairs:
-            pattern = str(
-                # data.parquet only: the one file the query service reads.
-                ohlcv_dir / sym_glob / f"year={y}" / f"month={m:02d}" / "data.parquet"
-            )
-            files.extend(glob.glob(pattern))
-    if not symbols:
-        # A whole-lake scan is a scan of the stock universe: indices and the
-        # gold ETF stored for Market Overview would count as advancers,
-        # movers and screener rows. A caller that names symbols gets them.
-        from tradex_market_data.paths import BENCHMARK_SYMBOLS
-
-        skip = tuple(f"{os.sep}symbol={b}{os.sep}" for b in BENCHMARK_SYMBOLS)
-        files = [f for f in files if not any(part in f for part in skip)]
-    return sorted(files), len(existing_symbols)
-
-
-#: The service's hard row cap. Every lake_query statement asks for it together
-#: with ``require_complete``, so a result that would not fit raises instead of
-#: silently dropping rows and changing a ranking.
-_LAKE_ROW_CAP = 50_000
-_PARTITION = re.compile(r"symbol=([^/\\]+)[/\\]year=(\d+)[/\\]month=(\d+)")
-
-
-def _service_for_files(files: list[str]):
-    """A query service over the partitions ``_recent_parquet_files`` chose."""
-    scope = [m.groups() for f in files if (m := _PARTITION.search(f))]
-    return _make_query_service(
-        symbols=tuple(sorted({s for s, _, _ in scope})),
-        months=tuple(sorted({(int(y), int(mo)) for _, y, mo in scope})),
-    )
-
-
-def _gap_metadata(max_date_str: str | None) -> tuple[str, bool]:
-    from tradex_domain.market_calendar import NSE_HOLIDAYS
-    from tradex_market_data.sync_service import last_closed
-
-    expected_dt = last_closed(datetime.now(), NSE_HOLIDAYS)
-    expected_date_str = expected_dt.date().isoformat()
-    has_gap = max_date_str is None or max_date_str < expected_date_str
-    return expected_date_str, has_gap
-
-
 def _run_breadth(dma: int, days: int) -> dict[str, Any]:
     months_needed = max(3, min(14, int(((dma * 1.7) + days * 2) / 28) + 2))
-    recent_files, universe_count = _recent_parquet_files(months_back=months_needed)
-    expected_date_str, has_gap = _gap_metadata(None)
+    recent_files, universe_count = store.recent_parquet_files(months_back=months_needed)
+    expected_date_str, has_gap = store.gap_metadata(None)
     if not recent_files:
         return {
             "ok": False,
@@ -538,7 +353,7 @@ def _run_breadth(dma: int, days: int) -> dict[str, Any]:
             "rows": [],
         }
 
-    cat, svc = _service_for_files(recent_files)
+    cat, svc = store.service_for_files(recent_files)
     try:
         sql = f"""
         WITH daily AS (
@@ -583,15 +398,15 @@ def _run_breadth(dma: int, days: int) -> dict[str, Any]:
         ORDER BY dt DESC
         LIMIT {days}
         """
-        cur = svc.execute(sql, limit=_LAKE_ROW_CAP, require_complete=True)
+        cur = svc.execute(sql, limit=store.LAKE_ROW_CAP, require_complete=True)
         cols = cur.columns
         rows = [
-            {col: _json_safe(val) for col, val in zip(cols, row)}
+            {col: store.json_safe(val) for col, val in zip(cols, row)}
             for row in cur.rows
         ]
         latest_full_date = rows[0]["date"] if rows else None
         latest_str = str(latest_full_date) if latest_full_date else None
-        expected_date_str, has_gap = _gap_metadata(latest_str)
+        expected_date_str, has_gap = store.gap_metadata(latest_str)
         return {
             "ok": True,
             "source": "datalake",
@@ -740,8 +555,8 @@ def _run_intraday_screener(
     order_by: str = "rank",
 ) -> dict[str, Any]:
     """With ``symbols``, facts for just those stocks: no limit and no list filters."""
-    recent_files, universe_count = _recent_parquet_files(months_back=3, symbols=symbols)
-    expected_date_str, _ = _gap_metadata(None)
+    recent_files, universe_count = store.recent_parquet_files(months_back=3, symbols=symbols)
+    expected_date_str, _ = store.gap_metadata(None)
     if not recent_files:
         return {
             "ok": False,
@@ -765,7 +580,7 @@ def _run_intraday_screener(
     )
     cap = "" if symbols else f"LIMIT {limit}"
 
-    cat, svc = _service_for_files(recent_files)
+    cat, svc = store.service_for_files(recent_files)
     try:
         sql = f"""
         WITH cutoff AS (
@@ -913,7 +728,7 @@ def _run_intraday_screener(
         {cap}
         """
 
-        cur = svc.execute(sql, limit=_LAKE_ROW_CAP, require_complete=True)
+        cur = svc.execute(sql, limit=store.LAKE_ROW_CAP, require_complete=True)
         cols = cur.columns
         raw_rows = cur.rows
 
@@ -925,7 +740,7 @@ def _run_intraday_screener(
         lagging_symbols_count = 0
         rows: list[dict[str, Any]] = []
         for row in raw_rows:
-            rec = {col: _json_safe(val) for col, val in zip(cols, row)}
+            rec = {col: store.json_safe(val) for col, val in zip(cols, row)}
             data_max_date = rec.pop("data_max_date", None)
             evaluated_symbols = int(rec.pop("evaluated_symbols", 0) or 0)
             advances = int(rec.pop("advances", 0) or 0)
@@ -939,13 +754,13 @@ def _run_intraday_screener(
         shortlisted_syms = [str(r["symbol"]) for r in rows if r.get("symbol")]
         # An empty list would read the whole lake.
         yr_files = (
-            _recent_parquet_files(months_back=13, symbols=shortlisted_syms)[0]
+            store.recent_parquet_files(months_back=13, symbols=shortlisted_syms)[0]
             if shortlisted_syms
             else []
         )
         hl_map: dict[str, tuple[float, float]] = {}
         if yr_files:
-            hl_cat, hl_svc = _service_for_files(yr_files)
+            hl_cat, hl_svc = store.service_for_files(yr_files)
             with hl_cat:
                 hl_rows = hl_svc.execute(
                     """
@@ -956,7 +771,7 @@ def _run_intraday_screener(
                     GROUP BY symbol
                     """,
                     [data_max_date],
-                    limit=_LAKE_ROW_CAP, require_complete=True,
+                    limit=store.LAKE_ROW_CAP, require_complete=True,
                 ).rows
             for sym, hi, lo in hl_rows:
                 if sym and hi is not None and lo is not None:
@@ -973,7 +788,7 @@ def _run_intraday_screener(
                 or (lo > 0 and ((px - lo) / lo) <= 0.03)
             )
 
-        expected_date_str, has_gap = _gap_metadata(data_max_date)
+        expected_date_str, has_gap = store.gap_metadata(data_max_date)
         return {
             "ok": True,
             "source": "datalake",
@@ -1031,7 +846,7 @@ def _apply_official_change(
 ) -> list[dict[str, Any]]:
     from tradex_domain.market_calendar import IST
 
-    today = datetime.now(IST).date()
+    today = store.now(IST).date()
     # Only today's rows can change, so a closed market costs no broker call.
     ids = [f"NSE:{r['symbol']}" for r in rows if r.get("last_date") == today.isoformat()]
     quotes: dict[str, dict[str, Any]] = {}
@@ -1102,7 +917,7 @@ def _lake_day_coverage(
               AND timestamp::TIME <= CAST(? AS TIME)
             """,
             [day.isoformat(), MARKET_OPEN_STR, f"{scan_time}:00"],
-            limit=_LAKE_ROW_CAP, require_complete=True,
+            limit=store.LAKE_ROW_CAP, require_complete=True,
         )
         holding = {str(r[0]) for r in cur.rows} & set(members)
 
@@ -1173,13 +988,13 @@ def _run_run_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
     months_needed = max(
         2, min(8, int(((above_sma_days or 20) + vol_lookback) * 1.7 / 28) + 2)
     )
-    recent_files, universe_count = _recent_parquet_files(
+    recent_files, universe_count = store.recent_parquet_files(
         months_back=months_needed
     )
     # The same listing ``universe_count`` was counted from, kept as names so the
     # coverage statement can enumerate who is missing, not only how many.
-    universe_members = _lake_universe_symbols()
-    expected_date_str, _ = _gap_metadata(None)
+    universe_members = store.lake_universe_symbols()
+    expected_date_str, _ = store.gap_metadata(None)
     if not recent_files:
         return {
             "ok": False,
@@ -1228,7 +1043,7 @@ def _run_run_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
         rank_by=rank_by,
     )
 
-    cat, svc = _service_for_files(recent_files)
+    cat, svc = store.service_for_files(recent_files)
     try:
         if not (as_of_date and re.fullmatch(r"\d{4}-\d{2}-\d{2}", as_of_date)):
             day_filter = (
@@ -1273,14 +1088,14 @@ def _run_run_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
         ORDER BY f.day_rank ASC
         LIMIT {max_picks}
         """
-        cur = svc.execute(sql, limit=_LAKE_ROW_CAP, require_complete=True)
+        cur = svc.execute(sql, limit=store.LAKE_ROW_CAP, require_complete=True)
         cols = cur.columns
         raw_rows = cur.rows
         data_max_date = None
         full_cov_date = None
         rows: list[dict[str, Any]] = []
         for r in raw_rows:
-            rec = {c: _json_safe(v) for c, v in zip(cols, r)}
+            rec = {c: store.json_safe(v) for c, v in zip(cols, r)}
             data_max_date = rec.pop("data_max_date", None)
             full_cov_date = rec.pop("full_coverage_date", None)
             rows.append(rec)
@@ -1291,7 +1106,7 @@ def _run_run_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
             if row0 and row0[0]:
                 data_max_date = str(row0[0])
 
-        _, has_gap = _gap_metadata(full_cov_date or data_max_date)
+        _, has_gap = store.gap_metadata(full_cov_date or data_max_date)
         # ``as_of_date`` semantics are unchanged; ``coverage`` only states what
         # that same date holds. Which of the three sources named it is disclosed
         # so the desk can tell a requested day from one the floor admitted.
@@ -1398,10 +1213,10 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
         + 20
     )
     months_needed = max(2, min(12, int(total_hist_days / 28) + 2))
-    recent_files, universe_count = _recent_parquet_files(
+    recent_files, universe_count = store.recent_parquet_files(
         months_back=months_needed
     )
-    expected_date_str, _ = _gap_metadata(None)
+    expected_date_str, _ = store.gap_metadata(None)
     if not recent_files:
         return {"ok": False, "error": "empty_datalake", "universe_count": universe_count}
 
@@ -1454,7 +1269,7 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-    cat, svc = _service_for_files(recent_files)
+    cat, svc = store.service_for_files(recent_files)
     try:
         sql = f"""
         {ctes},
@@ -1482,7 +1297,7 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
         FROM picks
         ORDER BY dt ASC, day_rank ASC
         """
-        cur = svc.execute(sql, limit=_LAKE_ROW_CAP, require_complete=True)
+        cur = svc.execute(sql, limit=store.LAKE_ROW_CAP, require_complete=True)
         cols = cur.columns
         pick_rows = [dict(zip(cols, r)) for r in cur.rows]
 
@@ -1511,7 +1326,7 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
         eval_day_count = (
             int(meta_row[3]) if meta_row and meta_row[3] else lookback_days
         )
-        _, has_gap = _gap_metadata(period_end or data_max_date)
+        _, has_gap = store.gap_metadata(period_end or data_max_date)
 
         # Replay each pick on its own day's minute bars: buy at entry_time,
         # leave at the stop, the target or exit_time. One engine run per pick,
@@ -1725,62 +1540,8 @@ def _run_backtest_intraday_screener(args: dict[str, Any]) -> dict[str, Any]:
         cat.close()
 
 
-def _normalize_lake_symbol(raw: str) -> str:
-    sym = raw.strip().upper()
-    for prefix in ("NSE:", "BSE:", "IDX:"):
-        if sym.startswith(prefix):
-            sym = sym[len(prefix) :]
-            break
-    for suffix in (".NS", ".BO"):
-        if sym.endswith(suffix):
-            sym = sym[: -len(suffix)]
-            break
-    return sym
-
-
 _INTRADAY_BUCKET_MINUTES: dict[str, int] = {"1m": 1, "5m": 5, "15m": 15}
 
-
-
-
-def _newest_month() -> tuple[int, int] | None:
-    """The newest (year, month) partition any symbol holds, from directory names."""
-    base = _ohlcv_base_path()
-    years = {int(p.name[5:]) for p in base.glob("symbol=*/year=*") if p.name[5:].isdigit()}
-    if not years:
-        return None
-    year = max(years)
-    months = {
-        int(p.name[6:])
-        for p in base.glob(f"symbol=*/year={year}/month=*")
-        if p.name[6:].isdigit()
-    }
-    return (year, max(months)) if months else None
-
-
-def _latest_lake_date(svc=None) -> tuple[str | None, int]:
-    """The last stored session day and the stock count (benchmarks left out),
-    read from the newest month partition only (the whole-lake scan this
-    replaces took 10s+)."""
-    existing_symbols = _lake_universe_symbols()
-    sql = "SELECT max(timestamp)::DATE::VARCHAR AS max_date FROM ohlcv"
-    max_date: str | None = None
-    newest = _newest_month()
-    if newest is not None:
-        cat, scoped = _make_query_service(months=(newest,))
-        try:
-            res = scoped.execute(sql, limit=1)
-        finally:
-            cat.close()
-        if res.rows and res.rows[0] and res.rows[0][0] is not None:
-            max_date = str(res.rows[0][0])
-    if max_date is None and svc is not None:
-        # The newest month held no session bar (only phantom post-market ones):
-        # fall back to the wide read rather than report an empty lake.
-        res = svc.execute(f"{sql} WHERE year >= {datetime.now().year - 1}", limit=1)
-        if res.rows and res.rows[0] and res.rows[0][0] is not None:
-            max_date = str(res.rows[0][0])
-    return max_date, len(existing_symbols)
 
 
 def _run_momentum(
@@ -1792,8 +1553,8 @@ def _run_momentum(
 ) -> dict[str, Any]:
     from duck_analytics.config import months_between
 
-    max_date_str, universe_count = _latest_lake_date()
-    expected_date_str, has_gap = _gap_metadata(max_date_str)
+    max_date_str, universe_count = store.latest_lake_date()
+    expected_date_str, has_gap = store.gap_metadata(max_date_str)
     if not max_date_str:
         return {
             "ok": False,
@@ -1808,7 +1569,7 @@ def _run_momentum(
     # Need ~1.6x calendar days + warmup for 50 SMA + lookback
     cal_days = max(int(lookback * 1.65) + 120, 220)
     start_dt = end_dt - timedelta(days=cal_days)
-    cat, svc = _make_query_service(months=months_between(start_dt.date(), end_dt.date()))
+    cat, svc = store.make_query_service(months=months_between(start_dt.date(), end_dt.date()))
     try:
         min_year = start_dt.year
         start_iso = start_dt.date().isoformat()
@@ -1920,7 +1681,7 @@ def _run_momentum(
         min_symbol_last_date: str | None = None
         rows: list[dict[str, Any]] = []
         for row in res.rows:
-            rec = {col: _json_safe(val) for col, val in zip(res.columns, row)}
+            rec = {col: store.json_safe(val) for col, val in zip(res.columns, row)}
             evaluated_symbols = int(rec.pop("evaluated_symbols", 0) or 0)
             stale_symbols_count = int(rec.pop("stale_symbols_count", 0) or 0)
             min_raw = rec.pop("min_symbol_last_date", None)
@@ -1959,9 +1720,9 @@ def _run_query(
     try:
         # Unscoped calls pass no arguments, as they always have.
         cat, svc = (
-            _make_query_service(symbols=symbols, months=months)
+            store.make_query_service(symbols=symbols, months=months)
             if symbols or months
-            else _make_query_service()
+            else store.make_query_service()
         )
     except (FileNotFoundError, ValueError) as exc:
         return {"ok": False, "error": "empty_scope", "detail": str(exc)}
@@ -1971,7 +1732,7 @@ def _run_query(
             "ok": True,
             "source": "datalake",
             "columns": list(res.columns),
-            "rows": [[_json_safe(v) for v in row] for row in res.rows],
+            "rows": [[store.json_safe(v) for v in row] for row in res.rows],
             "row_count": res.row_count,
             "truncated": res.truncated,
             "point_in_time_safe": res.point_in_time_safe,
@@ -1992,7 +1753,7 @@ def _run_query(
 
 
 def _run_schema(view: str) -> dict[str, Any]:
-    cat, _svc = _make_query_service()
+    cat, _svc = store.make_query_service()
     try:
         columns = cat.schema_of(view)
     except ValueError as exc:
@@ -2010,7 +1771,7 @@ def _run_schema(view: str) -> dict[str, Any]:
 def _run_symbols() -> dict[str, Any]:
     # Partition directory names, not a DISTINCT over 27,000 files.
     names = sorted(
-        p.name.removeprefix("symbol=") for p in _ohlcv_base_path().glob("symbol=*") if p.is_dir()
+        p.name.removeprefix("symbol=") for p in store.ohlcv_base_path().glob("symbol=*") if p.is_dir()
     )
     return {"ok": True, "source": "datalake", "symbols": names, "count": len(names)}
 
@@ -2022,7 +1783,7 @@ def _run_date_range(symbol: str) -> dict[str, Any]:
         "detail": f"the lake holds no bars for {symbol!r}",
     }
     try:
-        cat, _svc = _make_query_service(symbols=(symbol,))
+        cat, _svc = store.make_query_service(symbols=(symbol,))
     except (FileNotFoundError, ValueError):
         return missing
     try:
@@ -2036,8 +1797,8 @@ def _run_date_range(symbol: str) -> dict[str, Any]:
         "ok": True,
         "source": "datalake",
         "symbol": symbol,
-        "start": _json_safe(start),
-        "end": _json_safe(end),
+        "start": store.json_safe(start),
+        "end": store.json_safe(end),
     }
 
 
@@ -2073,8 +1834,8 @@ async def lake_schema(view: str = "ohlcv") -> Any:
     """Columns of a lake view: ``ohlcv`` (session bars) or ``ohlcv_raw`` (everything stored)."""
     return _lake_response(
         await asyncio.to_thread(
-            _cached_lake_call,
-            ("schema", str(_ohlcv_base_path()), view),
+            store.cached_lake_call,
+            ("schema", str(store.ohlcv_base_path()), view),
             lambda: _run_schema(view),
         )
     )
@@ -2122,8 +1883,8 @@ def latest_breadth() -> dict[str, Any] | None:
 
     dma, days = 20, 10
     try:
-        rows = _cached_lake_call(
-            ("breadth", str(_ohlcv_base_path()), dma, days),
+        rows = store.cached_lake_call(
+            ("breadth", str(store.ohlcv_base_path()), dma, days),
             lambda: _run_breadth(dma, days),
         )["rows"]
     except (duckdb.Error, OSError, RuntimeError, ValueError):
@@ -2141,8 +1902,8 @@ async def lake_breadth(body: LakeBreadthRequest) -> Any:
     days = max(1, min(60, int(body.days or 10)))
     return _lake_response(
         await asyncio.to_thread(
-            _cached_lake_call,
-            ("breadth", str(_ohlcv_base_path()), dma, days),
+            store.cached_lake_call,
+            ("breadth", str(store.ohlcv_base_path()), dma, days),
             lambda: _run_breadth(dma, days),
         )
     )
@@ -2180,10 +1941,10 @@ async def lake_intraday_screener(
     symbols = sorted({s.upper() for s in body.symbols}) if body.symbols else None
 
     result = await asyncio.to_thread(
-        _cached_lake_call,
+        store.cached_lake_call,
         (
             "intraday_screener",
-            str(_ohlcv_base_path()),
+            str(store.ohlcv_base_path()),
             limit,
             min_price,
             min_avg_volume,
@@ -2283,7 +2044,7 @@ async def lake_gap_sync(body: LakeGapSyncRequest) -> Any:
             }
         _gap_sync_job.update(
             status="running",
-            started_at=datetime.now().isoformat(),
+            started_at=store.now().isoformat(),
             finished_at=None,
             last_error=None,
         )

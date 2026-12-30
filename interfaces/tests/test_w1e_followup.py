@@ -887,6 +887,7 @@ def test_a_missing_or_zero_official_close_keeps_the_row(quotes):
 def _screener_post(monkeypatch, quotes) -> "object":
     from tradex_domain.market_calendar import IST
     from tradex_interfaces.fastapi_app import create_app
+    from tradex_interfaces.lake import store as lake_store
     from tradex_interfaces.routes import lake_query
 
     today = datetime.now(IST).date().isoformat()
@@ -898,13 +899,13 @@ def _screener_post(monkeypatch, quotes) -> "object":
         "rows": [_lake_row(last_date=today)],
     }
     monkeypatch.setattr(lake_query, "_run_intraday_screener", lambda *a, **k: result)
-    lake_query._invalidate_lake_cache()
+    lake_store.invalidate_lake_cache()
     app = create_app()
     app.state.quotes = SimpleNamespace(quotes=quotes)
     try:
         return TestClient(app).post("/api/lake/intraday-screener", json={})
     finally:
-        lake_query._invalidate_lake_cache()
+        lake_store.invalidate_lake_cache()
 
 
 def _epoch_ms(ago: timedelta) -> int:

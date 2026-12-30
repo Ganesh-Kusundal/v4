@@ -331,12 +331,8 @@ def _wire_live_syncer(app: FastAPI, session: Any) -> None:
         from tradex_market_data.parquet_storage import ParquetStorage
         from tradex_market_data.paths import BENCHMARK_SYMBOLS
 
+        from tradex_interfaces.lake import store
         from tradex_interfaces.routes.deps import data_broker
-        from tradex_interfaces.routes.lake_query import (
-            _data_root,
-            _mark_lake_cache_stale,
-            _ohlcv_base_path,
-        )
         from tradex_interfaces.routes.market_overview import mark_overview_cache_stale
 
         broker = None
@@ -378,7 +374,7 @@ def _wire_live_syncer(app: FastAPI, session: Any) -> None:
                 benchmark_broker = dhan_rt.broker
                 benchmark_broker_name = "dhan"
 
-        ohlcv_dir = _ohlcv_base_path()
+        ohlcv_dir = store.ohlcv_base_path()
         existing_syms = {
             p.name.split("=", 1)[1].upper()
             for p in ohlcv_dir.glob("symbol=*")
@@ -396,14 +392,14 @@ def _wire_live_syncer(app: FastAPI, session: Any) -> None:
             return
 
         def _mark_caches_stale() -> None:
-            _mark_lake_cache_stale()
+            store.mark_lake_cache_stale()
             mark_overview_cache_stale()
 
         app.state.live_syncer = LiveMarketSyncer(
             broker=broker,
             broker_name=broker_name,
             quote_service=quotes,
-            store=ParquetStorage(_data_root()),
+            store=ParquetStorage(store.data_root()),
             instruments=instruments,
             benchmark_broker=benchmark_broker,
             benchmark_broker_name=benchmark_broker_name,
