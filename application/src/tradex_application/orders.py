@@ -127,17 +127,20 @@ def build_modify_request(
 ) -> OrderRequest | BracketOrderRequest:
     """Shape a PUT body into the request ``engine.modify`` expects.
 
-    An order that carries protective legs stays a full ``BracketOrderRequest``
-    (every field defaults to the current value, so a partial update is valid;
-    a bracket cannot be modified into a bare entry). Otherwise a plain
-    ``OrderRequest``. ``ValueError``/``KeyError`` are client errors.
+    An order with a target stays a full ``BracketOrderRequest`` (every field
+    defaults to the current value, so a partial update is valid; a bracket
+    cannot be modified into a bare entry). Otherwise a plain ``OrderRequest``
+    that keeps the order's stop and trail. ``ValueError``/``KeyError`` are
+    client errors.
     """
 
     def _opt(key: str, current: Any) -> Any:
         raw = body.get(key)
         return parse_price(raw, key) if raw is not None else current
 
-    if existing.stop_loss_price is not None or existing.target_price is not None:
+    stop = existing.stop_loss_price
+    has_legs = stop is not None or existing.target_price is not None
+    if has_legs and _opt("target_price", existing.target_price) is not None:
         side_raw = body.get("side")
         type_raw = body.get("order_type")
         qty_raw = body.get("quantity")
@@ -175,6 +178,9 @@ def build_modify_request(
         quantity=parse_quantity(qty_raw) if qty_raw is not None else existing.quantity,
         price=_opt("price", existing.price),
         trigger_price=_opt("trigger_price", existing.trigger_price),
+        # A new stop only replaces one the order already has.
+        stop_loss_price=None if stop is None else _opt("stop_loss_price", stop),
+        trailing_jump=existing.trailing_jump,
         time_in_force=TimeInForce(tif_raw) if tif_raw else existing.time_in_force,
         product_type=(
             parse_product(product_raw) if product_raw is not None else existing.product_type

@@ -222,3 +222,19 @@ def test_lookup_order_falls_back_to_broker() -> None:
     assert lookup_order(engine, broker, oid) == ("from-broker", oid)
     engine2 = SimpleNamespace(get_order=lambda _o: "from-engine")
     assert lookup_order(engine2, broker, oid) == "from-engine"
+
+
+def test_build_modify_request_stop_only_order_stays_plain_and_keeps_its_stop() -> None:
+    existing = _existing(
+        stop_loss_price=Price(Decimal("90")), trailing_jump=Price(Decimal("2"))
+    )
+    kept = build_modify_request(existing, {"quantity": 3}, "inst", CID)
+    assert type(kept) is OrderRequest
+    assert kept.stop_loss_price == Price(Decimal("90"))
+    assert kept.trailing_jump == Price(Decimal("2"))
+
+    moved = build_modify_request(existing, {"stop_loss_price": "92"}, "inst", CID)
+    assert moved.stop_loss_price == Price(Decimal("92"))
+
+    bare = build_modify_request(_existing(), {"stop_loss_price": "92"}, "inst", CID)
+    assert bare.stop_loss_price is None

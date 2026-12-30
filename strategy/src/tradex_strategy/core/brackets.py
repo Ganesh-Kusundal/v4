@@ -26,7 +26,7 @@ it. A lone target protects nothing and is dropped loudly.
 the declared target. A level on the wrong side of the actual entry is dropped
 and logged instead of raising mid-run: the venue would reject it anyway, and a
 run that dies on bar 4,000 of 5,000 is worse than a run with one unprotected
-trade. The dropped pair is visible in the log, never silently applied.
+trade. Every dropped level is logged, never silently applied.
 """
 
 from __future__ import annotations
@@ -154,6 +154,9 @@ def protective_request(
         if isinstance(metadata, dict)
         else None
     )
+    # An exit protects nothing, and live would refuse it for carrying a leg.
+    if isinstance(metadata, dict) and metadata.get(REDUCE_ONLY_KEY):
+        stop = target = trailing = None
     legs: _ProtectiveLegs = {}
     if stop is not None and target is not None:
         if is_valid_bracket(signal.direction, entry, stop, target):

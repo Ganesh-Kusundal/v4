@@ -960,6 +960,10 @@ class ProtectiveExitModel:
             ):
                 return
         elif not is_valid_stop(f.side, Price(value=entry), Price(value=stop)):
+            log.warning(
+                "stop %s is already past the %s fill at %s for %s; not armed",
+                stop, f.side.value, entry, f.instrument.instrument_id,
+            )
             return
         sid = strategy_id if strategy_id is not None else self._resolve_strategy_id(f)
         key = self._bracket_key(sid, f.instrument.instrument_id)

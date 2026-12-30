@@ -121,7 +121,8 @@ def test_a_refused_exit_is_tried_once_per_bar_and_stays_armed():
     assert len(engine.requests) == 2
 
 
-def test_a_lone_stop_on_the_wrong_side_is_not_armed():
+def test_a_lone_stop_on_the_wrong_side_is_not_armed(caplog):
     engine, model = _armed(1020.0, None)  # entry 1010, BUY
+    assert "not armed" in caplog.text
     model.maybe_exit(_bar(1010.0, 1012.0, 1005.0, 1008.0))
     assert engine.requests == []

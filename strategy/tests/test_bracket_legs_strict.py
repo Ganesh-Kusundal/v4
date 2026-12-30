@@ -16,6 +16,7 @@ from tradex_domain.instruments import Equity
 from tradex_domain.strategy import Signal
 from tradex_domain.value_objects import Price, Quantity
 from tradex_strategy.core.brackets import protective_request
+from tradex_strategy.core.signal_builder import build_signal
 
 
 def _signal(stop: str | None, target: str | None) -> Signal:
@@ -83,3 +84,17 @@ def test_valid_bracket_returns_bracket_request() -> None:
     assert req.__class__.__name__ == "BracketOrderRequest"
     assert req.stop_loss_price.value == Decimal("90")
     assert req.target_price.value == Decimal("110")
+
+
+def test_a_reduce_only_signal_carries_no_leg() -> None:
+    signal = build_signal(
+        Equity.of("NSE", "RELIANCE"), OrderSide.SELL, "exit", stop=110.0, reduce_only=True,
+        metadata={"trailing_jump": 2.0},
+    )
+    req = protective_request(
+        signal=signal,
+        entry=Price(value=Decimal("100")),
+        quantity=Quantity(value=Decimal("10")),
+    )
+    assert req.stop_loss_price is None
+    assert req.trailing_jump is None

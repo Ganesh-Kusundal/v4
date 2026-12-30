@@ -76,7 +76,7 @@ class _Once:
         return None
 
 
-def _pipeline(strategy: Any, **knobs: Any) -> Any:
+def _pipeline(strategy: Any, execution: ExecutionKnobs | None = None, **knobs: Any) -> Any:
     pipeline = build_pipeline(
         plan=PlanSpec(
             universe=("NSE:RELIANCE",), screen=None, scan=None,
@@ -97,7 +97,7 @@ def _pipeline(strategy: Any, **knobs: Any) -> Any:
         metrics=None,
         bus_threading="plain",
         corporate_actions=None,
-        execution=ExecutionKnobs.backtest(tick_exits=True, **knobs),
+        execution=execution or ExecutionKnobs.backtest(tick_exits=True, **knobs),
         sizer=PositionSizer(
             max_order_value=Decimal("20000"), risk_fraction=Decimal("0.01"),
             equity=Decimal("100000"), fallback_notional=Decimal("20000"), label="test",
@@ -174,3 +174,18 @@ def test_warmup_quotes_do_not_reach_the_exit_check() -> None:
 def test_bar_volume_caps_are_refused() -> None:
     with pytest.raises(ValueError, match="partial_fills"):
         ExecutionKnobs.backtest(tick_exits=True, partial_fills=True)
+
+
+def test_paper_stop_without_a_target_exits_on_the_bar_through_it() -> None:
+    class _LoneStop(_Once):
+        def _enter(self, source: str, ts: Any) -> Any:
+            if self._on != source:
+                return None
+            self._on = "done"
+            return build_signal(_INST, OrderSide.BUY, "entry", ts, stop=99.0)
+
+    pipeline = _pipeline(_LoneStop(), execution=ExecutionKnobs())  # paper/live defaults
+    pipeline.step(_bar(0))
+    pipeline.step(_bar(1))  # next-open entry
+    pipeline.step(_bar(2, "98"))
+    assert [f[1:] for f in _fills(pipeline)] == [("BUY", 100.0, None), ("SELL", 98.0, "stop")]
