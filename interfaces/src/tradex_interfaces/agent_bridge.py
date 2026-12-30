@@ -26,9 +26,9 @@ if TYPE_CHECKING:
 
 
 def _lake() -> Any:
-    from tradex_interfaces.routes import lake_query
+    from tradex_interfaces import lake
 
-    return lake_query
+    return lake
 
 
 def _overview_loader() -> Any:

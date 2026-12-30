@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from tradex_application.desk.indicators import Bar
+from tradex_interfaces.lake import intraday
 from tradex_interfaces.lake import store as lake_store
 from tradex_interfaces.routes import lake_query, market_overview
 
@@ -89,7 +90,7 @@ def test_screener_cache_keeps_different_requests_apart(monkeypatch) -> None:
         calls.append(kwargs)
         return {"ok": True}
 
-    monkeypatch.setattr(lake_query, "_run_intraday_screener", fake)
+    monkeypatch.setattr(intraday, "run_intraday_screener", fake)
     lake_store.invalidate_lake_cache()
     for body in (
         {"symbols": ["AAA"]},

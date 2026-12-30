@@ -31,8 +31,8 @@ def test_local_and_backend_tools_partition_allowlist() -> None:
 
 def test_bridge_runs_datalake_tool_locally_without_backend(monkeypatch) -> None:
     fake_lake = SimpleNamespace(
-        _cached_lake_call=lambda key, fn: fn(),
-        _run_query=lambda sql, limit, symbols=(), months=(): {
+        cached_lake_call=lambda key, fn: fn(),
+        run_query=lambda sql, limit, symbols=(), months=(): {
             "ok": True,
             "columns": ["symbol", "n"],
             "rows": [["RELIANCE", 5]],

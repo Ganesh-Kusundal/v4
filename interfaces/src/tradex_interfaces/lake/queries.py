@@ -68,7 +68,9 @@ def run_schema(view: str) -> dict[str, Any]:
 def run_symbols() -> dict[str, Any]:
     # Partition directory names, not a DISTINCT over 27,000 files.
     names = sorted(
-        p.name.removeprefix("symbol=") for p in store.ohlcv_base_path().glob("symbol=*") if p.is_dir()
+        p.name.removeprefix("symbol=")
+        for p in store.ohlcv_base_path().glob("symbol=*")
+        if p.is_dir()
     )
     return {"ok": True, "source": "datalake", "symbols": names, "count": len(names)}
 

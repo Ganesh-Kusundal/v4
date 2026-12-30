@@ -492,24 +492,6 @@ def _lake() -> Any:
     return bound("lake")
 
 
-def _lake_store() -> Any:
-    from tradex_interfaces.lake import store
-
-    return store
-
-
-def _lake_queries() -> Any:
-    from tradex_interfaces.lake import queries
-
-    return queries
-
-
-def _lake_screeners() -> Any:
-    from tradex_interfaces.lake import screeners
-
-    return screeners
-
-
 def instrument_search(
     *, query: str, asset_class: str | None = None, limit: int = DEFAULT_SEARCH_LIMIT
 ) -> dict[str, Any]:
@@ -526,7 +508,7 @@ def instrument_search(
     # what the model did with a bare [] here.
     needle = (text.upper().split(":")[-1].split() or [""])[0]
     stored = sorted(
-        p.name.split("=", 1)[1] for p in _lake_store().ohlcv_base_path().glob("symbol=*")
+        p.name.split("=", 1)[1] for p in _lake().ohlcv_base_path().glob("symbol=*")
     )
     hits = [s for s in stored if needle and needle in s][:capped]
     return {
@@ -627,7 +609,7 @@ def market_overview_tiles(*, range_input: str = "3M", market: str = "IN") -> dic
         bound("overview_loader"),
         range_input=range_input,
         market_input=market,
-        stock_breadth=_lake_screeners().latest_breadth,
+        stock_breadth=_lake().latest_breadth,
     )
 
 
@@ -671,7 +653,7 @@ def screen_universe_momentum(
     way = "weak" if str(direction).strip().lower() == "weak" else "strong"
     capped = max(1, min(50, int(limit)))
     return dict(
-        _lake_screeners().run_momentum(
+        _lake().run_momentum(
             lookback, way, capped, max(0.0, float(min_price)), bool(only_above_sma50)
         )
     )
@@ -681,7 +663,7 @@ def get_market_breadth(*, dma: int = 50, days: int = 10) -> dict[str, Any]:
     """MCP tool: how many stored symbols are above a moving average."""
     window = max(5, min(200, int(dma)))
     span = max(1, min(60, int(days)))
-    return dict(_lake_screeners().run_breadth(window, span))
+    return dict(_lake().run_breadth(window, span))
 
 
 def get_top_movers(
@@ -692,7 +674,7 @@ def get_top_movers(
     # one scan through the lake routes' single-flight cache.
     key = ("agent_top_movers", str(date or "")[:10], str(direction).strip().lower()[:3], int(limit))
     return dict(
-        _lake_store().cached_lake_call(
+        _lake().cached_lake_call(
             key, lambda: _top_movers(date=date, direction=direction, limit=limit)
         )
     )
@@ -701,7 +683,7 @@ def get_top_movers(
 def _top_movers(*, date: str | None, direction: str, limit: int) -> dict[str, Any]:
     from duck_analytics.config import months_between
 
-    latest_day, _ = _lake_store().latest_lake_date()
+    latest_day, _ = _lake().latest_lake_date()
     if not latest_day:
         return {"ok": False, "error": "lake_empty", "detail": "no stored session bars"}
     latest_day = str(latest_day)[:10]
@@ -712,7 +694,7 @@ def _top_movers(*, date: str | None, direction: str, limit: int) -> dict[str, An
     capped = max(1, min(50, int(limit)))
     end = datetime.fromisoformat(day_s).date()
     # Only the months the comparison reads: 18s over the whole-lake view, ~1s scoped.
-    res = _lake_queries().run_query(
+    res = _lake().run_query(
         f"""WITH d AS (
               SELECT symbol, CAST(timestamp AS DATE) AS day,
                      arg_max(close, timestamp) AS close, max(timestamp) AS last_ts
@@ -793,9 +775,9 @@ def query_datalake_sql(
     # Single-flight on the exact statement: a model that re-sends a slow query
     # waits for the first run instead of starting a second scan beside it.
     result = dict(
-        _lake_store().cached_lake_call(
+        _lake().cached_lake_call(
             ("agent_sql", text, capped, scope, months),
-            lambda: _lake_queries().run_query(text, capped, symbols=scope, months=months),
+            lambda: _lake().run_query(text, capped, symbols=scope, months=months),
         )
     )
     if not scope and not months:
@@ -811,16 +793,12 @@ def run_intraday_screener(**params: Any) -> dict[str, Any]:
     Arguments arrive as the route's own request body does, so the tool and the
     route cannot diverge on a filter default.
     """
-    from tradex_interfaces.lake import intraday
-
-    return dict(intraday.run_intraday_screener_run(dict(params)))
+    return dict(_lake().run_intraday_screener_run(dict(params)))
 
 
 def backtest_intraday_screener(**params: Any) -> dict[str, Any]:
     """MCP tool: backtest the intraday screener over the stored sessions."""
-    from tradex_interfaces.lake import intraday_backtest
-
-    return dict(intraday_backtest.run_intraday_screener_backtest(dict(params)))
+    return dict(_lake().run_intraday_screener_backtest(dict(params)))
 
 
 _API_TIMEOUT_S = 120.0

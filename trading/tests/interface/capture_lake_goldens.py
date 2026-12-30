@@ -50,6 +50,19 @@ import test_lake_intraday_parity as intraday_suite  # noqa: E402
 import test_lake_momentum_parity as momentum_suite  # noqa: E402
 
 LAKE_QUERY_SOURCE = REPO_ROOT / "interfaces/src/tradex_interfaces/routes/lake_query.py"
+LAKE_SERVICE_SOURCES = sorted(
+    (REPO_ROOT / "interfaces/src/tradex_interfaces/lake").glob("*.py")
+)
+
+
+def _lake_source_hash() -> str:
+    digest = hashlib.sha256()
+    for path in (LAKE_QUERY_SOURCE, *LAKE_SERVICE_SOURCES):
+        rel = path.relative_to(REPO_ROOT).as_posix().encode("utf-8")
+        digest.update(rel + b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
 
 
 def _anchor_rows(module) -> dict[str, int]:
@@ -76,7 +89,7 @@ def _provenance(module, command: str, extra: dict | None = None) -> dict:
         "synthetic_data": False,
         "datalake_root": str(module.DATA_ROOT),
         "anchor_partitions": _anchor_rows(module),
-        "lake_query_sha256": hashlib.sha256(LAKE_QUERY_SOURCE.read_bytes()).hexdigest(),
+        "lake_query_sha256": _lake_source_hash(),
         **(extra or {}),
     }
 

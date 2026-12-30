@@ -101,7 +101,7 @@ def chart_order_status(status: Any) -> str:
 
 #: Strategy registry is owned by the application layer so the effective run
 #: spec hashed by research and the strategy the chart builds share one table.
-from tradex_application.backtest_runs import (  # noqa: E402
+from tradex_application.backtest_runs import (  # noqa: E402, I001
     STRATEGY_DEFAULTS as _STRATEGY_DEFAULTS,
     STRATEGY_FACTORIES as _STRATEGY_FACTORIES,
     STRATEGY_PARAM_TYPES as _STRATEGY_PARAM_TYPES,

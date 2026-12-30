@@ -119,10 +119,9 @@ _ALLOWED: dict[str, set[str]] = {
         "tradex_analytics",
         "tradex_runtime",
         "tradex_agent",
-        # ``routes/lake_query.py`` lazily imports the DuckDB query service
-        # for the datalake query route; duck_analytics depends only on
-        # tradex_domain, so the edge stays acyclic. Revisit if the route
-        # grows beyond lake queries (a facade would remove it entirely).
+        # ``lake/`` lazily imports the DuckDB query service for lake SQL;
+        # duck_analytics depends only on tradex_domain, so the edge stays
+        # acyclic. Revisit if the service grows beyond lake queries.
         "duck_analytics",
     },
     "runtime": {

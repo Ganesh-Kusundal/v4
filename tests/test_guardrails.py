@@ -542,3 +542,21 @@ def test_env_writes_only_in_config_and_documented_exceptions() -> None:
     }
     bad = [h for h in _scan_hits(pattern) if h.split(":", 1)[0] not in allowed_files]
     assert not bad, "os.environ write outside config/env.py:\n" + "\n".join(bad)
+
+def test_lake_business_logic_lives_outside_route_modules() -> None:
+    """Lake service functions live under lake/, not routes/lake_query.py or lake_simulator.py."""
+    forbidden_in_routes = {
+        "_run_query", "_run_schema", "_run_symbols", "_run_date_range", "_run_bars",
+        "_run_breadth", "latest_breadth", "_run_momentum", "_run_intraday_screener",
+        "_run_run_intraday_screener", "_run_backtest_intraday_screener",
+        "_run_gap_sync", "_gap_sync_worker", "_run_simulate", "_run_portfolio",
+        "_run_correlation", "_load_daily_bars", "_load_daily_bars_batch",
+    }
+    route_dir = _ROOT / "interfaces/src/tradex_interfaces/routes"
+    found: list[str] = []
+    for name in ("lake_query.py", "lake_simulator.py"):
+        tree = ast.parse((route_dir / name).read_text(encoding="utf-8"), filename=name)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in forbidden_in_routes:
+                found.append(f"{name}:{node.lineno}:{node.name}")
+    assert not found, "lake business logic still defined in a route module:\n" + "\n".join(found)
