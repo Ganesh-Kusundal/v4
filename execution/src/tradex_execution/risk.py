@@ -411,14 +411,7 @@ class RiskManager:
         if self._positions_provider is None:
             return False
         try:
-            held = sum(
-                (p.quantity.value for p in self._positions_provider()
-                 if p.instrument == request.instrument),
-                Decimal(0),
-            )
-            closable = held if request.side is OrderSide.SELL else -held
-            if closable <= 0:
-                return False
+            # Orders before positions: a fill between the reads must cost room, never add it.
             orders = (self._orders_provider() or []) if self._orders_provider else []
             working = sum(
                 (residual for item, residual, _ in self._working(
@@ -427,6 +420,14 @@ class RiskManager:
                 ) if item.side is request.side and item.instrument == request.instrument),
                 Decimal(0),
             )
+            held = sum(
+                (p.quantity.value for p in self._positions_provider()
+                 if p.instrument == request.instrument),
+                Decimal(0),
+            )
+            closable = held if request.side is OrderSide.SELL else -held
+            if closable <= 0:
+                return False
             return bool(request.quantity.value + working <= closable)
         except Exception as exc:  # noqa: BLE001 - unreadable means unproven: every gate applies
             log.warning("risk reduction proof failed: %s", exc)
@@ -632,8 +633,7 @@ class RiskManager:
 
         ``_incoming_exposure`` reports zero for an order it cannot value. Zero
         then compares as "affordable", which admits an order whose cost was
-        never computed — a BUY closing a short with no quote is the case that
-        reaches here, because reducing exposure skips the fresh-mark gate. Under
+        never computed. A proven reduction never gets here. Under
         ``fail_closed_cash`` a missing number is a stop, not a pass.
         """
         if not self.fail_closed_cash:
@@ -748,8 +748,8 @@ class RiskManager:
     def bind_cash_provider(self, provider: Callable[[], Decimal | None]) -> None:
         """Bind a zero-arg callable returning available cash (Decimal).
 
-        When bound, every BUY in :meth:`check` is rejected if its incoming
-        notional exceeds the returned cash. A SELL that only reduces a long is
+        When bound, a BUY in :meth:`check` is rejected if its incoming
+        notional exceeds the returned cash. A proven reduction (either side) is
         never cash-gated; one that opens or grows a short must fit in free cash
         (cash less the short notional already open).
         """

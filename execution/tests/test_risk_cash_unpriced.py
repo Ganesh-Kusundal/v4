@@ -56,6 +56,7 @@ def test_buy_closing_a_short_without_a_quote_is_allowed() -> None:
     assert rm.check(_buy(quantity="6")) is False, (
         "a zero notional was treated as a passed cash check"
     )
+    assert rm._last_deny_reason == "unknown_market_value"
 
 
 def test_buy_closing_a_short_with_a_quote_is_allowed() -> None:

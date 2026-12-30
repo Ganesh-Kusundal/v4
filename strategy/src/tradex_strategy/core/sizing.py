@@ -383,14 +383,11 @@ class HeldClampSizer:
         # position would leave a residual, so it is sized to the position.
         if not reducing or sized == units or (sized < units and not reduce_only):
             return decision
-        target = units
-        if target == sized:
-            return decision
-        ratio = target / sized
+        ratio = units / sized
         return replace(
             decision,
-            quantity=Quantity(target),
-            reason=f"{decision.reason}; exit sized to held {target}",
+            quantity=Quantity(units),
+            reason=f"{decision.reason}; exit sized to held {units}",
             clamped_by=CLAMP_HELD_POSITION,
             lots=decision.lots * ratio if decision.lots is not None else None,
             notional=decision.notional * ratio if decision.notional is not None else None,

@@ -7,10 +7,10 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
-from tradex_domain.enums import OrderSide, OrderType, TimeInForce
-from tradex_domain.execution import OrderRequest, Position
+from tradex_domain.enums import OrderSide, OrderStatus, OrderType, TimeInForce
+from tradex_domain.execution import Order, OrderRequest, Position
 from tradex_domain.instruments import Equity
-from tradex_domain.value_objects import Money, Price, Quantity
+from tradex_domain.value_objects import Money, OrderId, Price, Quantity
 from tradex_execution.risk import RiskManager
 
 SELL, BUY = OrderSide.SELL, OrderSide.BUY
@@ -102,3 +102,57 @@ def test_unreadable_positions_prove_nothing():
 def test_live_switch_still_blocks_a_close():
     rm = RiskManager(positions_provider=held("100"), live_orders_enabled=False)
     assert rm.check(_request("100", side=SELL)) is False
+
+
+def _order(
+    qty: str, *, filled: str = "0", status: OrderStatus = OrderStatus.ACK,
+    order_type: OrderType = OrderType.LIMIT,
+) -> Order:
+    return Order(
+        order_id=OrderId(value="w1"),
+        instrument=_INST,
+        side=SELL,
+        order_type=order_type,
+        quantity=Quantity(value=Decimal(qty)),
+        price=Price(value=Decimal("100")) if order_type is OrderType.LIMIT else None,
+        time_in_force=TimeInForce.DAY,
+        status=status,
+        filled_quantity=Quantity(value=Decimal(filled)),
+    )
+
+
+def _down():
+    raise RuntimeError("down")
+
+
+@pytest.mark.parametrize(("orders_provider", "qty", "exclude", "expected"), [
+    pytest.param(lambda: [_order("50")], "60", None, False, id="working"),
+    pytest.param(lambda: [_order("50")], "50", None, True, id="working-fits"),
+    pytest.param(lambda: [_order("100", filled="70")], "70", None, True, id="residual-fits"),
+    pytest.param(lambda: [_order("100", filled="70")], "80", None, False, id="residual"),
+    pytest.param(
+        lambda: [_order("50", order_type=OrderType.MARKET)], "60", None, False,
+        id="unpriced-market",
+    ),
+    pytest.param(_down, "60", None, False, id="provider-raises"),
+    pytest.param(lambda: [_order("100")], "60", "w1", True, id="excluded"),
+    pytest.param(lambda: [_order("100")], "60", "other", False, id="not-excluded"),
+])
+def test_proof_counts_working_orders(orders_provider, qty, exclude, expected):
+    rm = RiskManager(positions_provider=held("100"))
+    rm.set_orders_provider(orders_provider)
+    request = _request(qty, side=SELL)
+    assert rm._is_proven_reduction(request, exclude_order_id=exclude) is expected
+
+
+def test_fill_landing_between_the_reads_proves_nothing():
+    positions = [_position("100")]
+
+    def orders():
+        # The working SELL 100 fills while the proof is reading.
+        positions[:] = [_position("0")]
+        return [_order("100", filled="100", status=OrderStatus.FILLED)]
+
+    rm = RiskManager(positions_provider=lambda: list(positions))
+    rm.set_orders_provider(orders)
+    assert rm._is_proven_reduction(_request("100", side=SELL)) is False
