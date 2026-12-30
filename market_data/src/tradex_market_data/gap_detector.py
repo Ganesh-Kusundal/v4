@@ -32,7 +32,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Any
 
 import pandas as pd
-from tradex_config.broker_limits import BROKER_LIMITS
+from tradex_config.broker_limits import DHAN_LIMITS
 from tradex_domain.market_calendar import (
     MARKET_CLOSE,
     MARKET_OPEN,
@@ -45,7 +45,7 @@ from tradex_market_data.parquet_storage import ParquetStorage
 _MARKET_OPEN = MARKET_OPEN
 _MARKET_CLOSE = MARKET_CLOSE
 #: Last 1-minute stamp Dhan's NSE intraday endpoint returns.
-_DHAN_LAST_1M = BROKER_LIMITS.dhan_last_1m
+_DHAN_LAST_1M = DHAN_LIMITS.last_1m
 
 #: A day whose first bar is no later than this simply had no trade before it:
 #: no venue has those minutes (3MINDIA, 2026-12-29: first trade 09:18 on both

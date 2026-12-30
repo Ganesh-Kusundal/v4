@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from typing import Any
 
-from tradex_config.broker_limits import BROKER_LIMITS
+from tradex_config.broker_limits import LIMITS_BY_BROKER
 from tradex_domain import MultiBucketRateLimiter, RateLimitConfig
 from tradex_domain.enums import Timeframe
 from tradex_domain.errors import is_local_refusal
@@ -55,9 +55,7 @@ def _chunk_cap_for(timeframe: Timeframe | str, broker_name: str) -> int | None:
     tf = Timeframe(timeframe) if isinstance(timeframe, str) else timeframe
     if not TIMEFRAMES[tf.value]["intraday"]:
         return None
-    if broker_name == "dhan":
-        return BROKER_LIMITS.dhan_max_days
-    return BROKER_LIMITS.upstox_max_days
+    return LIMITS_BY_BROKER[broker_name.lower()].max_intraday_days
 
 
 def _cap_for_broker(broker: Any, broker_name: str, timeframe: Timeframe | str) -> int | None:
@@ -74,9 +72,6 @@ def _cap_for_broker(broker: Any, broker_name: str, timeframe: Timeframe | str) -
     if limits is None:
         return base
     cap = getattr(limits, "max_intraday_days", None)
-    if cap is None:
-        legacy = "dhan_max_days" if broker_name == "dhan" else "upstox_max_days"
-        cap = getattr(limits, legacy, None)
     # isinstance guard: duck-typed doubles answer with mocks, not ints.
     return int(cap) if isinstance(cap, int) and not isinstance(cap, bool) and cap > 0 else base
 

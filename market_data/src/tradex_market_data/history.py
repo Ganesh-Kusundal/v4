@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from tradex_config.broker_limits import BROKER_LIMITS
+from tradex_config.broker_limits import DHAN_LIMITS, UPSTOX_LIMITS
 from tradex_domain.enums import AssetClass, Timeframe
 from tradex_domain.instruments import Instrument
 from tradex_domain.market import OHLC, Candle, HistoricalSeries
@@ -579,7 +579,7 @@ def _windows(
     else:
         # The selected adapter declares no cap: fall back to the tightest
         # known broker limit so an intraday window is never over-wide.
-        cap_days = min(BROKER_LIMITS.dhan_max_days, BROKER_LIMITS.upstox_max_days)
+        cap_days = min(DHAN_LIMITS.max_intraday_days, UPSTOX_LIMITS.max_intraday_days)
     windows: list[tuple[datetime, datetime]] = []
     cursor = start
     while cursor < end:

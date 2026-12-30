@@ -141,12 +141,12 @@ def test_limits_are_per_broker() -> None:
     # Paper has no venue cap and no history source — it must not borrow one.
     assert paper.max_intraday_days is None
     assert paper.last_1m is None
-    # Legacy aggregate readers (parallel fetcher / gap detector) unchanged.
-    from tradex_config.broker_limits import BROKER_LIMITS
+    # Named consumers (parallel fetcher / gap detector) read the named table.
+    from tradex_config.broker_limits import LIMITS_BY_BROKER
 
-    assert BROKER_LIMITS.dhan_max_days == 90
-    assert BROKER_LIMITS.upstox_max_days == 30
-    assert BROKER_LIMITS.dhan_last_1m == time(15, 14)
+    assert LIMITS_BY_BROKER["dhan"].max_intraday_days == 90
+    assert LIMITS_BY_BROKER["upstox"].max_intraday_days == 30
+    assert LIMITS_BY_BROKER["dhan"].last_1m == time(15, 14)
 
 
 # ---------------------------------------------------------------------------

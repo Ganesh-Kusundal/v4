@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from tradex_config.broker_limits import BROKER_LIMITS
+from tradex_config.broker_limits import DHAN_LIMITS
 from tradex_domain.enums import Timeframe
 from tradex_domain.market import Candle, HistoricalSeries
 from tradex_domain.market_calendar import (
@@ -74,7 +74,7 @@ from tradex_market_data.paths import datalake_root
 #: session that stops there is complete. Read from the broker-limits registry
 #: rather than restated here: three sites already read it from there, and a
 #: fourth copy is how they came to disagree.
-SESSION_LAST_1M: time = BROKER_LIMITS.dhan_last_1m
+SESSION_LAST_1M: time = DHAN_LIMITS.last_1m
 
 #: Wall seconds from IST midnight to the session open.
 _SESSION_OPEN_WALL = MARKET_OPEN.hour * 3600 + MARKET_OPEN.minute * 60 + MARKET_OPEN.second

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from tradex_config.broker_limits import BROKER_LIMITS
+from tradex_config.broker_limits import LIMITS_BY_BROKER
 from tradex_domain.market import HistoricalSeries
 from tradex_domain.market_calendar import (
     IST,
@@ -44,11 +44,6 @@ from tradex_market_data.parquet_storage import (
 
 log = logging.getLogger(__name__)
 
-_LAST_1M = BROKER_LIMITS.dhan_last_1m
-#: Upstox's measured last 1-minute stamp (full 09:15–15:29 session), for a
-#: broker named ``upstox`` that carries no ``.limits`` yet (W1D T8 adds them;
-#: until then the name lookup is the fallback, never silently Dhan's).
-_UPSTOX_LAST_1M = dt_time(15, 29)
 _STEP = timedelta(minutes=1)
 #: A run this long is a whole missing session, not a hole inside one.
 _SESSION_RUN = timedelta(minutes=300)
@@ -72,25 +67,15 @@ def _resolve_last_1m(broker: Any, broker_name: str) -> dt_time:
     limits = getattr(broker, "limits", None)
     if limits is not None:
         last = getattr(limits, "last_1m", None)
-        if last is None and broker_name == "dhan":
-            last = getattr(limits, "dhan_last_1m", None)
         # isinstance guard: a duck-typed double (MagicMock) answers every
         # attribute with a mock — only a real time/datetime.time counts.
         if isinstance(last, dt_time):
             return last
-    # No adapter limits (pre-W1D brokers, test doubles): the named broker's
-    # own entry, then the measured defaults.
-    try:
-        from tradex_config.broker_limits import LIMITS_BY_BROKER
-
-        named = LIMITS_BY_BROKER.get(broker_name)
-        if named is not None and named.last_1m is not None:
-            return named.last_1m
-    except ImportError:  # pragma: no cover — older config shape
-        pass
-    if broker_name == "upstox":
-        return _UPSTOX_LAST_1M
-    return _LAST_1M
+    # No adapter limits (test doubles): the named broker's own entry, then Dhan's.
+    named = LIMITS_BY_BROKER.get(broker_name.lower())
+    if named is not None and named.last_1m is not None:
+        return named.last_1m
+    return LIMITS_BY_BROKER["dhan"].last_1m
 
 
 def servable_bounds(
@@ -99,7 +84,7 @@ def servable_bounds(
     now: datetime,
     holidays: set | None = None,
     *,
-    last_1m: dt_time = _LAST_1M,
+    last_1m: dt_time = LIMITS_BY_BROKER["dhan"].last_1m,
 ) -> tuple[datetime, datetime] | None:
     """Session minutes the broker can already have sent.
 
@@ -127,7 +112,9 @@ def servable_bounds(
     return lo, hi
 
 
-def _last_closed(now: datetime, holidays: set, last_1m: dt_time = _LAST_1M) -> datetime:
+def _last_closed(
+    now: datetime, holidays: set, last_1m: dt_time = LIMITS_BY_BROKER["dhan"].last_1m
+) -> datetime:
     """The latest 1-minute stamp whose bar has finished."""
     closed = to_ist_naive(now).replace(second=0, microsecond=0) - _STEP
     for _ in range(10):

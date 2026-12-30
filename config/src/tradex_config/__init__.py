@@ -3,7 +3,6 @@
 Provides AppConfig schema and environment loading.
 """
 
-from tradex_config.broker_limits import BROKER_LIMITS, BrokerIntradayLimits
 from tradex_config.env import _parse_bool, from_env, load_risk_limits
 from tradex_config.permissions import (
     InsecureSecretFileError,
@@ -21,8 +20,6 @@ from tradex_config.schema import (
 __all__ = [
     "AppConfig",
     "BrokerConfig",
-    "BrokerIntradayLimits",
-    "BROKER_LIMITS",
     "InsecureSecretFileError",
     "PersistenceConfig",
     "RiskConfig",
