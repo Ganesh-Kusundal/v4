@@ -78,3 +78,6 @@ def test_ignored_strategy_result_is_logged_once(caplog) -> None:
     assert sent == []
     warnings = [r for r in caplog.records if r.name == "tradex_strategy.core.engine"]
     assert len(warnings) == 1 and "lister" in warnings[0].getMessage()
+    # Signals recorded on ``.signals`` still place orders, so it must not say none is.
+    assert "no order is placed" not in warnings[0].getMessage()
+    assert "returned value is ignored" in warnings[0].getMessage()

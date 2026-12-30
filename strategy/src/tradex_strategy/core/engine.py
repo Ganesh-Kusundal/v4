@@ -851,8 +851,8 @@ class ReactiveStrategyEngine:
             if result is not None and sid not in self._ignored_result_warned:
                 self._ignored_result_warned.add(sid)
                 log.warning(
-                    "strategy %s returned %s, not a Signal; it is ignored and no "
-                    "order is placed", sid, type(result).__name__,
+                    "strategy %s returned %s, not a Signal; the returned value is "
+                    "ignored (signals it records still place orders)", sid, type(result).__name__,
                 )
             return
         strategy_id = strategy.strategy_id
