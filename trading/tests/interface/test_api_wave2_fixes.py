@@ -138,6 +138,7 @@ class _Order:
     product_type = None
     stop_loss_price = None
     target_price = None
+    trailing_jump = None
 
     def __init__(self):
         from tradex_domain.instruments import Equity
