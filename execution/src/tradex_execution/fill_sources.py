@@ -1340,7 +1340,13 @@ class ProtectiveExitModel:
         if (bracket.side is OrderSide.BUY and net_strat_qty > 0 and pos_qty > 0) or (
             bracket.side is OrderSide.SELL and net_strat_qty < 0 and pos_qty < 0
         ):
-            strat_cap = min(abs(pos_qty), abs(net_strat_qty))
+            # Earlier exits still resting are already spoken for.
+            resting, own_resting = self._resting_exit_qty(
+                inst_id,
+                OrderSide.SELL if bracket.side is OrderSide.BUY else OrderSide.BUY,
+                bracket.strategy_id,
+            )
+            strat_cap = min(abs(pos_qty) - resting, abs(net_strat_qty) - own_resting)
         else:
             strat_cap = Decimal("0")
         exit_qty = min(bracket.quantity.value, strat_cap)
@@ -1412,6 +1418,30 @@ class ProtectiveExitModel:
             # Refused, or a zero-fill ACK (no liquidity this bar): nothing
             # executed, so the lot stays whole and armed for the next bar.
             self._pending.pop(pending_key, None)
+
+    def _resting_exit_qty(
+        self, inst_id: Any, side: OrderSide, strategy_id: str | None
+    ) -> tuple[Decimal, Decimal]:
+        """Unfilled quantity of resting protective exits: (all, this strategy's).
+
+        Read from the orders, not the pending lots: a zero-fill exit has no
+        pending record but still rests, and a clamped one owes less than its lot.
+        """
+        total = own = Decimal("0")
+        for oid in self._resting_orders:
+            order = self._cache.get_order(oid)
+            if (
+                order is None
+                or order.tag != self.EXIT_TAG
+                or order.side is not side
+                or order.instrument.instrument_id != inst_id
+            ):
+                continue
+            remaining = order.quantity.value - order.filled_quantity.value
+            total += remaining
+            if order.strategy_id == strategy_id:
+                own += remaining
+        return total, own
 
     def track_resting(self, ev: OrderPlaced) -> None:
         if self._partial_fills and ev.order.order_type is OrderType.MARKET:

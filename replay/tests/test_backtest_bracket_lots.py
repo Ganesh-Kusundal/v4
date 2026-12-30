@@ -15,6 +15,7 @@ and the exit is capped by the live position.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -181,3 +182,27 @@ def test_two_lots_stopped_on_one_bar_both_exit_on_it() -> None:
     ).run(_Scripted(script), bars)
     sells = [f for f in result.fills if f["side"] == "SELL"]
     assert [(f["qty"], f["price"]) for f in sells] == [(10.0, 995.0), (10.0, 995.0)]
+
+
+def test_resting_exit_remainders_are_not_sold_twice() -> None:
+    """Long 10 + 10, short 10 (net 10), 4 fills per bar: never sell past flat."""
+    longs = {"stop_loss_price": 1000.0, "target_price": 1100.0}
+    short = {"stop_loss_price": 1020.0, "target_price": 900.0}
+    script = [
+        (1, OrderSide.BUY, 10, longs),
+        (2, OrderSide.BUY, 10, longs),
+        (3, OrderSide.SELL, 10, short),
+    ]
+    bars = [_flat(ENTRY, day) for day in range(1, 8)]
+    bars += [_bar(ENTRY, ENTRY, 995.0, 998.0, day) for day in range(8, 16)]
+    # Entries fill whole (one lot each); only the exit bars are thin.
+    bars[7:] = [replace(b, volume=Quantity(value=Decimal("40"))) for b in bars[7:]]
+    result = BacktestEngine(
+        initial_capital=CAPITAL, stop_gap_bps=0, partial_fills=True, max_fill_fraction=0.1,
+    ).run(_Scripted(script), bars)
+
+    net, lowest = 0.0, 0.0
+    for f in result.fills:
+        net += f["qty"] if f["side"] == "BUY" else -f["qty"]
+        lowest = min(lowest, net)
+    assert (lowest, net) == (0.0, 0.0)
