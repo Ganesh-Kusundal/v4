@@ -1504,4 +1504,5 @@ class ProtectiveExitModel:
                 )
                 or order.filled_quantity.value >= order.quantity.value
             ):
-                del self._resting_orders[oid]
+                # A cash refusal inside advance already pruned it.
+                self._resting_orders.pop(oid, None)
