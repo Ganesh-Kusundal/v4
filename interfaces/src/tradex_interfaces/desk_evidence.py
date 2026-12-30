@@ -13,7 +13,6 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from tradex_application.desk.candidate import (
-    IST,
     CandidateInputs,
     CandidateQuote,
     ExistingCandidate,
@@ -21,6 +20,7 @@ from tradex_application.desk.candidate import (
     RestrictionsInput,
 )
 from tradex_application.desk.indicators import Bar
+from tradex_domain.timezones import IST_ZONE
 
 SOURCE_NAMES = (
     "daily_bars", "nifty_bars", "intraday_bars", "quote", "depth", "news", "restrictions",
@@ -146,7 +146,7 @@ def build_sources(app_state: Any, session: Any | None) -> EvidenceSources:
     industries = universe_industries()
 
     def intraday_bars(symbol: str, as_of: date) -> list[Bar]:
-        midnight = datetime(as_of.year, as_of.month, as_of.day, tzinfo=IST)
+        midnight = datetime(as_of.year, as_of.month, as_of.day, tzinfo=IST_ZONE)
         series = app_state.history.history(
             f"NSE:{symbol}", "15m", midnight - timedelta(days=7), midnight + timedelta(days=1)
         )
@@ -154,7 +154,7 @@ def build_sources(app_state: Any, session: Any | None) -> EvidenceSources:
         for c in series.candles:
             # naive = UTC, as history.py reads it
             ts = c.timestamp if c.timestamp.tzinfo else c.timestamp.replace(tzinfo=UTC)
-            t = ts.astimezone(IST).replace(tzinfo=None)
+            t = ts.astimezone(IST_ZONE).replace(tzinfo=None)
             if 9 * 60 + 15 <= t.hour * 60 + t.minute <= _CLOSE_MINUTES:
                 bars.append(Bar(
                     t.isoformat(timespec="seconds"),
