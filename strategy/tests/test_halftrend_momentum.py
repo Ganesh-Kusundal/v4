@@ -70,10 +70,12 @@ def _tape(script: Script, monkeypatch: pytest.MonkeyPatch, minutes: int = 375) -
     return BacktestTape(tape[: warmup + minutes], warmup_count=warmup)
 
 
-def _fills(tape: BacktestTape, **params: Any) -> list[tuple[str, str, float]]:
+def _fills(tape: BacktestTape, policy: str = "ohlc", **params: Any) -> list[tuple[str, str, float]]:
     strategy = module.HalfTrendMomentumStrategy("ht", _INSTRUMENT, **params)
     result = BacktestEngine(
-        initial_capital=1_000_000, max_order_value=Decimal(1_000_000)
+        initial_capital=1_000_000,
+        max_order_value=Decimal(1_000_000),
+        execution_policy=policy,
     ).run(strategy, tape)
     return [
         (f.timestamp.strftime("%H:%M"), f.side.value, float(f.price.value))
@@ -254,7 +256,7 @@ def test_future_bars_do_not_change_past_fills(monkeypatch) -> None:
 ])
 def test_stop_and_target_close_a_short(bar, exit_price, monkeypatch) -> None:
     script = {"10:04": _DOWN, "10:09": {"bar": bar}}
-    fills = _fills(_tape(script, monkeypatch), stop_pct=1.0, target_pct=2.0)
+    fills = _fills(_tape(script, monkeypatch), "stress", stop_pct=1.0, target_pct=2.0)
     assert fills == [("10:05", "SELL", 100.0), ("10:05", "BUY", exit_price)]
 
 

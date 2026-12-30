@@ -355,7 +355,11 @@ class TestSplitRebasesTheOpenBracket:
             _dip(474.0, 6),
             _flat(474.0, 7),
         ]
-        result = BacktestEngine(initial_capital=CAPITAL, corporate_actions=_store(_split(5))).run(
+        result = BacktestEngine(
+            initial_capital=CAPITAL,
+            corporate_actions=_store(_split(5)),
+            execution_policy="stress",
+        ).run(
             _Ladder(
                 buy_qty=10.0,
                 sell_qty=None,
@@ -386,7 +390,11 @@ class TestSplitRebasesTheOpenBracket:
             _dip(440.0, 6),
             _flat(440.0, 7),
         ]
-        result = BacktestEngine(initial_capital=CAPITAL, corporate_actions=_store(_split(5))).run(
+        result = BacktestEngine(
+            initial_capital=CAPITAL,
+            corporate_actions=_store(_split(5)),
+            execution_policy="stress",
+        ).run(
             _Ladder(
                 buy_qty=10.0,
                 sell_qty=None,

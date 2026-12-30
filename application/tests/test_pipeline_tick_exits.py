@@ -121,7 +121,7 @@ def _fills(pipeline: Any) -> list[tuple[datetime, str, float, Any]]:
     ],
 )
 def test_entry_and_exit_fill_on_their_own_ticks(ltp: str, price: float, kind: str) -> None:
-    pipeline = _pipeline(_Once())
+    pipeline = _pipeline(_Once(), execution_policy="stress")
     for event in (_bar(0), _quote(60, "100.5"), _quote(75, "100"), _quote(80, ltp), _bar(1)):
         pipeline.step(event)
     assert _fills(pipeline) == [

@@ -112,7 +112,9 @@ def test_trailing_stop_exits_at_the_trailed_level() -> None:
         "target_price": Decimal("120"),
         "trailing_jump": Decimal("5"),
     }
-    result = BacktestEngine().run(_OneShotBuy(metadata), _trailing_candles())
+    result = BacktestEngine(execution_policy="stress").run(
+        _OneShotBuy(metadata), _trailing_candles()
+    )
 
     sells = [f for f in result.fills if f["side"] == "SELL"]
     assert len(sells) == 1, "the trailing stop never fired"

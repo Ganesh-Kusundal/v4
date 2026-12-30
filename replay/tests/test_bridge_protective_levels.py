@@ -123,7 +123,9 @@ def test_the_bridge_drops_a_pair_that_does_not_bracket_the_fill() -> None:
     sits *above* a long's entry, which would have raised from the domain
     constructor had the check not happened first.
     """
-    result = BacktestEngine().run(_RecordingOnly(stop=107.0, target=110.0), _CANDLES)
+    result = BacktestEngine(strict_brackets=False).run(
+        _RecordingOnly(stop=107.0, target=110.0), _CANDLES
+    )
 
     assert result.fills[0]["price"] == 105.0
     assert result.fills[0]["stop"] is None
@@ -132,7 +134,9 @@ def test_the_bridge_drops_a_pair_that_does_not_bracket_the_fill() -> None:
 
 @pytest.mark.parametrize("bad", [float("nan"), float("inf")])
 def test_a_non_finite_level_is_ignored_rather_than_reaching_the_order(bad: float) -> None:
-    result = BacktestEngine().run(_RecordingOnly(stop=bad, target=110.0), _CANDLES)
+    result = BacktestEngine(strict_brackets=False).run(
+        _RecordingOnly(stop=bad, target=110.0), _CANDLES
+    )
 
     assert result.fills[0]["stop"] is None
     assert result.fills[0]["target"] is None
