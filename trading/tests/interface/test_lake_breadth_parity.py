@@ -20,7 +20,6 @@ fastapi = pytest.importorskip("fastapi")
 
 from fastapi.testclient import TestClient  # noqa: E402
 from tradex_interfaces.fastapi_app import create_app  # noqa: E402
-from tradex_interfaces.routes import lake_query as lake_route  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -102,8 +101,7 @@ def _patched_lake(monkeypatch, tmp_path):
     data_root = tmp_path / "data"
     monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(data_root))
     monkeypatch.setattr(
-        lake_route,
-        "_gap_metadata",
+        "tradex_interfaces.lake.store.gap_metadata",
         lambda _max_date_str: (expected_last, True),
         raising=False,
     )

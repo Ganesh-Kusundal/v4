@@ -123,8 +123,7 @@ def test_overview_breadth_is_empty_without_a_stock_count() -> None:
 
 def test_latest_breadth_is_the_newest_row_and_survives_a_failed_scan(monkeypatch) -> None:
     import duckdb
-    from tradex_interfaces.lake import store as lake_store
-    from tradex_interfaces.routes import lake_query
+    from tradex_interfaces.lake import screeners, store as lake_store
 
     def answer(result: Any) -> Any:
         def scan(dma: int, days: int) -> dict[str, Any]:
@@ -132,9 +131,9 @@ def test_latest_breadth_is_the_newest_row_and_survives_a_failed_scan(monkeypatch
                 raise result
             return result
 
-        monkeypatch.setattr(lake_query, "_run_breadth", scan)
+        monkeypatch.setattr(screeners, "run_breadth", scan)
         lake_store.invalidate_lake_cache()
-        return lake_query.latest_breadth()
+        return screeners.latest_breadth()
 
     older = {**_BREADTH_ROW, "date": "2026-12-23"}
     assert answer({"ok": True, "rows": [_BREADTH_ROW, older]}) == _BREADTH_ROW
@@ -147,9 +146,10 @@ def test_latest_breadth_is_the_newest_row_and_survives_a_failed_scan(monkeypatch
 def test_app_route_and_chat_tool_share_the_stock_breadth(monkeypatch) -> None:
     from tradex_agent import services, tools
     from tradex_interfaces.fastapi_app import create_app
-    from tradex_interfaces.routes import lake_query, market_overview
+    from tradex_interfaces.lake import screeners
+    from tradex_interfaces.routes import market_overview
 
-    monkeypatch.setattr(lake_query, "latest_breadth", lambda: _BREADTH_ROW)
+    monkeypatch.setattr(screeners, "latest_breadth", lambda: _BREADTH_ROW)
     monkeypatch.setattr(market_overview, "datalake_loader", _loader)
     services._resolved.pop("overview_loader", None)
     try:

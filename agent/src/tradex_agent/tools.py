@@ -504,6 +504,12 @@ def _lake_queries() -> Any:
     return queries
 
 
+def _lake_screeners() -> Any:
+    from tradex_interfaces.lake import screeners
+
+    return screeners
+
+
 def instrument_search(
     *, query: str, asset_class: str | None = None, limit: int = DEFAULT_SEARCH_LIMIT
 ) -> dict[str, Any]:
@@ -621,7 +627,7 @@ def market_overview_tiles(*, range_input: str = "3M", market: str = "IN") -> dic
         bound("overview_loader"),
         range_input=range_input,
         market_input=market,
-        stock_breadth=_lake().latest_breadth,
+        stock_breadth=_lake_screeners().latest_breadth,
     )
 
 
@@ -665,7 +671,7 @@ def screen_universe_momentum(
     way = "weak" if str(direction).strip().lower() == "weak" else "strong"
     capped = max(1, min(50, int(limit)))
     return dict(
-        _lake()._run_momentum(  # noqa: SLF001 - the route's own implementation
+        _lake_screeners().run_momentum(
             lookback, way, capped, max(0.0, float(min_price)), bool(only_above_sma50)
         )
     )
@@ -675,7 +681,7 @@ def get_market_breadth(*, dma: int = 50, days: int = 10) -> dict[str, Any]:
     """MCP tool: how many stored symbols are above a moving average."""
     window = max(5, min(200, int(dma)))
     span = max(1, min(60, int(days)))
-    return dict(_lake()._run_breadth(window, span))
+    return dict(_lake_screeners().run_breadth(window, span))
 
 
 def get_top_movers(

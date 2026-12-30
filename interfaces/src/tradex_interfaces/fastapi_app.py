@@ -745,7 +745,7 @@ def create_app(
 
     # -- Wave 4a routes (W4A T5/T7/T8; INT registration at merge) --------------
     from tradex_interfaces.routes.artifacts import router as artifacts_router
-    from tradex_interfaces.routes.lake_query import latest_breadth
+    from tradex_interfaces.lake.screeners import latest_breadth
     from tradex_interfaces.routes.market_overview import (
         create_market_overview_router,
     )
