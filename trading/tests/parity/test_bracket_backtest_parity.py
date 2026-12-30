@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import pytest
 from tradex_domain import OHLC, Candle, OrderSide, Signal, Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.value_objects import Price, Quantity
@@ -143,10 +144,15 @@ def test_stop_touched_still_pays_the_modelled_gap() -> None:
     assert result.fills[1]["price"] == 94.7625
 
 
-def test_incomplete_pair_does_not_auto_exit() -> None:
-    """Only a stop — no target — must not register engine protection."""
-
-    class _LoneStop(_EntryWithBracketOnly):
+@pytest.mark.parametrize(
+    ("metadata", "exits"),
+    [
+        ({"stop_loss_price": 95.0}, [("SELL", 94.0, 2)]),
+        ({"target_price": 110.0}, []),
+    ],
+)
+def test_a_lone_stop_exits_and_a_lone_target_does_not(metadata, exits) -> None:
+    class _LoneLevel(_EntryWithBracketOnly):
         def on_bar(self, context, candle):
             self._bar += 1
             if self._bar == 1:
@@ -156,7 +162,7 @@ def test_incomplete_pair_does_not_auto_exit() -> None:
                         direction=OrderSide.BUY,
                         strength=1.0, quantity=Quantity(value=Decimal("1")),
                         reason="entry",
-                        metadata={"stop_loss_price": 95.0},
+                        metadata=metadata,
                         timestamp=candle.timestamp,
                     )
                 )
@@ -164,9 +170,11 @@ def test_incomplete_pair_does_not_auto_exit() -> None:
 
     data = [
         _candle(day=1, open_=100, high=101, low=99, close=100),
-        _candle(day=2, open_=100, high=102, low=94, close=98),
+        _candle(day=2, open_=100, high=112, low=94, close=98),
     ]
-    result = BacktestEngine().run(_LoneStop(stop=95.0, target=110.0), data)
+    result = BacktestEngine().run(_LoneLevel(stop=95.0, target=110.0), data)
 
-    assert len(result.fills) == 1
-    assert result.fills[0]["side"] == "BUY"
+    assert (result.fills[0]["side"], result.fills[0]["price"]) == ("BUY", 100.0)
+    assert [
+        (f.side.value, float(f.price.value), f.timestamp.day) for f in result.fill_records[1:]
+    ] == exits

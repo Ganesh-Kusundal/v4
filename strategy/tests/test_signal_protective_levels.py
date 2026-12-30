@@ -4,8 +4,7 @@ A strategy declares a stop and a target on the signal it emits; the engine
 carries them onto the order. These tests pin the three decisions that contract
 makes, each of which is a place a plausible implementation would be wrong:
 
-- the legs are a **pair** — a lone stop is dropped, not shipped as protection
-  the venue cannot carry;
+- a stop may stand alone; a lone target is dropped;
 - the geometry is validated against the price the order **actually fills at**,
   and an invalid pair degrades to an unprotected order instead of raising in the
   middle of a run;
@@ -70,10 +69,16 @@ def test_a_short_is_bracketed_the_other_way_round() -> None:
     assert request.target_price == Price(value=Decimal("2400.0"))
 
 
-def test_a_lone_level_is_dropped_rather_than_shipped() -> None:
-    # The venue carries a stop only as a composite, so a lone leg would be
-    # discarded by the adapter while the strategy believed it was protected.
+def test_a_lone_stop_is_carried_on_a_plain_request() -> None:
     request = _request(_signal(stop_loss_price=2450.0))
+
+    assert type(request) is OrderRequest
+    assert request.stop_loss_price == Price(value=Decimal("2450.0"))
+    assert request.target_price is None
+
+
+def test_a_lone_target_is_dropped_rather_than_shipped() -> None:
+    request = _request(_signal(target_price=2600.0))
 
     assert type(request) is OrderRequest
     assert request.stop_loss_price is None
