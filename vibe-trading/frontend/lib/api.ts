@@ -1349,8 +1349,9 @@ export const api = {
   getSectorHeatmap: () => getJson<Record<string, unknown>>("/api/market/heatmap"),
   getLakeBreadth: (body: S["LakeBreadthRequest"]) =>
     postJson<Record<string, unknown>>("/api/lake/breadth", body),
-  runIntradayScreener: (params: { limit?: number; min_price?: number; min_avg_volume?: number } = { limit: 500 }) =>
-    postJson<Record<string, unknown>>("/api/lake/intraday-screener", params),
+  // The server defaults the other fields; the generated type marks them required.
+  runIntradayScreener: (body: S["LakeIntradayScreenerRequest"] = { limit: 500 } as S["LakeIntradayScreenerRequest"]) =>
+    postJson<Record<string, unknown>>("/api/lake/intraday-screener", body),
   getBatchQuotes: (instruments: string[], maxAgeSeconds = 4) =>
     postJson<{
       quotes: Record<string, Record<string, unknown>>;

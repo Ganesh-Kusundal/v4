@@ -36,6 +36,9 @@ _ALLOWED = {
     # handler (market_history, get_portfolio) or the analytics function
     # (compute_indicator). The tool names are the MCP contract.
     "market_history", "get_portfolio", "compute_indicator",
+    "run_intraday_screener",  # agent/MCP tool vs lake service: same verb, different layers
+    "run_breadth",  # agent/MCP tool vs lake service: same verb, different layers
+    "halftrend",  # strategy-local copy of the analytics study; merge tracked in the audit backlog
 }
 
 

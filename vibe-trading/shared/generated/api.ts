@@ -344,7 +344,7 @@ export interface paths {
          *     datalake bars into it. Trades come back as chart markers; the equity
          *     curve as an overlayable line.
          *
-         *     The engine is built by :func:`_backtest_engine`, so fees, slippage and
+         *     The engine is built by :func:`backtest_support.backtest_engine`, so fees, slippage and
          *     the cash gate are always on. A run whose capital cannot pay for a fill
          *     raises out of the engine and is answered 422 with the typed error
          *     envelope — the alternative, which is what this route used to do, is a
