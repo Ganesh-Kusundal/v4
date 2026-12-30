@@ -1,8 +1,7 @@
-"""The trading-status rows read only intraday validation reports."""
+"""The trading-status rows quote no validation report: nothing enforces one."""
 
 from __future__ import annotations
 
-from dataclasses import replace
 from types import SimpleNamespace
 
 from tradex_analytics.validation_report import TradeValidationReport, rehydrate_report
@@ -17,23 +16,19 @@ _PASSING = TradeValidationReport(
 )
 
 
-def test_a_swing_report_does_not_answer_for_an_intraday_safety_row(tmp_path, monkeypatch):
+def test_a_stored_passing_report_is_not_quoted_on_a_strategy_row(tmp_path, monkeypatch):
     monkeypatch.setenv("TRADEX_RUNTIME_DIR", str(tmp_path))
     store = ValidationReportStore(":memory:", rehydrate=rehydrate_report)
     store.save(_PASSING)
-    store.save(replace(_PASSING, report_id="rep-swing", strategy_id="sma_cross", profile="swing"))
-    runtimes = [
-        SimpleNamespace(artifact=SimpleNamespace(strategy_id=i, version="1"), lifecycle="running")
-        for i in ("rsi", "sma_cross")
-    ]
+    runtime = SimpleNamespace(
+        artifact=SimpleNamespace(strategy_id="rsi", version="1"), lifecycle="running",
+    )
     session = SimpleNamespace(
-        strategy_registry=lambda: SimpleNamespace(list_all=lambda: runtimes),
+        strategy_registry=lambda: SimpleNamespace(list_all=lambda: [runtime]),
         validation_report_store=store,
     )
     try:
-        rows = {r.strategy_id: r for r in build_safety_report(session).strategies}
+        (row,) = build_safety_report(session).strategies
     finally:
         store.close()
-    assert rows["rsi"].promotion_status == "promotable"
-    assert rows["sma_cross"].promotion_status == "not_evaluated"
-    assert rows["sma_cross"].report_id is None
+    assert not {"promotion_status", "report_id", "promotion_failures"} & row.to_wire().keys()

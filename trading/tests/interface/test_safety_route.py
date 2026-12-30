@@ -31,9 +31,7 @@ from tradex_domain.instruments import Equity
 from tradex_domain.value_objects import CorrelationId, OrderId, Price, Quantity
 from tradex_execution.reconciliation import DriftItem, DriftSeverity
 from tradex_interfaces.safety import (
-    PromotionStatus,
     build_safety_report,
-    promotion_status,
     unresolved_unknown_orders,
 )
 
@@ -152,38 +150,6 @@ class TestSeverityTotals:
     def test_totals_always_carry_every_severity_at_zero(self):
         """A consumer renders a row per severity; a missing key is a bug."""
         assert severity_totals([]) == {"LOW": 0, "HIGH": 0, "CRITICAL": 0}
-
-
-# ---------------------------------------------------------------------------
-# Promotion status mapping
-# ---------------------------------------------------------------------------
-
-
-class TestPromotionStatusMapping:
-    """AC-17's three answers, mapped off the store's vocabulary."""
-
-    def test_passed_becomes_promotable(self):
-        assert promotion_status("passed") == "promotable"
-
-    def test_not_promoted_becomes_not_promotable(self):
-        assert promotion_status("not_promoted") == "not_promotable"
-
-    def test_not_evaluated_passes_through(self):
-        assert promotion_status("not_evaluated") == "not_evaluated"
-
-    def test_the_three_answers_are_the_ones_ac17_names(self):
-        assert {s.value for s in PromotionStatus} == {
-            "promotable", "not_evaluated", "not_promotable",
-        }
-
-    def test_an_unmapped_store_status_raises_rather_than_defaulting(self):
-        """A fourth status would change what the answers mean.
-
-        Defaulting it to anything in particular is how a strategy gets a
-        verdict it was never given, so it raises.
-        """
-        with pytest.raises(ValueError, match="unmapped promotion status"):
-            promotion_status("retired")
 
 
 # ---------------------------------------------------------------------------
@@ -457,8 +423,8 @@ class TestReconciliationSeverities:
         assert body["boot_refused"] is True
 
 
-class TestStrategyPromotionRows:
-    """Per strategy: lifecycle, promotion status, report id, failures."""
+class TestStrategyRows:
+    """Per strategy: lifecycle, and no validation-report verdict."""
 
     def _report(self, *, passing: bool):
         from tradex_analytics.validation_report import TradeValidationReport
@@ -503,63 +469,22 @@ class TestStrategyPromotionRows:
         registry.list_all = lambda: list(runtimes)
         return registry
 
-    def test_a_promotable_strategy_is_reported_promotable(self):
-        report = self._report(passing=True)
+    def test_a_strategy_row_quotes_no_validation_report(self):
         session = _Session(
             registry=self._registry([self._runtime("s1", "running")]),
-            store=self._store([report]),
+            store=self._store([self._report(passing=True)]),
         )
         row = _client(session).get("/api/safety/report").json()["strategies"][0]
         assert row["strategy_id"] == "s1"
         assert row["lifecycle_state"] == "running"
-        assert row["promotion_status"] == "promotable"
-        assert row["report_id"] == "rep-1"
-        assert row["promotion_failures"] == []
-
-    def test_a_not_promotable_strategy_carries_its_failure_reasons(self):
-        """A rejected strategy must say WHY, not merely that it failed."""
-        failing = self._report(passing=False)
-        session = _Session(
-            registry=self._registry([self._runtime("s1", "stopped")]),
-            store=self._store([failing]),
-        )
-        row = _client(session).get("/api/safety/report").json()["strategies"][0]
-        assert row["promotion_status"] == "not_promotable"
-        assert row["report_id"] == "rep-1"
-        assert row["promotion_failures"], "a not_promotable strategy must name its failures"
-        assert any("oos_sharpe" in reason for reason in row["promotion_failures"])
-        assert any("oos_round_trips" in reason for reason in row["promotion_failures"])
-
-    def test_a_strategy_with_no_report_is_not_evaluated(self):
-        """NEGATIVE CONTROL against the not-promotable answer.
-
-        These are different operational facts — nobody ran it, versus it ran
-        and failed — and merging them would report an un-run strategy as a
-        rejected one.
-        """
-        session = _Session(
-            registry=self._registry([self._runtime("s-unrun", "created")]),
-            store=self._store([]),
-        )
-        row = _client(session).get("/api/safety/report").json()["strategies"][0]
-        assert row["promotion_status"] == "not_evaluated"
-        assert row["report_id"] is None
-        assert row["promotion_failures"] == []
-        assert row["lifecycle_state"] == "created"
-
-    def test_a_strategy_with_no_store_at_all_is_not_evaluated(self):
-        session = _Session(registry=self._registry([self._runtime("s1", "created")]))
-        row = _client(session).get("/api/safety/report").json()["strategies"][0]
-        assert row["promotion_status"] == "not_evaluated"
+        assert not {"promotion_status", "report_id", "promotion_failures"} & row.keys()
 
     def test_the_store_rehydrates_rather_than_trusting_a_verdict_column(self):
         """A verdict column edited in the database cannot make it promotable.
 
-        The surface reads through ``promotion_status``, which rehydrates the
-        report and re-applies the bar to the stored *metrics*. A row whose
-        ``passed`` flag says 1 while its metrics miss the bar still answers
-        not-promotable — which is what makes the safety surface worth reading
-        when a strategy is close to the line.
+        The store rehydrates the report and re-applies the bar to the stored
+        *metrics*: a row whose ``passed`` flag says 1 while its metrics miss
+        the bar still answers ``not_promoted``.
         """
         store = self._store([])
         store.save(self._report(passing=True))
@@ -582,7 +507,7 @@ class TestStrategyPromotionRows:
         assert store.latest("s1").failures
 
     def test_a_saved_report_round_trips_through_the_store(self):
-        """The surface's report id is the stored one, not a re-derived string."""
+        """The report id read back is the stored one, not a re-derived string."""
         store = self._store([self._report(passing=True)])
         assert store.latest("s1").report_id == "rep-1"
 

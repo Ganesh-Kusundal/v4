@@ -12,8 +12,8 @@ The four were:
 1. ``session.event_store`` — the route read ``None``, replayed no events, and
    so reported ``age_seconds=None`` for every unresolved UNKNOWN order and
    ``last_checked_at=None`` forever.
-2. ``session.validation_report_store`` — read ``None``, so every strategy
-   answered ``not_evaluated`` with no report id, forever.
+2. ``session.validation_report_store`` — read ``None``. The route no longer
+   reads it; the accessor is still checked here.
 3. ``session.last_reconciliation`` — absent, so the route fell through to
    re-deriving drift and reported what a *fresh* comparison found rather than
    what the session's own reconcile had found.
@@ -175,8 +175,7 @@ class TestAccessorsAreWired:
     def test_validation_report_store_is_the_real_store(self, live_session):
         session, store, _ = live_session
         assert session.validation_report_store is not None, (
-            "validation_report_store is None: every strategy reads "
-            "not_evaluated with no report id, forever"
+            "validation_report_store is None: the injected store was dropped"
         )
         assert session.validation_report_store is store
         assert isinstance(session.validation_report_store, ValidationReportStore)
@@ -243,48 +242,15 @@ class TestRouteReportsRealState:
         )
         assert reported, "sanity: the registry is populated, so rows must exist"
 
-    def test_a_saved_promotion_report_reaches_the_route(self, live_session):
-        """A report persisted beside the event log must be readable and real.
-
-        Not ``not_evaluated``: the store is consulted, rehydrates the report
-        and re-applies the bar, so a stored, passing report answers
-        ``promotable`` with its real id.
-        """
+    def test_a_saved_report_is_not_quoted_by_the_route(self, live_session):
         session, store, _ = live_session
         strategy_id = session.strategy_registry().list_all()[0].artifact.strategy_id
         store.save(_passing_report(strategy_id))
 
-        rows = {r.strategy_id: r for r in build_safety_report(session).strategies}
-        row = rows[strategy_id]
-        assert row.promotion_status == "promotable", (
-            "a stored passing report must read as promotable; not_evaluated "
-            "means the route never consulted the store"
-        )
-        assert row.report_id == "rep-live-1"
-        assert row.promotion_failures == ()
-
-    def test_a_strategy_with_no_saved_report_is_not_evaluated(self, live_session):
-        """NEGATIVE CONTROL against the not-promotable answer.
-
-        A strategy with no report is *unrun*, which is a different
-        operational fact from one that ran and failed. The fixture saves a
-        report for one strategy only, so the other seven must read
-        ``not_evaluated`` — proving the store is consulted per strategy and
-        that a missing row is not read as a failure.
-        """
-        session, store, _ = live_session
-        registered = [r.artifact.strategy_id for r in session.strategy_registry().list_all()]
-        assert len(registered) > 1, "sanity: the fixture needs a mix"
-        store.save(_passing_report(registered[0]))
-
-        rows = {r.strategy_id: r for r in build_safety_report(session).strategies}
-        assert rows[registered[0]].promotion_status == "promotable"
-        for strategy_id in registered[1:]:
-            assert rows[strategy_id].promotion_status == "not_evaluated", (
-                "a strategy with no report is unrun, not rejected"
-            )
-            assert rows[strategy_id].report_id is None
-            assert rows[strategy_id].promotion_failures == ()
+        rows = build_safety_report(session).to_wire()["strategies"]
+        assert rows, "sanity: the registry is populated, so rows must exist"
+        for row in rows:
+            assert not {"promotion_status", "report_id", "promotion_failures"} & row.keys()
 
     def test_the_route_dates_an_unknown_order_from_the_durable_log(self, live_session):
         """An UNKNOWN order's age comes from the log, not from ``None``.

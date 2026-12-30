@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from enum import StrEnum
 from typing import Any
 
 from tradex_application.safety import (
@@ -44,42 +43,6 @@ from tradex_runtime.reconciliation_monitor import (
 )
 
 
-#: The three promotion answers AC-17 names. Note these are NOT the store's
-#: vocabulary: ``ValidationReportStore.promotion_status`` returns ``passed`` /
-#: ``not_promoted`` / ``not_evaluated``, and :func:`promotion_status` maps them.
-class PromotionStatus(StrEnum):
-    PROMOTABLE = "promotable"
-    NOT_EVALUATED = "not_evaluated"
-    NOT_PROMOTABLE = "not_promotable"
-
-
-#: ``ValidationReportStore.promotion_status`` value -> the surface's answer.
-#: ``passed`` becomes ``promotable`` because AC-17 asks what the *strategy's*
-#: standing is, and a passing report means exactly that; the store's
-#: ``not_promoted`` becomes ``not_promotable`` for the same reason. The two
-#: negative answers are not merged: a strategy nobody evaluated is a different
-#: operational fact from one that was evaluated and failed, and collapsing
-#: them would report an un-run strategy as a rejected one.
-_STORE_STATUS_MAP: dict[str, PromotionStatus] = {
-    "passed": PromotionStatus.PROMOTABLE,
-    "not_promoted": PromotionStatus.NOT_PROMOTABLE,
-    "not_evaluated": PromotionStatus.NOT_EVALUATED,
-}
-
-
-def promotion_status(store_status: str) -> str:
-    """Map a store promotion status onto the surface's three answers.
-
-    Unrecognised values raise rather than defaulting: a fourth status in the
-    store would change what "not promotable" means, and reading it as anything
-    in particular is how a strategy gets a verdict it was never given.
-    """
-    mapped = _STORE_STATUS_MAP.get(store_status)
-    if mapped is None:
-        raise ValueError(f"unmapped promotion status: {store_status!r}")
-    return mapped.value
-
-
 @dataclass(frozen=True, slots=True)
 class UnknownOrder:
     """One order the venue's answer never arrived for."""
@@ -99,14 +62,11 @@ class UnknownOrder:
 
 @dataclass(frozen=True, slots=True)
 class StrategySafety:
-    """One registered strategy's lifecycle and promotion standing."""
+    """One registered strategy's lifecycle and order outcomes."""
 
     strategy_id: str
     version: str
     lifecycle_state: str
-    promotion_status: str
-    report_id: str | None
-    promotion_failures: tuple[str, ...] = ()
     #: F-47: per-strategy order outcomes. Zero for a strategy that has not
     #: failed one, which is distinct from "not measured" — these are counted
     #: from the moment the engine exists, not sampled from a report.
@@ -114,14 +74,11 @@ class StrategySafety:
     orders_expired: int = 0
 
     def to_wire(self) -> dict[str, Any]:
-        """The response row. ``failures`` is a list because JSON has no tuple."""
+        """The response row."""
         return {
             "strategy_id": self.strategy_id,
             "version": self.version,
             "lifecycle_state": self.lifecycle_state,
-            "promotion_status": self.promotion_status,
-            "report_id": self.report_id,
-            "promotion_failures": list(self.promotion_failures),
             "order_failures": self.order_failures,
             "orders_expired": self.orders_expired,
         }
@@ -319,19 +276,12 @@ def _registry_runtimes(registry: Any) -> list[Any]:
 
 
 def _strategy_rows(session: Any) -> tuple[StrategySafety, ...]:
-    """Each registered strategy's lifecycle and promotion standing.
-
-    Promotion is read through ``ValidationReportStore.promotion_status``, which
-    rehydrates the report and re-applies the promotion bar to the stored
-    metrics — so a verdict column someone edited in the database cannot make an
-    unvalidated strategy look promotable.
-    """
+    """Each registered strategy's lifecycle and order outcomes."""
     registry = getattr(session, "strategy_registry", None)
     runtimes = list(_registry_runtimes(registry))
     if not runtimes:
         return ()
 
-    store = getattr(session, "validation_report_store", None)
     # F-47: the engine holds the per-strategy failure and expiry counts. Absent
     # engine (no strategy wiring) degrades to zeros rather than failing the
     # whole report — the lifecycle columns below are still worth reading.
@@ -340,13 +290,6 @@ def _strategy_rows(session: Any) -> tuple[StrategySafety, ...]:
     for runtime in runtimes:
         artifact = getattr(runtime, "artifact", None)
         strategy_id = str(getattr(artifact, "strategy_id", "") or "")
-        if store is not None:
-            status, report = (
-                store.promotion_status(strategy_id),
-                store.latest(strategy_id, profile="intraday"),
-            )
-        else:
-            status, report = "not_evaluated", None
         stats = (
             engine.order_stats(strategy_id)
             if engine is not None and hasattr(engine, "order_stats")
@@ -357,9 +300,6 @@ def _strategy_rows(session: Any) -> tuple[StrategySafety, ...]:
                 strategy_id=strategy_id,
                 version=str(getattr(artifact, "version", "") or ""),
                 lifecycle_state=_lifecycle_value(runtime),
-                promotion_status=promotion_status(status),
-                report_id=str(getattr(report, "report_id", "") or "") or None,
-                promotion_failures=tuple(getattr(report, "failures", ()) or ()),
                 order_failures=int(stats.get("order_failures", 0) or 0),
                 orders_expired=int(stats.get("orders_expired", 0) or 0),
             ),
@@ -497,7 +437,6 @@ __all__ = [
     "SKIP_UNSETTLED_FILL",
     "SKIP_VENUE_OMITTED",
     "AdoptionOutcome",
-    "PromotionStatus",
     "REFUSAL_UNSETTLED_GUARD_UNAVAILABLE",
     "ReconciliationMonitorSeams",
     "ReconciliationSafety",
@@ -511,7 +450,6 @@ __all__ = [
     "build_safety_report",
     "derive_venue_adoption",
     "feed_state",
-    "promotion_status",
     "read_venue_positions",
     "unsettled_local_instruments",
     "unresolved_unknown_orders",
