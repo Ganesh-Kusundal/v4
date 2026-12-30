@@ -1,18 +1,18 @@
 {
   "agent/src/tradex_agent": 8,
   "analytics/src/tradex_analytics": 0,
-  "application/src/tradex_application": 2,
+  "application/src/tradex_application": 3,
   "brokers/src/tradex_brokers": 44,
   "config/src/tradex_config": 0,
-  "domain/src/tradex_domain": 0,
-  "execution/src/tradex_execution": 36,
+  "domain/src/tradex_domain": 2,
+  "execution/src/tradex_execution": 38,
   "httputil/src/tradex_http": 0,
-  "interfaces/src/tradex_interfaces": 81,
-  "market_data/src/tradex_market_data": 47,
+  "interfaces/src/tradex_interfaces": 90,
+  "market_data/src/tradex_market_data": 59,
   "observability/src/tradex_observability": 0,
-  "reactive/src/tradex_reactive": 8,
+  "reactive/src/tradex_reactive": 9,
   "replay/src/tradex_replay": 1,
-  "runtime/src/tradex_runtime": 85,
-  "services/duckdb-analytics/src/duck_analytics": 1,
-  "strategy/src/tradex_strategy": 7
+  "runtime/src/tradex_runtime": 93,
+  "services/duckdb-analytics/src/duck_analytics": 0,
+  "strategy/src/tradex_strategy": 10
 }
