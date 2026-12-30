@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 
 _SCRIPT = Path(__file__).resolve().parent.parent / "broad_handler_ratchet.py"
@@ -112,3 +113,14 @@ def test_output_is_deterministic(tmp_path: Path, capsys) -> None:
         "alpha/src/pkg_a": 5, "beta/src/pkg_b": 1,
         "services/duckdb-analytics/src/duck_analytics": 1,
     }
+
+
+def test_only_tracked_files_count_in_a_git_repo(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    src = "try: pass\nexcept Exception: pass\n"
+    for name in ("alpha/src/pkg_a/tracked.py", "alpha/src/pkg_a/untracked.py",
+                 "scratch/src/pkg_b/untracked.py"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(src)
+    subprocess.run(["git", "add", "alpha/src/pkg_a/tracked.py"], cwd=tmp_path, check=True)
+    assert r.count(tmp_path) == {"alpha/src/pkg_a": 1}

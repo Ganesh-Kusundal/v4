@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import glob
 import os
 import re
@@ -85,7 +86,7 @@ def discover_existing_instruments(symbols_filter: list[str] | None) -> list:
     try:
         for inst in load_universe("nifty500"):
             universe_by_sym[inst.symbol.upper()] = inst
-    except Exception:
+    except (OSError, ValueError, csv.Error):  # missing or malformed CSV
         universe_by_sym = {}
 
     return [universe_by_sym.get(sym) or Equity.of("NSE", sym) for sym in target_names]

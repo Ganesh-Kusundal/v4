@@ -4,8 +4,9 @@
 A handler is broad when it is a bare ``except:`` or catches ``Exception`` /
 ``BaseException`` (bare name, ``builtins.`` attribute, or as a member of a
 tuple). Counted per package, i.e. each ``<dir>/src/<pkg>`` directory, over
-every ``*.py`` file in it; generated ``*_pb2.py`` / ``*_pb2_grpc.py`` are
-skipped. A file that does not parse aborts the run (fail closed).
+every git-tracked ``*.py`` file in it (every file on disk without git);
+generated ``*_pb2.py`` / ``*_pb2_grpc.py`` are skipped. A file that does not
+parse aborts the run (fail closed).
 
 Usage:
     broad_handler_ratchet.py [--root DIR]                  print counts as JSON
@@ -24,6 +25,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -46,7 +48,22 @@ def _is_broad(h: ast.ExceptHandler) -> bool:
     return _is_broad_name(t)
 
 
+def _tracked_python_files(root: Path) -> set[Path] | None:
+    """Git-tracked ``*.py`` under *root*, or None without git (count the disk)."""
+    if not (root / ".git").exists():
+        return None
+    try:
+        listed = subprocess.run(
+            ["git", "ls-files", "-z", "*.py"],
+            cwd=root, capture_output=True, text=True, check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return {root / name for name in listed.split("\0") if name}
+
+
 def count(root: Path) -> dict[str, int]:
+    tracked = _tracked_python_files(root)
     out: dict[str, int] = {}
     for pkg in sorted(root.glob("**/src/*")):
         if not pkg.is_dir():
@@ -59,8 +76,13 @@ def count(root: Path) -> dict[str, int]:
             for p in parts
         ):
             continue
+        files = sorted(pkg.rglob("*.py"))
+        if tracked is not None:
+            files = [f for f in files if f in tracked]
+            if not files:  # a scratch or leftover folder, not a package of this repo
+                continue
         n = 0
-        for f in sorted(pkg.rglob("*.py")):
+        for f in files:
             if f.name.endswith(("_pb2.py", "_pb2_grpc.py")):
                 continue
             tree = ast.parse(f.read_text(encoding="utf-8"), filename=str(f))

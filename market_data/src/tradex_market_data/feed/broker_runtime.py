@@ -215,7 +215,7 @@ class BrokerRuntime[BrokerT: RuntimeBroker]:
             return None
         try:
             value = float(str(registry.meta(instrument_id)["tick_size"]))
-        except Exception:  # noqa: BLE001 - metadata is best effort
+        except (KeyError, ValueError):  # no tick size, or not a number
             return None
         return value if value > 0 else None
 
