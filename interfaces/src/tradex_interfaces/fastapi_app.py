@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.exceptions import RequestValidationError
@@ -44,6 +46,7 @@ from tradex_interfaces.queueing import (  # noqa: F401  (re-exported)
 )
 
 log = logging.getLogger(__name__)
+access_log = logging.getLogger("tradex.access")
 
 #: Hard cap on HTTP request-body size, enforced before any body parse.
 #: Sized from the legitimate payloads (Task 13 measurements): the largest
@@ -212,6 +215,40 @@ class _BodySizeLimitMiddleware:
             return message
 
         await self.app(scope, counting_receive, send)
+
+
+class _RequestTimingMiddleware:
+    """Log one line per HTTP request, so slow endpoints show up in the log.
+
+    Pure ASGI, so a streaming response is not buffered (its duration covers the
+    whole stream). Never the query string: it can carry tokens.
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        status = 500  # what the client gets if no response ever starts
+
+        async def capturing_send(message: Any) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            await send(message)
+
+        started = time.perf_counter()
+        try:
+            await self.app(scope, receive, capturing_send)
+        finally:
+            # quote(): a decoded %0A in an unmatched path must not forge a line.
+            path = getattr(scope.get("route"), "path", None) or quote(scope["path"])
+            access_log.info(
+                "%s %s %d %.1fms",
+                scope["method"], path, status, (time.perf_counter() - started) * 1000,
+            )
 
 
 def _stop_bound_session(session: Any | None) -> None:
@@ -712,6 +749,8 @@ def create_app(
     )
     # CSRF guard for mutating HTTP: CORS governs reads, this governs writes.
     app.add_middleware(_OriginGuardMiddleware)
+    # Added last, so outermost: refusals by the guards above are logged too.
+    app.add_middleware(_RequestTimingMiddleware)
     # Chart data plane (closed-bar history, indicator compute, strategy
     # backtests): one router the openalgo-charts frontend is built against.
     # Workspace persistence lives under runtime/ (gitignored state).
