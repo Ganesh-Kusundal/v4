@@ -6,6 +6,7 @@ Supports both depth-20 and depth-200 feeds.
 
 from __future__ import annotations
 
+import math
 import struct
 from decimal import Decimal
 from typing import Any
@@ -80,7 +81,8 @@ def _parse_levels(data: bytes, total_slots: int) -> list[tuple[Price, Quantity]]
             break
         price = struct.unpack_from("<d", data, offset)[0]
         quantity = struct.unpack_from("<I", data, offset + 8)[0]
-        if quantity > 0:
+        # Skip, not fail: one bad price must not drop the whole frame.
+        if quantity > 0 and math.isfinite(price) and price > 0:
             levels.append((
                 Price(value=Decimal(str(round(price, 2)))),
                 Quantity(value=Decimal(str(quantity))),

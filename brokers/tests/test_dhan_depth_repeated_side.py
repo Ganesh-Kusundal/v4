@@ -8,6 +8,7 @@ other side.
 
 from __future__ import annotations
 
+import math
 import struct
 from decimal import Decimal
 
@@ -15,6 +16,7 @@ import pytest
 from tradex_domain.instruments import Equity
 from tradex_domain.market import Depth
 
+from tradex_brokers.dhan.depth_parser import HEADER_SIZE, _parse_levels
 from tradex_brokers.dhan.ws_streams import DhanDepthStreamBackend
 
 _BID, _ASK = 41, 51
@@ -61,3 +63,20 @@ def test_later_packet_replaces_the_side(
     assert [p.value for p, _ in repeated] == [Decimal(str(p)) for p in _prices(code, newer)]
     assert [p.value for p, _ in single] == [Decimal(str(p)) for p in _prices(other_code, other)]
     assert depth.bids[0][0].value < depth.asks[0][0].value
+
+
+def _chunk(levels: list[tuple[float, int]]) -> bytes:
+    return bytes(HEADER_SIZE) + b"".join(struct.pack("<dII", p, q, 1) for p, q in levels)
+
+
+@pytest.mark.parametrize("bad", [-1.0, 0.0, math.nan, math.inf])
+def test_a_level_with_an_invalid_price_is_skipped(bad: float) -> None:
+    levels = _parse_levels(_chunk([(100.5, 75), (bad, 75), (100.4, 50)]), 3)
+    assert [(p.value, q.value) for p, q in levels] == [
+        (Decimal("100.5"), Decimal("75")),
+        (Decimal("100.4"), Decimal("50")),
+    ]
+
+
+def test_a_side_with_only_invalid_levels_is_empty() -> None:
+    assert _parse_levels(_chunk([(-1.0, 75), (math.nan, 10)]), 2) == []
