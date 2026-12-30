@@ -2151,6 +2151,33 @@ class ExecutionEngine:
                 )
             return self._cache.get_order(order_id.value)
 
+    def rescale_resting(self, order_id: OrderId, ratio: Decimal) -> None:
+        """Re-base a resting order for a split: shares times *ratio*, prices divided.
+
+        Only a simulated fill source rests orders here; a venue adjusts its own.
+        """
+        with self._cache.order_lock(order_id):
+            order = self._cache.get_order(order_id.value)
+            if order is None or order.status in (
+                OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED,
+            ):
+                return
+            prices = {
+                name: Price(value=price.value / ratio)
+                for name in (
+                    "price", "trigger_price", "stop_loss_price", "target_price",
+                    "trailing_jump", "avg_price_traded",
+                )
+                if (price := getattr(order, name)) is not None
+            }
+            self._cache.update_order(replace(
+                order,
+                quantity=Quantity(value=order.quantity.value * ratio),
+                filled_quantity=Quantity(value=order.filled_quantity.value * ratio),
+                **prices,
+            ))
+            self._fill.rescale_resting(order_id, ratio)
+
     def _submit_impl(self, request: OrderRequest) -> OrderReceipt:
         """Synchronous submit logic — delegates to the shared pipeline."""
         receipt = self._run_pipeline(request, sync=True)

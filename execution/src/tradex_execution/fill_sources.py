@@ -290,6 +290,16 @@ class SimulatedFillSource(FillModel):
         """Stop a resting order's remainder from filling (else a no-op)."""
         self._resting.pop(order_id.value, None)
 
+    def rescale_resting(self, order_id: OrderId, ratio: Decimal) -> None:
+        """Re-size a resting order by a split ratio (else a no-op)."""
+        entry = self._resting.get(order_id.value)
+        if entry is not None:
+            order, request, filled = entry
+            quantity = Quantity(value=request.quantity.value * ratio)
+            self._resting[order_id.value] = (
+                order, replace(request, quantity=quantity), filled * ratio,
+            )
+
     def cancel_super_order(self, order_id: OrderId) -> None:
         """A bracket's legs live in ``ProtectiveExitModel``, so only the order rests here."""
         self.cancel(order_id)
@@ -1026,31 +1036,42 @@ class ProtectiveExitModel:
         The trailing distance and the high/low water marks are prices in the
         same pre-split scale, so they re-base by the same ratio; leaving the
         trail unscaled would make the stop jump on the next bar.
+
+        Lots change in place, because a pending exit finds its lot by identity,
+        and orders still resting re-base too, or they would go on trading the
+        pre-split size.
         """
         if ratio <= 0:
             return
         r = _dec(ratio)
-        for key in [k for k in self._active_brackets if k[1] == inst_id]:
-            lots = self._active_brackets.get(key)
-            if not lots:
+
+        def per_share(level: Decimal | None) -> Decimal | None:
+            return None if level is None else level / r
+
+        for (_, lot_inst), lots in self._active_brackets.items():
+            if lot_inst != inst_id:
                 continue
-            self._active_brackets[key] = [
-                OpenBracket(
-                    instrument=bracket.instrument,
-                    side=bracket.side,
-                    quantity=Quantity(value=bracket.quantity.value * r),
-                    stop=bracket.stop / r,
-                    target=None if bracket.target is None else bracket.target / r,
-                    trailing_jump=(
-                        None if bracket.trailing_jump is None
-                        else bracket.trailing_jump / r
-                    ),
-                    high_water=bracket.high_water / r,
-                    low_water=bracket.low_water / r,
-                    strategy_id=bracket.strategy_id,
+            for lot in lots:
+                lot.quantity = Quantity(value=lot.quantity.value * r)
+                lot.stop = lot.stop / r
+                lot.target = per_share(lot.target)
+                lot.trailing_jump = per_share(lot.trailing_jump)
+                lot.high_water = lot.high_water / r
+                lot.low_water = lot.low_water / r
+        for rec in self._pending.values():
+            if rec["inst_id"] == inst_id:
+                rec["owed"] *= r
+                for leg in ("stop", "target", "trailing_jump"):
+                    rec[leg] = per_share(rec[leg])
+        for oid, resting in self._resting_orders.items():
+            if resting["instrument_id"] != inst_id:
+                continue
+            self._engine.rescale_resting(OrderId(value=oid), r)
+            if oid in self._order_legs:
+                stop, target, trailing = self._order_legs[oid]
+                self._order_legs[oid] = (
+                    per_share(stop), per_share(target), per_share(trailing),
                 )
-                for bracket in lots
-            ]
 
     @staticmethod
     def _pending_key(correlation_id: Any) -> str | None:

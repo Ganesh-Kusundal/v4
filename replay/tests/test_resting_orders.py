@@ -6,11 +6,13 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from itertools import accumulate
 
+import pytest
 from tradex_domain.enums import OrderSide, Timeframe
 from tradex_domain.instruments import Equity
 from tradex_domain.market import OHLC, Candle
 from tradex_domain.strategy import Signal
 from tradex_domain.value_objects import Price, Quantity
+from tradex_market_data.corporate_actions import CorporateAction, CorporateActionStore
 from tradex_replay.backtest import BacktestEngine
 
 INST = Equity.of("NSE", "TEST")
@@ -127,3 +129,42 @@ def test_a_resting_bracket_entry_fills_on_past_its_own_stop_or_target() -> None:
             {0: (BUY, 20, LEGS)}, [_bar(0, 100), _bar(1, 100), _bar(2, gap), _bar(3, gap)],
         )
         assert _signed(result)[:2] == [10.0, 10.0]
+
+
+def _split(ratio: float) -> CorporateActionStore:
+    store = CorporateActionStore()
+    store.add_typed(CorporateAction(
+        instrument="TEST", action_type="SPLIT", ex_date="2026-07-02", ratio=ratio,
+    ))
+    return store
+
+
+@pytest.mark.parametrize("level", [98, 110])  # below the stop, and recovered above it
+@pytest.mark.parametrize("ratio", [2.0, 0.5])
+def test_a_resting_exit_completes_across_a_split(ratio: float, level: float) -> None:
+    result = _run(
+        {0: (BUY, 50, LEGS)},
+        [_bar(0, 100), _bar(1, 100, vol=500), _bar(2, 98, low=90)]
+        + [_bar(i, level / ratio, day=1) for i in range(3, 16)],
+        corporate_actions=_split(ratio),
+    )
+    # 10 sold before the split; the other 40 are 40 * ratio shares after it.
+    assert _signed(result)[:2] == [50.0, -10.0]
+    assert sum(_signed(result)[2:]) == -40.0 * ratio
+    assert result.end_positions == []
+    assert result.num_unfilled == 0
+
+
+@pytest.mark.parametrize("ratio", [2.0, 0.5])
+def test_a_resting_entry_and_its_stop_are_rescaled_by_a_split(ratio: float) -> None:
+    result = _run(
+        {0: (BUY, 100, LEGS)},
+        [_bar(0, 100), _bar(1, 100), _bar(2, 100 / ratio, vol=9000, day=1),
+         _bar(3, 98 / ratio, low=90 / ratio, vol=9000, day=1),
+         _bar(4, 98 / ratio, vol=9000, day=1)],
+        corporate_actions=_split(ratio),
+    )
+    fills = _signed(result)
+    assert fills[:2] == [10.0, 90.0 * ratio]
+    assert sum(fills[2:]) == -100.0 * ratio
+    assert result.end_positions == []
