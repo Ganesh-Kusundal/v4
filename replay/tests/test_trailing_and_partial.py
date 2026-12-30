@@ -200,3 +200,22 @@ def test_without_partial_fills_the_order_fills_at_once() -> None:
 def test_partial_fills_reject_an_out_of_range_fraction() -> None:
     with pytest.raises(ValueError):
         BacktestEngine(partial_fills=True, max_fill_fraction=Decimal("0"))
+
+
+def _volume_candles(*volumes: int) -> list[Candle]:
+    """bar0 decides; the order meets ``volumes`` from bar1 on."""
+    return [_candle(i, 100, 100, 100, 100, v) for i, v in enumerate((1000, *volumes))]
+
+
+def test_partial_fill_is_whole_shares() -> None:
+    engine = BacktestEngine(partial_fills=True, max_fill_fraction=Decimal("0.25"))
+    result = engine.run(_RecordingBuy(10), _volume_candles(26, 100))
+    assert [f["qty"] for f in result.fills] == [6.0, 4.0]
+
+
+def test_volume_cap_below_one_share_fills_nothing_that_bar() -> None:
+    candles = _volume_candles(3, 100)
+    engine = BacktestEngine(partial_fills=True, max_fill_fraction=Decimal("0.25"))
+    result = engine.run(_RecordingBuy(10), candles)
+    assert [f["qty"] for f in result.fills] == [10.0]
+    assert result.fill_records[0].timestamp == candles[2].timestamp

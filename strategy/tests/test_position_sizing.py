@@ -8,14 +8,14 @@ readiness spec:
 
     lots = min(max_order_value / (lot x price),
                risk_fraction x equity / (stop_distance x ticksize x lot_size))
-    quantity = max(lots, 1) x lot_size
+    quantity = floor(lots) x lot_size, refused below one lot
 
 Every test below is a case where an implementation can *look* right while
 changing nothing, so each pins the specific constraint that fired:
 
 - a size above ``max_order_value`` is clamped by the cap, and a control sizer
   with a huge cap proves the cap (not the formula) is what bound it;
-- a computed size below one lot floors to one lot rather than to nothing;
+- one lot riskier than the risk budget is refused, never floored to a lot;
 - a signal with no quantity and no knowable denominator is **refused**, and one
   with a configured notional is sized to that notional — never to one share;
 - ``Signal.strength`` does not move the size by a single unit.
@@ -52,6 +52,7 @@ from tradex_strategy.core.sizing import (
     CASH_EQUITY_LOT_SIZE,
     SIZING_FALLBACK_TICK,
     ContractSpec,
+    HeldClampSizer,
     PositionSizer,
 )
 
@@ -153,14 +154,22 @@ def test_a_size_above_max_order_value_is_clamped_by_the_cap_not_the_formula() ->
     assert uncapped.quantity.value > capped.quantity.value
 
 
-def test_a_computed_size_below_one_lot_floors_to_one_lot() -> None:
+def test_one_lot_above_the_risk_budget_is_refused() -> None:
     # 1% of 100 is 1 rupee against 1,250 at risk per lot: 0.0008 lots.
     decision = _sizer(equity=Decimal("100")).size(_signal(), reference_price=ENTRY)
 
-    assert decision.ok
-    assert decision.quantity == Quantity(LOT)  # one lot, not zero and not one share
-    assert decision.clamped_by == "lot_floor"
-    assert decision.lots == Decimal("1")
+    assert not decision.ok
+    assert decision.quantity is None
+    assert "risk" in decision.reason
+
+
+def test_an_exit_is_not_dropped_because_one_lot_is_above_the_risk_budget() -> None:
+    held = HeldClampSizer(_sizer(equity=Decimal("100")), lambda _i: Decimal("150"))
+    exit_signal = _signal(side=OrderSide.SELL, stop=Decimal("2525"), target=Decimal("2450"))
+
+    decision = held.size(exit_signal, reference_price=ENTRY)
+
+    assert decision.quantity == Quantity(LOT)
 
 
 def test_a_cap_smaller_than_one_lot_is_refused_rather_than_exceeded() -> None:

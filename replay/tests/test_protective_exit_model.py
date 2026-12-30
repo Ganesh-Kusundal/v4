@@ -133,3 +133,36 @@ def test_an_invalid_pair_against_the_fill_is_logged_and_not_armed(caplog):
     assert "not armed" in caplog.text
     model.maybe_exit(_bar(1010.0, 1012.0, 990.0, 1008.0))
     assert engine.requests == []
+
+def test_a_clamped_exit_that_fills_releases_its_lot() -> None:
+    """Another resting exit owes 4 of 10: this one sells 6, the other 4 stay armed."""
+    resting = {
+        "other": SimpleNamespace(
+            tag=ProtectiveExitModel.EXIT_TAG, side=OrderSide.SELL, instrument=INST,
+            strategy_id="other", quantity=Quantity(value=Decimal("4")),
+            filled_quantity=Quantity(value=Decimal("0")),
+        )
+    }
+    engine = _Engine()
+    model = _model(engine)
+    model._cache.get_order = resting.get
+    model._resting_orders["other"] = {}
+    submit = engine.submit
+
+    def submit_and_fill(request):
+        receipt = submit(request)
+        model.on_fill(SimpleNamespace(
+            order_id=receipt.order_id, instrument=INST, side=request.side,
+            price=request.price, quantity=request.quantity, timestamp=TS,
+            correlation_id=request.correlation_id, strategy_id=None,
+        ), prune_flat_cache=False)
+        return receipt
+
+    engine.submit = submit_and_fill
+    model.register_bracket(_entry_fill(), _d(1000.0), _d(1100.0), None)
+
+    model.maybe_exit(_bar(999.0, 999.0, 990.0, 995.0))
+    del model._resting_orders["other"]
+    model.maybe_exit(_bar(999.0, 999.0, 990.0, 995.0))
+
+    assert [r.quantity.value for r in engine.requests] == [Decimal("6"), Decimal("4")]

@@ -214,3 +214,21 @@ def test_a_stop_without_a_target_closes_the_trade():
         initial_capital=CAPITAL, stop_gap_bps=0, execution_policy="stress",
     ).run(_Scripted([(1, OrderSide.BUY, 10, {"stop_loss_price": 1000.0})]), bars)
     assert [(f["side"], f["price"]) for f in result.fills] == [("BUY", 1010.0), ("SELL", 995.0)]
+
+
+def test_a_zero_fill_exit_that_fills_later_takes_its_own_lot() -> None:
+    """Lot A's exit finds no volume, fills next bar; lot B must keep its shares."""
+    script = [
+        (1, OrderSide.BUY, 10, {"stop_loss_price": 1000.0, "target_price": 1100.0}),
+        (2, OrderSide.BUY, 10, {"stop_loss_price": 900.0, "target_price": 1100.0}),
+    ]
+    dry = replace(_bar(ENTRY, ENTRY, 995.0, 998.0, 4), volume=Quantity(value=Decimal("0")))
+    bars = [
+        _flat(ENTRY, 1), _flat(ENTRY, 2), _flat(ENTRY, 3), dry,
+        _flat(ENTRY, 5),  # the resting exit fills here
+        _bar(ENTRY, ENTRY, 995.0, 998.0, 6),  # pierces only lot A's old stop
+    ]
+    result = BacktestEngine(
+        initial_capital=CAPITAL, stop_gap_bps=0, partial_fills=True, max_fill_fraction=1,
+    ).run(_Scripted(script), bars)
+    assert [f["qty"] for f in result.fills if f["side"] == "SELL"] == [10.0]

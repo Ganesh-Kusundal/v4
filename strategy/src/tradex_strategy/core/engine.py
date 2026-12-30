@@ -194,6 +194,8 @@ class ReactiveStrategyEngine:
         # Checked by every wrapper handler; PAUSED keeps its subscriptions
         # alive so resume() re-attaches without re-registering.
         self._gated: set[str] = set()
+        #: Strategy ids already warned about returning a non-Signal result.
+        self._ignored_result_warned: set[str] = set()
         self._bar_count = 0
         # Per-instrument bar counts (finding 6). ``_bar_count`` above is the
         # engine-global count (StrategyContext.bar_count and the pending
@@ -823,6 +825,13 @@ class ReactiveStrategyEngine:
         if self._warmup:
             return
         if not isinstance(result, Signal):
+            sid = strategy.strategy_id
+            if result is not None and sid not in self._ignored_result_warned:
+                self._ignored_result_warned.add(sid)
+                log.warning(
+                    "strategy %s returned %s, not a Signal; it is ignored and no "
+                    "order is placed", sid, type(result).__name__,
+                )
             return
         strategy_id = strategy.strategy_id
         version = str(getattr(strategy, "version", "1.0.0"))

@@ -373,7 +373,17 @@ class HeldClampSizer:
                     )
         decision = self._inner.size(signal, reference_price=reference_price)
         if decision.quantity is None:
-            return decision
+            # The risk budget refuses entries, not exits: one lot, capped at held.
+            if not (reducing and decision.clamped_by == CLAMP_LOT_FLOOR):
+                return decision
+            contract_fn = getattr(self._inner, "contract", None)
+            spec = contract_fn(signal.instrument) if callable(contract_fn) else None
+            units = min(abs(held), spec.lot_size if spec is not None else Decimal(1))
+            return replace(
+                decision, quantity=Quantity(units), source=CLAMP_HELD_POSITION,
+                reason=f"{decision.reason}; exit sized to {units} of held {abs(held)}",
+                clamped_by=CLAMP_HELD_POSITION,
+            )
         if not reducing and reduce_only:
             return SizingDecision.refused(
                 f"reduce-only {signal.direction} has nothing to reduce (held {held})"
@@ -753,6 +763,16 @@ class PositionSizer:
         # Whole **lots**, not whole shares: 7.9992 lots at lot 50 is 350
         # units the venue will take, not the 399 whole shares it rejects.
         units = lots.to_integral_value(rounding=ROUND_FLOOR) * lot
+        if units <= 0:
+            return replace(
+                SizingDecision.refused(
+                    f"{self._label}: one lot of {symbol} risks {risk_per_lot}, above "
+                    f"the risk budget of {budget}"
+                ),
+                clamped_by=CLAMP_LOT_FLOOR,
+                lots=Decimal(1),
+                risk_per_lot=risk_per_lot,
+            )
         return self._cap(
             units=units, lot=lot, price=price, symbol=symbol,
             source=SOURCE_STOP_DISTANCE,

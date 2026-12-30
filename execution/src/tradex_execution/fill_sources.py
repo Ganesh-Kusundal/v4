@@ -205,8 +205,10 @@ class SimulatedFillSource(FillModel):
                     request.instrument, request.reference_timestamp
                 ))
             )
-        cap = available * self._max_fill_fraction
-        capped = min(full, cap)
+        capped = min(full, available * self._max_fill_fraction)
+        if capped < full:  # a partial fill is whole lots; a full fill is never rounded
+            lot = Decimal(str(getattr(request.instrument, "lot_size", None) or 1))
+            capped = (capped // lot) * lot
         if capped <= 0:
             return Quantity(value=Decimal("0"))
         return Quantity(value=capped)
@@ -1098,24 +1100,15 @@ class ProtectiveExitModel:
         key = self._pending_key(getattr(f, "correlation_id", None))
         rec = self._pending.get(key) if key is not None else None
         if rec is None:
-            # A remainder-chase fill of a protective exit carries its
-            # own correlation id; join it to the pending lot by
-            # instrument + strategy + opposite side instead.
-            fill_strategy = self._resolve_strategy_id(f)
+            # By order id, never by side: a strategy's own exit fill must not
+            # settle a protective exit that is still resting.
             for cand_key, cand in self._pending.items():
-                lot_side = cand["lot"].side
-                fill_side = getattr(f, "side", None)
-                if (
-                    cand["inst_id"] == f.instrument.instrument_id
-                    and cand["lot"].strategy_id == fill_strategy
-                    and lot_side is not None
-                    and fill_side is not None
-                    and lot_side is not fill_side
-                ):
+                if cand["order_id"] is not None and cand["order_id"] == f.order_id.value:
                     key, rec = cand_key, cand
                     break
         if rec is None:
             return
+        rec["owed"] -= f.quantity.value
         lot = rec["lot"]
         bracket_key = rec["bracket_key"]
         filled = f.quantity.value
@@ -1131,6 +1124,9 @@ class ProtectiveExitModel:
                 self._active_brackets[bracket_key] = kept
             else:
                 self._active_brackets.pop(bracket_key, None)
+        # A clamped exit owes less than its lot: once it has filled, the
+        # leftover must be free to trigger again.
+        if remaining_lot <= 0 or rec["owed"] <= 0:
             self._pending.pop(key, None)
 
     def restore(self, correlation_id: Any, order: Any) -> None:
@@ -1397,6 +1393,7 @@ class ProtectiveExitModel:
         pending_key = self._pending_key(correlation_id) or ""
         self._pending[pending_key] = {
             "lot": bracket,
+            "owed": exit_qty,
             "bracket_key": key,
             "inst_id": inst_id,
             "order_id": None,
@@ -1440,10 +1437,13 @@ class ProtectiveExitModel:
             rec["order_id"] = str(receipt.order_id.value)
         confirmed = self._cache.get_order(receipt.order_id.value)
         if getattr(receipt, "status", None) is OrderStatus.REJECTED or (
-            confirmed is not None and confirmed.filled_quantity.value <= 0
+            confirmed is not None
+            and confirmed.filled_quantity.value <= 0
+            and receipt.order_id.value not in self._resting_orders
         ):
-            # Refused, or a zero-fill ACK (no liquidity this bar): nothing
-            # executed, so the lot stays whole and armed for the next bar.
+            # Refused, or a zero-fill ACK that does not rest: nothing will
+            # execute, so the lot stays whole and armed for the next bar. A
+            # resting order stays pending until it fills or is cancelled.
             self._pending.pop(pending_key, None)
 
     def _resting_exit_qty(
