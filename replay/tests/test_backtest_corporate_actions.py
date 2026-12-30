@@ -463,31 +463,57 @@ class TestActionsArePointInTime:
         assert result.equity_curve[-1] == pytest.approx(100000.0 - result.total_fees)
         assert result.end_positions == []
 
-    def test_the_control_applying_it_anyway_is_the_optimism_being_removed(self) -> None:
-        """Same fixture with the ex-date moved *after* the entry.
+    def test_a_lot_bought_on_the_ex_date_is_not_split_again(self) -> None:
+        """The day-3 ex-date is the first 500.00 day, and the entry fills on it.
 
-        A day-4 ex-date with a day-4 entry fill means the lot did hold the
-        shares, so the 2:1 is owed: 10 @ 500.00 becomes 20 @ 250.00 and the
-        exit at 500.00 realises (500.00 - 250.00) x 10 = 2500.00, cash 95000.00
-        with 10 @ 250.00 marked at 500.00 = 5000.00, so 105000.00. The gate
-        distinguishes these two by the lot's open date and nothing else.
+        The price paid is already post-split, so the lot stays 10 @ 500.00 and
+        its stop stays 450.00: the dip to 440.00 on day 4 exits all ten, at
+        450.00 less 25 bps = 448.875.
+        Applied anyway it was 20 @ 250.00 with a stop of 225.00, and 105000.00
+        of equity out of nothing.
         """
-        result = BacktestEngine(initial_capital=CAPITAL, corporate_actions=_store(_split(4))).run(
-            _Ladder(buy_qty=10.0, sell_qty=10.0, buy_bar=3, sell_bar=5),
-            _LATE_ENTRY_BARS,
+        bars = [_flat(1000.0, d) for d in (1, 2)] + [
+            _flat(500.0, 3),
+            _dip(440.0, 4),
+            _flat(440.0, 5),
+        ]
+        result = BacktestEngine(initial_capital=CAPITAL, corporate_actions=_store(_split(3))).run(
+            _Ladder(
+                buy_qty=10.0,
+                sell_qty=None,
+                sell_bar=99,
+                buy_bar=2,
+                metadata={"stop_loss_price": 450.0, "target_price": 600.0},
+            ),
+            bars,
         )
-        assert result.equity_curve[-1] == pytest.approx(105000.0 - result.total_fees)
-        assert _only_position(result) == {
-            "instrument_id": "NSE:RELIANCE",
-            "symbol": "RELIANCE",
-            "quantity": 10.0,
-            "avg_price": 250.0,
-            "realized_pnl": pytest.approx(2500.0 - result.total_fees),
-        }
+        assert [(f["side"], f["price"], f["qty"]) for f in result.fills] == [
+            ("BUY", 500.0, 10.0),
+            ("SELL", 448.875, 10.0),
+        ]
+        assert result.equity_curve[-1] == pytest.approx(99488.75 - result.total_fees)
+
+    def test_adding_on_the_ex_date_splits_only_the_older_shares(self) -> None:
+        """10 @ 1000.00 becomes 20 @ 500.00, then 10 more are bought @ 500.00."""
+
+        class _AddOn(_Ladder):
+            def on_bar(self, context, candle):
+                self._bar += 1
+                if self._bar in (1, 2):
+                    return self._emit(OrderSide.BUY, 10.0, candle)
+                return None
+
+        result = BacktestEngine(initial_capital=CAPITAL, corporate_actions=_store(_split(3))).run(
+            _AddOn(buy_qty=10.0, sell_qty=None, sell_bar=99),
+            [_flat(1000.0, d) for d in (1, 2)] + [_flat(500.0, d) for d in (3, 4)],
+        )
+        position = _only_position(result)
+        assert (position["quantity"], position["avg_price"]) == (30.0, 500.0)
+        assert result.equity_curve[-1] == pytest.approx(100000.0 - result.total_fees)
 
     def test_the_lot_that_did_exist_at_the_ex_date_is_still_re_based(self) -> None:
         """The gate is on WHEN the lot opened, not on the run's start."""
-        result = BacktestEngine(initial_capital=CAPITAL, corporate_actions=_store(_split(2))).run(
+        result = BacktestEngine(initial_capital=CAPITAL, corporate_actions=_store(_split(3))).run(
             _Ladder(buy_qty=10.0, sell_qty=10.0, sell_bar=5),
             _RAW_BARS,
         )

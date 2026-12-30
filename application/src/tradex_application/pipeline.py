@@ -558,8 +558,8 @@ class Pipeline:
         """Apply due corporate actions to *instrument*'s open lot (point-in-time).
 
         Moved verbatim in behaviour from the deleted second wiring in
-        ``backtest.py``: ex-date order, once each, only lots that existed
-        at the ex-date, split re-bases the open bracket with the position.
+        ``backtest.py``: ex-date order, once each, only lots opened
+        before the ex-date, split re-bases the open bracket with the position.
         """
         if as_of is None or self.corporate_actions is None:
             return
@@ -583,7 +583,8 @@ class Pipeline:
             done.add(identity)
             if existing is None:
                 continue
-            if opened_on is not None and opened_on.date() > _parse_ex_date(action.ex_date):
+            # A lot bought on the ex-date already paid the post-action price.
+            if opened_on is not None and opened_on.date() >= _parse_ex_date(action.ex_date):
                 continue
             kind = action.action_type.upper()
             if kind in ("SPLIT", "BONUS") and action.ratio > 0:
