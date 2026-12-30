@@ -288,6 +288,10 @@ class SimulatedFillSource(FillModel):
         """Stop a resting order's remainder from filling (else a no-op)."""
         self._resting.pop(order_id.value, None)
 
+    def cancel_super_order(self, order_id: OrderId) -> None:
+        """A bracket's legs live in ``ProtectiveExitModel``, so only the order rests here."""
+        self.cancel(order_id)
+
     def modify(self, order_id: OrderId, request: OrderRequest) -> None:
         """No-op for simulated fills — backtest orders fill immediately."""
 
@@ -884,7 +888,14 @@ class ProtectiveExitModel:
 
     @property
     def resting_order_ids(self) -> list[str]:
-        return list(self._resting_orders)
+        """Orders still working; one that finished stays tracked until its next bar."""
+        return [
+            oid for oid in self._resting_orders
+            if (order := self._cache.get_order(oid)) is not None
+            and order.status not in (
+                OrderStatus.FILLED, OrderStatus.CANCELLED, OrderStatus.REJECTED,
+            )
+        ]
 
     @staticmethod
     def legs_of(order: Any) -> tuple[Decimal | None, Decimal | None, Decimal | None]:

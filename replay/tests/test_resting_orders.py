@@ -77,3 +77,24 @@ def test_a_remainder_the_cash_cannot_buy_ends_rejected_and_the_run_finishes() ->
     assert _signed(result) == [10.0]
     assert [f["rejected"] for f in result.fills] == [False, True]
     assert result.num_unfilled == 0
+
+
+def test_a_run_may_end_with_a_bracket_entry_still_resting() -> None:
+    result = _run({0: (BUY, 100, LEGS)}, [_bar(0, 100), _bar(1, 100), _bar(2, 100)])
+    assert _signed(result) == [10.0, 10.0]
+    assert result.num_unfilled == 1
+
+
+def test_a_run_may_end_with_a_protective_exit_still_resting() -> None:
+    result = _run(
+        {0: (BUY, 50, LEGS)},
+        [_bar(0, 100), _bar(1, 100, vol=500), _bar(2, 98, low=90), _bar(3, 98)],
+    )
+    assert _signed(result) == [50.0, -10.0, -10.0]
+    assert result.num_unfilled == 1
+
+
+def test_an_order_filled_on_the_last_bar_is_not_cancelled_or_counted_unfilled() -> None:
+    result = _run({0: (BUY, 10, LEGS)}, [_bar(0, 100), _bar(1, 100)])
+    assert _signed(result) == [10.0]
+    assert result.num_unfilled == 0
