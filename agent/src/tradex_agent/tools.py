@@ -1047,6 +1047,40 @@ def intraday_edge(
     )
 
 
+def window_moves(
+    *,
+    symbols: list[str],
+    start_time: str,
+    end_time: str,
+    date: str | None = None,
+    exchange: str = "NSE",
+) -> dict[str, Any]:
+    """MCP tool: how far each stock moved between two times of one session (lake only)."""
+    from tradex_domain.enums import Timeframe
+    from tradex_domain.instruments import Equity
+
+    from tradex_agent.window_moves import build_window_moves
+
+    codes = list(dict.fromkeys(validate_symbol(s) for s in symbols))
+    if not 1 <= len(codes) <= 30:
+        raise ValueError("invalid symbols: give 1 to 30")
+    venue = validate_exchange(exchange)
+    try:
+        day = datetime.strptime(str(date)[:10], "%Y-%m-%d") if date else None
+    except ValueError:
+        raise ValueError(f"invalid date: {date!r} (use YYYY-MM-DD)") from None
+    end = day + timedelta(days=1) if day else datetime.now()
+    # A named day needs only itself; without one, ten days reach the last session.
+    start = day if day else end - timedelta(days=10)
+    bars = {
+        code: bars_to_records(_load_candles(Equity.of(venue, code), Timeframe.M1, start, end))
+        for code in codes
+    }
+    return build_window_moves(
+        bars, start_time, end_time, session_date=day.date().isoformat() if day else None
+    )
+
+
 def get_correlation(
     *, symbols: list[str], days: int = 180, method: str = "pearson"
 ) -> dict[str, Any]:

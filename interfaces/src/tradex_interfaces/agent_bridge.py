@@ -64,6 +64,7 @@ LOCAL_TOOLS: frozenset[str] = frozenset(
         "run_intraday_screener",
         "screen_universe_momentum",
         "stock_tear_sheet",
+        "window_moves",
     }
 )
 

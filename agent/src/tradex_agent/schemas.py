@@ -70,6 +70,7 @@ ALLOWED_TOOL_NAMES: tuple[str, ...] = (
     "screen_universe_momentum",
     "search_instruments",
     "stock_tear_sheet",
+    "window_moves",
 )
 
 # Any tool name containing one of these tokens is treated as order-capable and
@@ -497,6 +498,14 @@ class StockTearSheetArgs(_ToolArgs):
     exchange: str = "NSE"
 
 
+class WindowMovesArgs(_ToolArgs):
+    symbols: list[str]
+    start_time: str
+    end_time: str
+    date: str | None = None
+    exchange: str = "NSE"
+
+
 class IntradayEdgeArgs(_ToolArgs):
     symbol: str
     date: str | None = None
@@ -585,6 +594,7 @@ TOOL_ARG_MODELS: dict[str, type[_ToolArgs]] = {
     "get_seasonality": GetSeasonalityArgs,
     "stock_tear_sheet": StockTearSheetArgs,
     "intraday_edge": IntradayEdgeArgs,
+    "window_moves": WindowMovesArgs,
     "get_trading_state": NoArgs,
     "list_indicators": NoArgs,
     "list_scanners": NoArgs,
@@ -1116,6 +1126,31 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 "exchange": {"type": "string", "default": "NSE"},
             },
             "required": ["symbol"],
+        },
+    },
+    {
+        "name": "window_moves",
+        "description": (
+            "How far each of up to 30 stocks moved between two times of one session, in a "
+            "single call from stored 1-minute bars: price at the start time, price at the "
+            "end time, % change, high, low and volume in between, ranked by % change. A "
+            "price at a time is the close of the last bar at or before it. Use this for "
+            "'how much did they move from 09:45 to 15:15' or 'what happened after the scan'; "
+            "do not load bars or write SQL for it."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbols": {"type": "array", "items": {"type": "string"}},
+                "start_time": {"type": "string", "description": "HH:MM, IST."},
+                "end_time": {"type": "string", "description": "HH:MM, IST."},
+                "date": {
+                    "type": "string",
+                    "description": "Session date, YYYY-MM-DD. Optional: the last stored session.",
+                },
+                "exchange": {"type": "string", "default": "NSE"},
+            },
+            "required": ["symbols", "start_time", "end_time"],
         },
     },
     {
