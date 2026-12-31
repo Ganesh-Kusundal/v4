@@ -1006,6 +1006,47 @@ def stock_tear_sheet(*, symbol: str, exchange: str = "NSE") -> dict[str, Any]:
     return build_tear_sheet(code, daily(code), daily("NIFTY"), exchange=venue, sector=sector)
 
 
+def intraday_edge(
+    *, symbol: str, date: str | None = None, exchange: str = "NSE"
+) -> dict[str, Any]:
+    """MCP tool: one stock's session, measured the way the desk measures a candidate.
+
+    Stored 5-minute bars for the session and the one before it, and 400 sessions
+    of daily bars for the stock and the index. Lake only: no quote, order book or
+    news is read, and the result names what was left out.
+    """
+    from tradex_domain.enums import Timeframe
+    from tradex_domain.instruments import Equity
+    from tradex_domain.universe import universe_industries
+
+    from tradex_agent.intraday_edge import build_intraday_edge
+
+    code, venue = validate_symbol(symbol), validate_exchange(exchange)
+    try:
+        day = datetime.strptime(str(date)[:10], "%Y-%m-%d") if date else None
+    except ValueError:
+        raise ValueError(f"invalid date: {date!r} (use YYYY-MM-DD)") from None
+    end = day + timedelta(days=1) if day else datetime.now()
+
+    def stored(name: str, timeframe: Any, days: int) -> list[dict[str, Any]]:
+        start = end - timedelta(days=days)
+        return bars_to_records(_load_candles(Equity.of(venue, name), timeframe, start, end))
+
+    try:
+        sector = universe_industries().get(code)
+    except FileNotFoundError:
+        sector = None
+    return build_intraday_edge(
+        code,
+        stored(code, Timeframe.M5, 10),  # ten days reach the session before a long holiday
+        stored(code, Timeframe.D1, 600),
+        stored("NIFTY", Timeframe.D1, 600),  # the lake's name for the index
+        exchange=venue,
+        sector=sector,
+        session_date=day.date().isoformat() if day else None,
+    )
+
+
 def get_correlation(
     *, symbols: list[str], days: int = 180, method: str = "pearson"
 ) -> dict[str, Any]:

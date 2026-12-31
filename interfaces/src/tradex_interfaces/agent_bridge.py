@@ -57,6 +57,7 @@ LOCAL_TOOLS: frozenset[str] = frozenset(
         "get_market_breadth",
         "get_market_overview",
         "get_top_movers",
+        "intraday_edge",
         "list_strategies",
         "market_history",
         "query_datalake_sql",

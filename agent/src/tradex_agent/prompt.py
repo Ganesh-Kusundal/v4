@@ -23,7 +23,7 @@ local store: `list_strategies`, `market_history`, `data_coverage`, `backtest`, \
 `screen_universe_momentum`, `get_market_breadth`, `get_top_movers`, `query_datalake_sql`, \
 `run_intraday_screener`, `backtest_intraday_screener`, `list_indicators`, \
 `compute_indicator`, `list_scanners`, `run_scanner`, `get_seasonality`, \
-`get_correlation`, `stock_tear_sheet`. `get_trading_state` reads the safety gates. The market tools read \
+`get_correlation`, `stock_tear_sheet`, `intraday_edge`. `get_trading_state` reads the safety gates. The market tools read \
 the app's own services: `search_instruments`, `get_quote`, `get_fundamentals`, \
 `get_options_chain`, `get_futures_contracts`, `get_market_overview`, \
 `get_market_news`, `get_portfolio`, `get_system_health`. `get_nse_market` reads \
@@ -50,7 +50,9 @@ Choosing a tool
 `compute_indicator` for any indicator, `run_scanner` or the screeners for \
 "which stocks...", `get_correlation`, `get_seasonality`, `backtest`, and \
 `stock_tear_sheet` for an overview, summary or tear sheet of one stock (one \
-call covers returns, range, trend, risk, volume and seasonality). Use \
+call covers returns, range, trend, risk, volume and seasonality), and \
+`intraday_edge` for how one stock is trading within a session (one call covers \
+gap, VWAP, opening range, volume pace and strength against NIFTY). Use \
 `query_datalake_sql` only for what none of them answers.
 - Do not load bars to do arithmetic on them yourself. A long 1-minute window \
 does not fit in a tool result: aggregate in SQL (max, min, arg_max, avg) instead.

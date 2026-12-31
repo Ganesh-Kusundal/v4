@@ -58,6 +58,7 @@ ALLOWED_TOOL_NAMES: tuple[str, ...] = (
     "get_system_health",
     "get_top_movers",
     "get_trading_state",
+    "intraday_edge",
     "list_indicators",
     "list_scanners",
     "list_strategies",
@@ -496,6 +497,12 @@ class StockTearSheetArgs(_ToolArgs):
     exchange: str = "NSE"
 
 
+class IntradayEdgeArgs(_ToolArgs):
+    symbol: str
+    date: str | None = None
+    exchange: str = "NSE"
+
+
 class GetCorrelationArgs(_ToolArgs):
     symbols: list[str]
     days: int = 180
@@ -577,6 +584,7 @@ TOOL_ARG_MODELS: dict[str, type[_ToolArgs]] = {
     "get_correlation": GetCorrelationArgs,
     "get_seasonality": GetSeasonalityArgs,
     "stock_tear_sheet": StockTearSheetArgs,
+    "intraday_edge": IntradayEdgeArgs,
     "get_trading_state": NoArgs,
     "list_indicators": NoArgs,
     "list_scanners": NoArgs,
@@ -1105,6 +1113,32 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "symbol": {"type": "string"},
+                "exchange": {"type": "string", "default": "NSE"},
+            },
+            "required": ["symbol"],
+        },
+    },
+    {
+        "name": "intraday_edge",
+        "description": (
+            "One stock's intraday session in a single call, measured the way the desk "
+            "measures a candidate, from stored 5-minute bars: gap and day change, session "
+            "VWAP with its status (above, below, choppy), the 15-minute opening range with "
+            "its direction and whether the breakout had volume, volume pace against the "
+            "session before, change against NIFTY and beta, 15-minute and daily ATR, "
+            "whether the three signals lean the same way, and the session's bars with "
+            "VWAP. Use this for 'intraday edge', 'intraday setup', 'is X above VWAP', "
+            "'opening range of X' or 'how is X trading today'; do not also load bars or "
+            "indicators for the same figures. It reads no live quote, order book or news."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string"},
+                "date": {
+                    "type": "string",
+                    "description": "Session date, YYYY-MM-DD. Optional: the last stored session.",
+                },
                 "exchange": {"type": "string", "default": "NSE"},
             },
             "required": ["symbol"],
