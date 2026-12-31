@@ -50,6 +50,7 @@ from tradex_agent.tools import (
     list_strategies,
     market_history,
     market_overview_tiles,
+    order_blocks,
     price_levels,
     propose_order,
     query_datalake_sql,
@@ -57,6 +58,7 @@ from tradex_agent.tools import (
     run_scanner,
     screen_universe_momentum,
     stock_tear_sheet,
+    volume_profile,
     window_moves,
 )
 
@@ -200,6 +202,8 @@ TOOL_DISPATCH: dict[str, Callable[[dict[str, Any]], Any]] = {
     "intraday_edge": _call_tool("intraday_edge", intraday_edge),
     "window_moves": _call_tool("window_moves", window_moves),
     "price_levels": _call_tool("price_levels", price_levels),
+    "order_blocks": _call_tool("order_blocks", order_blocks),
+    "volume_profile": _call_tool("volume_profile", volume_profile),
     "get_trading_state": _call_tool("get_trading_state", get_trading_state),
     "list_indicators": _call_tool("list_indicators", list_indicators),
     "list_scanners": _call_tool("list_scanners", list_scanners),

@@ -1081,18 +1081,16 @@ def window_moves(
     )
 
 
-def price_levels(
-    *, symbol: str, interval: str = "5m", date: str | None = None, exchange: str = "NSE"
-) -> dict[str, Any]:
-    """MCP tool: support and resistance for one stock, with the bars to draw them on.
+def _study_bars(
+    view: str, symbol: str, interval: str, date: str | None, exchange: str
+) -> tuple[str, str, list[dict[str, Any]], dict[str, float] | None, dict[str, Any] | None]:
+    """Bars a chart study is computed on: (symbol, exchange, bars, previous session, refusal).
 
-    5m or 15m: one session, plus the session before it for its high, low and
+    5m or 15m: one session, with the session before it for its high, low and
     close. 1D: the 120 daily bars up to ``date``. Lake only.
     """
     from tradex_domain.enums import Timeframe
     from tradex_domain.instruments import Equity
-
-    from tradex_agent.price_levels import build_price_levels
 
     frames = {"5m": Timeframe.M5, "15m": Timeframe.M15, "1D": Timeframe.D1}
     if interval not in frames:
@@ -1108,18 +1106,19 @@ def price_levels(
     start = end - timedelta(days=200 if daily else 10)
     bars = bars_to_records(_load_candles(Equity.of(venue, code), frames[interval], start, end))
     if daily:
-        return build_price_levels(code, bars[-120:], exchange=venue, interval=interval)
+        return code, venue, bars[-120:], None, None
     days = sorted({str(b["timestamp"])[:10] for b in bars})
     wanted = day.date().isoformat() if day else (days[-1] if days else None)
     if wanted not in days:
-        return {
-            "view": "price_levels",
+        refusal = {
+            "view": view,
             "symbol": code,
             "ok": False,
             "error": "no_session_bars",
             "detail": "no stored bars" + (f" on {wanted}" if wanted else ""),
             "last_session": days[-1] if days else None,
         }
+        return code, venue, [], None, refusal
     session = [b for b in bars if str(b["timestamp"])[:10] == wanted]
     before = [b for b in bars if str(b["timestamp"])[:10] == days[days.index(wanted) - 1]]
     prev = (
@@ -1131,7 +1130,39 @@ def price_levels(
         if days.index(wanted) > 0
         else None
     )
-    return build_price_levels(code, session, exchange=venue, interval=interval, prev_session=prev)
+    return code, venue, session, prev, None
+
+
+def price_levels(
+    *, symbol: str, interval: str = "5m", date: str | None = None, exchange: str = "NSE"
+) -> dict[str, Any]:
+    """MCP tool: support and resistance for one stock, with the bars to draw them on."""
+    from tradex_agent.price_levels import build_price_levels
+
+    code, venue, bars, prev, refusal = _study_bars("price_levels", symbol, interval, date, exchange)
+    return refusal or build_price_levels(
+        code, bars, exchange=venue, interval=interval, prev_session=prev
+    )
+
+
+def order_blocks(
+    *, symbol: str, interval: str = "5m", date: str | None = None, exchange: str = "NSE"
+) -> dict[str, Any]:
+    """MCP tool: unbroken order-block zones for one stock, with the bars to draw them on."""
+    from tradex_agent.order_blocks import build_order_blocks
+
+    code, venue, bars, _, refusal = _study_bars("order_blocks", symbol, interval, date, exchange)
+    return refusal or build_order_blocks(code, bars, exchange=venue, interval=interval)
+
+
+def volume_profile(
+    *, symbol: str, interval: str = "5m", date: str | None = None, exchange: str = "NSE"
+) -> dict[str, Any]:
+    """MCP tool: volume at price (POC, value area) for one stock, with the bars."""
+    from tradex_agent.volume_profile import build_volume_profile
+
+    code, venue, bars, _, refusal = _study_bars("volume_profile", symbol, interval, date, exchange)
+    return refusal or build_volume_profile(code, bars, exchange=venue, interval=interval)
 
 
 def get_correlation(

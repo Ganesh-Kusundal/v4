@@ -66,6 +66,8 @@ LOCAL_TOOLS: frozenset[str] = frozenset(
         "stock_tear_sheet",
         "window_moves",
         "price_levels",
+        "order_blocks",
+        "volume_profile",
     }
 )
 

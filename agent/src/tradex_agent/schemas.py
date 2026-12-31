@@ -72,6 +72,8 @@ ALLOWED_TOOL_NAMES: tuple[str, ...] = (
     "stock_tear_sheet",
     "window_moves",
     "price_levels",
+    "order_blocks",
+    "volume_profile",
 )
 
 # Any tool name containing one of these tokens is treated as order-capable and
@@ -604,6 +606,8 @@ TOOL_ARG_MODELS: dict[str, type[_ToolArgs]] = {
     "intraday_edge": IntradayEdgeArgs,
     "window_moves": WindowMovesArgs,
     "price_levels": PriceLevelsArgs,
+    "order_blocks": PriceLevelsArgs,
+    "volume_profile": PriceLevelsArgs,
     "get_trading_state": NoArgs,
     "list_indicators": NoArgs,
     "list_scanners": NoArgs,
@@ -1147,6 +1151,65 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "bars too, so the chart is drawn with the levels on it: do not also call "
             "market_history. Use this whenever support, resistance or key levels are asked "
             "for, including 'add support and resistance' on a chart already shown."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string"},
+                "interval": {
+                    "type": "string",
+                    "enum": ["5m", "15m", "1D"],
+                    "default": "5m",
+                    "description": "5m or 15m: one session. 1D: the last 120 daily bars.",
+                },
+                "date": {
+                    "type": "string",
+                    "description": "YYYY-MM-DD. Optional: the last stored session.",
+                },
+                "exchange": {"type": "string", "default": "NSE"},
+            },
+            "required": ["symbol"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "order_blocks",
+        "description": (
+            "Order blocks for one stock in a single call: the last opposite candle before "
+            "price closed beyond a prior swing high (bullish zone) or swing low (bearish "
+            "zone), as price zones with when each formed, the level it broke and whether "
+            "price has come back to test it. Zones price closed through are left out. "
+            "Returns the bars too, so the chart is drawn with the zones on it: do not also "
+            "call market_history, and do not answer an order-block question with "
+            "price_levels."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string"},
+                "interval": {
+                    "type": "string",
+                    "enum": ["5m", "15m", "1D"],
+                    "default": "5m",
+                    "description": "5m or 15m: one session. 1D: the last 120 daily bars.",
+                },
+                "date": {
+                    "type": "string",
+                    "description": "YYYY-MM-DD. Optional: the last stored session.",
+                },
+                "exchange": {"type": "string", "default": "NSE"},
+            },
+            "required": ["symbol"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "volume_profile",
+        "description": (
+            "Volume at price for one stock in a single call: point of control (the heaviest "
+            "price), value area high and low (70% of volume), and the heaviest price rows "
+            "with their share. Returns the bars too, so the chart is drawn with the profile "
+            "on it: do not write SQL or load bars for a volume profile."
         ),
         "inputSchema": {
             "type": "object",
