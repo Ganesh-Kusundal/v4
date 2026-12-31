@@ -71,6 +71,7 @@ ALLOWED_TOOL_NAMES: tuple[str, ...] = (
     "search_instruments",
     "stock_tear_sheet",
     "window_moves",
+    "price_levels",
 )
 
 # Any tool name containing one of these tokens is treated as order-capable and
@@ -506,6 +507,13 @@ class WindowMovesArgs(_ToolArgs):
     exchange: str = "NSE"
 
 
+class PriceLevelsArgs(_ToolArgs):
+    symbol: str
+    interval: str = "5m"
+    date: str | None = None
+    exchange: str = "NSE"
+
+
 class IntradayEdgeArgs(_ToolArgs):
     symbol: str
     date: str | None = None
@@ -595,6 +603,7 @@ TOOL_ARG_MODELS: dict[str, type[_ToolArgs]] = {
     "stock_tear_sheet": StockTearSheetArgs,
     "intraday_edge": IntradayEdgeArgs,
     "window_moves": WindowMovesArgs,
+    "price_levels": PriceLevelsArgs,
     "get_trading_state": NoArgs,
     "list_indicators": NoArgs,
     "list_scanners": NoArgs,
@@ -1126,6 +1135,37 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 "exchange": {"type": "string", "default": "NSE"},
             },
             "required": ["symbol"],
+        },
+    },
+    {
+        "name": "price_levels",
+        "description": (
+            "Support and resistance for one stock in a single call: the prices where it "
+            "turned (swing highs and lows of the stored bars, nearby turns merged, with how "
+            "many times each was touched), split into resistance above and support below "
+            "the last close, plus the previous session's high, low and close. Returns the "
+            "bars too, so the chart is drawn with the levels on it: do not also call "
+            "market_history. Use this whenever support, resistance or key levels are asked "
+            "for, including 'add support and resistance' on a chart already shown."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string"},
+                "interval": {
+                    "type": "string",
+                    "enum": ["5m", "15m", "1D"],
+                    "default": "5m",
+                    "description": "5m or 15m: one session. 1D: the last 120 daily bars.",
+                },
+                "date": {
+                    "type": "string",
+                    "description": "YYYY-MM-DD. Optional: the last stored session.",
+                },
+                "exchange": {"type": "string", "default": "NSE"},
+            },
+            "required": ["symbol"],
+            "additionalProperties": False,
         },
     },
     {

@@ -65,6 +65,7 @@ LOCAL_TOOLS: frozenset[str] = frozenset(
         "screen_universe_momentum",
         "stock_tear_sheet",
         "window_moves",
+        "price_levels",
     }
 )
 

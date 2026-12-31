@@ -1081,6 +1081,59 @@ def window_moves(
     )
 
 
+def price_levels(
+    *, symbol: str, interval: str = "5m", date: str | None = None, exchange: str = "NSE"
+) -> dict[str, Any]:
+    """MCP tool: support and resistance for one stock, with the bars to draw them on.
+
+    5m or 15m: one session, plus the session before it for its high, low and
+    close. 1D: the 120 daily bars up to ``date``. Lake only.
+    """
+    from tradex_domain.enums import Timeframe
+    from tradex_domain.instruments import Equity
+
+    from tradex_agent.price_levels import build_price_levels
+
+    frames = {"5m": Timeframe.M5, "15m": Timeframe.M15, "1D": Timeframe.D1}
+    if interval not in frames:
+        raise ValueError(f"invalid interval: {interval!r} (use 5m, 15m or 1D)")
+    code, venue = validate_symbol(symbol), validate_exchange(exchange)
+    try:
+        day = datetime.strptime(str(date)[:10], "%Y-%m-%d") if date else None
+    except ValueError:
+        raise ValueError(f"invalid date: {date!r} (use YYYY-MM-DD)") from None
+    end = day + timedelta(days=1) if day else datetime.now()
+    daily = interval == "1D"
+    # Ten days reach the session before a long holiday; 200 hold 120 daily bars.
+    start = end - timedelta(days=200 if daily else 10)
+    bars = bars_to_records(_load_candles(Equity.of(venue, code), frames[interval], start, end))
+    if daily:
+        return build_price_levels(code, bars[-120:], exchange=venue, interval=interval)
+    days = sorted({str(b["timestamp"])[:10] for b in bars})
+    wanted = day.date().isoformat() if day else (days[-1] if days else None)
+    if wanted not in days:
+        return {
+            "view": "price_levels",
+            "symbol": code,
+            "ok": False,
+            "error": "no_session_bars",
+            "detail": "no stored bars" + (f" on {wanted}" if wanted else ""),
+            "last_session": days[-1] if days else None,
+        }
+    session = [b for b in bars if str(b["timestamp"])[:10] == wanted]
+    before = [b for b in bars if str(b["timestamp"])[:10] == days[days.index(wanted) - 1]]
+    prev = (
+        {
+            "high": max(b["high"] for b in before),
+            "low": min(b["low"] for b in before),
+            "close": before[-1]["close"],
+        }
+        if days.index(wanted) > 0
+        else None
+    )
+    return build_price_levels(code, session, exchange=venue, interval=interval, prev_session=prev)
+
+
 def get_correlation(
     *, symbols: list[str], days: int = 180, method: str = "pearson"
 ) -> dict[str, Any]:
