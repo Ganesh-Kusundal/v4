@@ -24,7 +24,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from tradex_agent import responses as R
 from tradex_agent.events import Event, ToolCallFinished, ToolCallStarted, TurnError
 from tradex_agent.llm import (
@@ -40,6 +40,7 @@ from tradex_agent.reports import render_report
 from tradex_agent.schemas import tool_specs
 from tradex_agent.services import install_from_state
 from tradex_agent.store import AgentStore, EntityConflict, default_db_path
+from tradex_agent.visualize import plan_visuals
 
 #: Longest user turn accepted. Beyond this the text is a paste, not a question,
 #: and it would spend a turn's whole context budget on itself.
@@ -381,6 +382,37 @@ def list_tool_calls(
     """
     _require_session(store, session_id)
     return [R.ToolCallOut.model_validate(row) for row in store.list_tool_calls(session_id)]
+
+
+class VisualTableIn(BaseModel):
+    """One loaded table as the page describes it: its columns and a few rows."""
+
+    id: str = Field(max_length=200)
+    tool: str = Field(default="", max_length=100)
+    title: str = Field(default="", max_length=200)
+    row_count: int = 0
+    columns: list[str] = Field(max_length=40)
+    rows: list[dict[str, Any]] = Field(default_factory=list, max_length=5)
+
+
+class VisualizeIn(BaseModel):
+    question: str = Field(max_length=4000)
+    answer: str = Field(default="", max_length=20000)
+    tables: list[VisualTableIn] = Field(default_factory=list, max_length=8)
+    model: str | None = None
+
+
+@router.post("/visualize")
+def visualize(request: Request, body: VisualizeIn) -> R.VisualPlanOut:
+    """Pick how an answer's tables are drawn; fixed rules answer when the model cannot."""
+    try:
+        model: ChatModel | None = get_agent_model(request, body.model)
+    except HTTPException:
+        model = None
+    tables = [t.model_dump() for t in body.tables]
+    return R.VisualPlanOut.model_validate(
+        plan_visuals(model, body.question, body.answer, tables)
+    )
 
 
 # -- durable entities -------------------------------------------------------

@@ -9243,6 +9243,123 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VisualPlanOut": {
+        "description": "How a turn's tables are drawn; blocks name tables and columns, never values.",
+        "properties": {
+          "blocks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "text",
+          "blocks"
+        ],
+        "title": "VisualPlanOut",
+        "type": "object"
+      },
+      "VisualTableIn": {
+        "description": "One loaded table as the page describes it: its columns and a few rows.",
+        "properties": {
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 40,
+            "title": "Columns",
+            "type": "array"
+          },
+          "id": {
+            "maxLength": 200,
+            "title": "Id",
+            "type": "string"
+          },
+          "row_count": {
+            "default": 0,
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 5,
+            "title": "Rows",
+            "type": "array"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Title",
+            "type": "string"
+          },
+          "tool": {
+            "default": "",
+            "maxLength": 100,
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "columns"
+        ],
+        "title": "VisualTableIn",
+        "type": "object"
+      },
+      "VisualizeIn": {
+        "properties": {
+          "answer": {
+            "default": "",
+            "maxLength": 20000,
+            "title": "Answer",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "question": {
+            "maxLength": 4000,
+            "title": "Question",
+            "type": "string"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/VisualTableIn"
+            },
+            "maxItems": 8,
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "title": "VisualizeIn",
+        "type": "object"
+      },
       "VolSurfaceDiagnosticsRequest": {
         "additionalProperties": false,
         "properties": {
@@ -10662,6 +10779,48 @@
           }
         },
         "summary": "List Tools",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/visualize": {
+      "post": {
+        "description": "Pick how an answer's tables are drawn; fixed rules answer when the model cannot.",
+        "operationId": "visualize_api_agent_visualize_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisualizeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VisualPlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Visualize",
         "tags": [
           "agent"
         ]

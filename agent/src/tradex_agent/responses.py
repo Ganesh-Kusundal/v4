@@ -98,6 +98,14 @@ class ToolCallOut(BaseModel):
     duration_ms: int = 0
 
 
+class VisualPlanOut(BaseModel):
+    """How a turn's tables are drawn; blocks name tables and columns, never values."""
+
+    source: str
+    text: str
+    blocks: list[dict[str, Any]]
+
+
 class EntityOut(BaseModel):
     kind: str
     entity_id: str

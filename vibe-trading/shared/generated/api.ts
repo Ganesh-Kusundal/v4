@@ -247,6 +247,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agent/sessions/{session_id}/tool-calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Tool Calls
+         * @description The chat's tool calls with their results, oldest first.
+         *
+         *     The message stream carries a call's name and arguments but not its result,
+         *     and a page that draws charts needs the result itself.
+         */
+        get: operations["list_tool_calls_api_agent_sessions__session_id__tool_calls_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agent/settings/llm": {
         parameters: {
             query?: never;
@@ -319,6 +342,26 @@ export interface paths {
         get: operations["list_tools_api_agent_tools_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent/visualize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Visualize
+         * @description Pick how an answer's tables are drawn; fixed rules answer when the model cannot.
+         */
+        post: operations["visualize_api_agent_visualize_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5803,6 +5846,33 @@ export interface components {
             /** Trades */
             trades: number;
         };
+        /**
+         * ToolCallOut
+         * @description One tool call of a chat, with its result: what a chat page draws from.
+         */
+        ToolCallOut: {
+            /** Args */
+            args: {
+                [key: string]: unknown;
+            };
+            /** Call Id */
+            call_id: string;
+            /**
+             * Duration Ms
+             * @default 0
+             */
+            duration_ms: number;
+            /** Error */
+            error?: string | null;
+            /** Result */
+            result?: unknown;
+            /** Started At */
+            started_at: string;
+            /** Status */
+            status: string;
+            /** Tool Name */
+            tool_name: string;
+        };
         /** ToolsOut */
         ToolsOut: {
             /** Tools */
@@ -5822,6 +5892,63 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * VisualPlanOut
+         * @description How a turn's tables are drawn; blocks name tables and columns, never values.
+         */
+        VisualPlanOut: {
+            /** Blocks */
+            blocks: {
+                [key: string]: unknown;
+            }[];
+            /** Source */
+            source: string;
+            /** Text */
+            text: string;
+        };
+        /**
+         * VisualTableIn
+         * @description One loaded table as the page describes it: its columns and a few rows.
+         */
+        VisualTableIn: {
+            /** Columns */
+            columns: string[];
+            /** Id */
+            id: string;
+            /**
+             * Row Count
+             * @default 0
+             */
+            row_count: number;
+            /** Rows */
+            rows?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
+             * Tool
+             * @default
+             */
+            tool: string;
+        };
+        /** VisualizeIn */
+        VisualizeIn: {
+            /**
+             * Answer
+             * @default
+             */
+            answer: string;
+            /** Model */
+            model?: string | null;
+            /** Question */
+            question: string;
+            /** Tables */
+            tables?: components["schemas"]["VisualTableIn"][];
         };
         /** VolSurfaceDiagnosticsRequest */
         VolSurfaceDiagnosticsRequest: {
@@ -6529,6 +6656,37 @@ export interface operations {
             };
         };
     };
+    list_tool_calls_api_agent_sessions__session_id__tool_calls_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolCallOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_llm_settings_api_agent_settings_llm_get: {
         parameters: {
             query?: never;
@@ -6650,6 +6808,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ToolsOut"];
+                };
+            };
+        };
+    };
+    visualize_api_agent_visualize_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VisualizeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VisualPlanOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

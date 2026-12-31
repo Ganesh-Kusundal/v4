@@ -286,3 +286,51 @@ def test_a_tool_can_call_the_apps_own_routes(client, app, scripted) -> None:
     seen = json.loads(model.seen[1][-1].content)
     assert seen["safety"]["orders_allowed_reason"] == "kill switch"
     assert seen["day"]["error"] == "http_404"  # a missing route is a stated failure
+
+
+_MOVERS = {
+    "id": "t1",
+    "tool": "top_movers",
+    "row_count": 5,
+    "columns": ["symbol", "prev_close", "close", "pct_change"],
+    "rows": [{"symbol": "CGCL", "prev_close": 215.33, "close": 248.0, "pct_change": 15.17}],
+}
+
+
+def _plan(client, **extra) -> dict:
+    body = {"question": "top gainers today?", "answer": "CGCL led.", "tables": [_MOVERS], **extra}
+    r = client.post("/api/agent/visualize", json=body)
+    assert r.status_code == 200
+    return r.json()
+
+
+def test_the_model_picks_the_layout_but_cannot_name_what_is_not_there(client, app, scripted) -> None:
+    app.state.agent_model = scripted(
+        text='Sure: {"text": "collapsed", "blocks": ['
+        '{"kind": "bars", "table": "t1", "label": "symbol", "value": "pct_change", "title": "Top gainers"},'
+        '{"kind": "bars", "table": "t1", "label": "symbol", "value": "invented"},'
+        '{"kind": "bars", "table": "t1", "label": "symbol", "value": "symbol"},'
+        '{"kind": "pie", "table": "t1"},'
+        '{"kind": "table", "table": "ghost"},'
+        '{"kind": "table", "table": "t1", "columns": ["close", "nope"]}]}'
+    )
+    plan = _plan(client)
+    assert plan["source"] == "model" and plan["text"] == "collapsed"
+    assert plan["blocks"] == [
+        {"kind": "bars", "table": "t1", "label": "symbol", "value": "pct_change", "title": "Top gainers"},
+        {"kind": "table", "table": "t1", "columns": ["close"]},
+    ]
+    # The model saw shapes, not the session: one tool-less call.
+    assert app.state.agent_model.tools_seen == [[]]
+
+
+def test_fixed_rules_lay_out_the_answer_when_the_model_does_not(client, app, scripted, broken) -> None:
+    expected = [
+        {"kind": "bars", "table": "t1", "label": "symbol", "value": "pct_change"},
+        {"kind": "table", "table": "t1"},
+    ]
+    for model in (scripted(text="I would use a bar chart."), broken(RuntimeError("no key"))):
+        app.state.agent_model = model
+        plan = _plan(client)
+        assert (plan["source"], plan["text"], plan["blocks"]) == ("rules", "collapsed", expected)
+    assert _plan(client, tables=[]) == {"source": "rules", "text": "shown", "blocks": []}
