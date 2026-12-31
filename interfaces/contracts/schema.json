@@ -9132,6 +9132,60 @@
         "title": "TickLabRunResponse",
         "type": "object"
       },
+      "ToolCallOut": {
+        "description": "One tool call of a chat, with its result: what a chat page draws from.",
+        "properties": {
+          "args": {
+            "additionalProperties": true,
+            "title": "Args",
+            "type": "object"
+          },
+          "call_id": {
+            "title": "Call Id",
+            "type": "string"
+          },
+          "duration_ms": {
+            "default": 0,
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "result": {
+            "title": "Result"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tool_name": {
+            "title": "Tool Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id",
+          "tool_name",
+          "args",
+          "status",
+          "started_at"
+        ],
+        "title": "ToolCallOut",
+        "type": "object"
+      },
       "ToolsOut": {
         "properties": {
           "tools": {
@@ -10397,6 +10451,53 @@
           }
         },
         "summary": "List Runs",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/agent/sessions/{session_id}/tool-calls": {
+      "get": {
+        "description": "The chat's tool calls with their results, oldest first.\n\nThe message stream carries a call's name and arguments but not its result,\nand a page that draws charts needs the result itself.",
+        "operationId": "list_tool_calls_api_agent_sessions__session_id__tool_calls_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ToolCallOut"
+                  },
+                  "title": "Response List Tool Calls Api Agent Sessions  Session Id  Tool Calls Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Tool Calls",
         "tags": [
           "agent"
         ]

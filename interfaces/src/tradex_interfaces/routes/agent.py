@@ -370,6 +370,19 @@ def list_messages(
     return [R.MessageOut.model_validate(item) for item in store.list_messages(session_id)]
 
 
+@router.get("/sessions/{session_id}/tool-calls")
+def list_tool_calls(
+    session_id: str, store: AgentStore = Depends(get_agent_store)
+) -> list[R.ToolCallOut]:
+    """The chat's tool calls with their results, oldest first.
+
+    The message stream carries a call's name and arguments but not its result,
+    and a page that draws charts needs the result itself.
+    """
+    _require_session(store, session_id)
+    return [R.ToolCallOut.model_validate(row) for row in store.list_tool_calls(session_id)]
+
+
 # -- durable entities -------------------------------------------------------
 # One revision-checked JSON primitive backs every BFF entity (chat sessions
 # with their goal snapshots, settings, swarm runs, research artifacts, lab

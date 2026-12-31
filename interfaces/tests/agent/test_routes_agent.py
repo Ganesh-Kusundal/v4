@@ -87,6 +87,21 @@ def test_a_turn_streams_tool_events_then_done(client, app, scripted) -> None:
     assert _sse(r.text)[-1]["data"]["text"] == "here they are"
 
 
+def test_tool_calls_come_back_with_their_results(client, app, scripted) -> None:
+    app.state.agent_model = scripted([ToolCall("list_strategies", {})], "here they are")
+    sid = _new_session(client)
+    streamed = _sse(client.post(f"/api/agent/sessions/{sid}/messages", json={"text": "go"}).text)
+    started = next(b for b in streamed if b["event"] == "tool.started")
+
+    calls = client.get(f"/api/agent/sessions/{sid}/tool-calls").json()
+    assert len(calls) == 1
+    call = calls[0]
+    assert call["call_id"] == started["data"]["call_id"]
+    assert (call["tool_name"], call["args"], call["status"]) == ("list_strategies", {}, "ok")
+    assert call["result"] and call["started_at"]
+    assert client.get("/api/agent/sessions/nope/tool-calls").status_code == 404
+
+
 def test_the_streamed_ids_are_the_stored_ones(client, app, scripted) -> None:
     app.state.agent_model = scripted(text="hello")
     sid = _new_session(client)

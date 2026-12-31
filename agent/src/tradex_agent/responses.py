@@ -85,6 +85,19 @@ class MessageOut(BaseModel):
     created_at: str
 
 
+class ToolCallOut(BaseModel):
+    """One tool call of a chat, with its result: what a chat page draws from."""
+
+    call_id: str
+    tool_name: str
+    args: dict[str, Any]
+    result: Any = None
+    status: str
+    error: str | None = None
+    started_at: str
+    duration_ms: int = 0
+
+
 class EntityOut(BaseModel):
     kind: str
     entity_id: str
