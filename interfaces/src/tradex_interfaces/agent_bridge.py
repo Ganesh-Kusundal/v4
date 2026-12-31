@@ -62,6 +62,7 @@ LOCAL_TOOLS: frozenset[str] = frozenset(
         "query_datalake_sql",
         "run_intraday_screener",
         "screen_universe_momentum",
+        "stock_tear_sheet",
     }
 )
 

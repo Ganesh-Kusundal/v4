@@ -25,7 +25,7 @@ from tradex_interfaces.agent_bridge import (
 def test_local_and_backend_tools_partition_allowlist() -> None:
     assert LOCAL_TOOLS | BACKEND_TOOLS == frozenset(ALLOWED_TOOL_NAMES)
     assert LOCAL_TOOLS & BACKEND_TOOLS == frozenset()
-    assert len(LOCAL_TOOLS) == 11
+    assert len(LOCAL_TOOLS) == 12
     assert len(BACKEND_TOOLS) == 19
 
 

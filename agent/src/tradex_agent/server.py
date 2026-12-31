@@ -54,6 +54,7 @@ from tradex_agent.tools import (
     run_intraday_screener,
     run_scanner,
     screen_universe_momentum,
+    stock_tear_sheet,
 )
 
 _PROTOCOL_VERSION = "2024-11-05"
@@ -192,6 +193,7 @@ TOOL_DISPATCH: dict[str, Callable[[dict[str, Any]], Any]] = {
     "compute_indicator": _call_tool("compute_indicator", compute_indicator),
     "get_correlation": _call_tool("get_correlation", get_correlation),
     "get_seasonality": _call_tool("get_seasonality", get_seasonality),
+    "stock_tear_sheet": _call_tool("stock_tear_sheet", stock_tear_sheet),
     "get_trading_state": _call_tool("get_trading_state", get_trading_state),
     "list_indicators": _call_tool("list_indicators", list_indicators),
     "list_scanners": _call_tool("list_scanners", list_scanners),

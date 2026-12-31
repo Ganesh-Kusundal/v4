@@ -68,6 +68,7 @@ ALLOWED_TOOL_NAMES: tuple[str, ...] = (
     "run_scanner",
     "screen_universe_momentum",
     "search_instruments",
+    "stock_tear_sheet",
 )
 
 # Any tool name containing one of these tokens is treated as order-capable and
@@ -490,6 +491,11 @@ class GetSeasonalityArgs(_ToolArgs):
     exchange: str = "NSE"
 
 
+class StockTearSheetArgs(_ToolArgs):
+    symbol: str
+    exchange: str = "NSE"
+
+
 class GetCorrelationArgs(_ToolArgs):
     symbols: list[str]
     days: int = 180
@@ -570,6 +576,7 @@ TOOL_ARG_MODELS: dict[str, type[_ToolArgs]] = {
     "compute_indicator": ComputeIndicatorArgs,
     "get_correlation": GetCorrelationArgs,
     "get_seasonality": GetSeasonalityArgs,
+    "stock_tear_sheet": StockTearSheetArgs,
     "get_trading_state": NoArgs,
     "list_indicators": NoArgs,
     "list_scanners": NoArgs,
@@ -1078,6 +1085,26 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "properties": {
                 "symbol": {"type": "string"},
                 "start_year": {"type": "integer", "description": "First year. Optional."},
+                "exchange": {"type": "string", "default": "NSE"},
+            },
+            "required": ["symbol"],
+        },
+    },
+    {
+        "name": "stock_tear_sheet",
+        "description": (
+            "One-page summary of one stock from stored daily bars, in a single call: "
+            "last price and change, returns over 1D/1W/1M/3M/6M/1Y/YTD against NIFTY, "
+            "52-week range position, price against its 20/50/200-day averages, "
+            "volatility, ATR, worst drawdown and beta over a year, volume against its "
+            "20-day average, monthly seasonality and a one-year daily chart. Use this "
+            "for 'tear sheet', 'overview', 'summary', 'how is X doing' or 'analyse X'; "
+            "do not also load bars or indicators for the same figures."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string"},
                 "exchange": {"type": "string", "default": "NSE"},
             },
             "required": ["symbol"],

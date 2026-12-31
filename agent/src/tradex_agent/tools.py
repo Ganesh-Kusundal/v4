@@ -976,6 +976,36 @@ def get_seasonality(
     return {"symbol": body["symbol"], "table": data.get("table"), **(data.get("meta") or {})}
 
 
+def stock_tear_sheet(*, symbol: str, exchange: str = "NSE") -> dict[str, Any]:
+    """MCP tool: the one-page summary of a stock, from stored daily bars.
+
+    Five years of daily bars feed the seasonality grid; the index is read over
+    the same window. Lake only: a symbol with no stored bars is refused with a
+    stated reason, not fetched.
+    """
+    from tradex_domain.enums import Timeframe
+    from tradex_domain.instruments import Equity
+    from tradex_domain.universe import universe_industries
+
+    from tradex_agent.tear_sheet import build_tear_sheet
+
+    code, venue = validate_symbol(symbol), validate_exchange(exchange)
+    end = datetime.now()
+    start = end - timedelta(days=365 * 5 + 31)
+    loader = MarketWindowLoader()
+
+    def daily(name: str) -> list[dict[str, Any]]:
+        window = loader.load(Equity.of(venue, name), Timeframe.D1, start, end, allow_broker=False)
+        return bars_to_records(list(window.candles))
+
+    try:
+        sector = universe_industries().get(code)
+    except FileNotFoundError:
+        sector = None
+    # "NIFTY" is the lake's name for the index; "NIFTY 50" resolves to no bars.
+    return build_tear_sheet(code, daily(code), daily("NIFTY"), exchange=venue, sector=sector)
+
+
 def get_correlation(
     *, symbols: list[str], days: int = 180, method: str = "pearson"
 ) -> dict[str, Any]:
