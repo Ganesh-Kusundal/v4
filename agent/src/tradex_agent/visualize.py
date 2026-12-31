@@ -19,9 +19,11 @@ from tradex_agent.llm import ChatMessage, ChatModel
 
 KINDS = ("bars", "tiles", "table")
 MAX_BLOCKS = 6
+#: Long on purpose: the page draws its own layout at once and swaps this one in,
+#: and a free reasoning model needs well over 15s for it (measured 2026-12-31).
 #: shortcut: a slow model is abandoned, not cancelled (its thread finishes
 #: unseen); switch to a cancellable client call if these pile up.
-MODEL_TIMEOUT_S = 15.0
+MODEL_TIMEOUT_S = 45.0
 
 _PROMPT = """You lay out the answer of a stock research chat. You are given the \
 user's question, the written answer, and the tables the answer was built from \
