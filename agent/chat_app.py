@@ -131,7 +131,10 @@ def draw(calls: list[dict[str, Any]], key: str) -> None:
     for i, (symbol, group) in enumerate(studies.items()):  # indicators with no bars loaded
         for j, (name, df) in enumerate(group):
             st.caption(f"{symbol} · {name}")
-            st.line_chart(df.set_index(time_col(df)).select_dtypes("number"), key=f"{key}-s{i}-{j}")
+            values = df.select_dtypes("number")
+            fig = go.Figure([go.Scatter(x=df[time_col(df)], y=values[c], name=c) for c in values])
+            fig.update_layout(height=300, margin=dict(l=10, r=10, t=10, b=10))
+            st.plotly_chart(fig, key=f"{key}-s{i}-{j}")
     for i, (title, df) in enumerate(plain):
         with st.expander(f"Table: {title} ({len(df)} rows)", expanded=not bars and not studies and i == 0):
             st.dataframe(df, key=f"{key}-t{i}")

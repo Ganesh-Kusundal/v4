@@ -45,3 +45,11 @@ def test_an_answer_with_no_tool_call_is_flagged():
     page.session_state["turns"] = [{"question": "q", "answer": "CGCL closed at 248", "calls": []}]
     page.run(timeout=30)
     assert "No data was loaded" in page.warning[0].value
+
+
+def test_an_indicator_with_no_bars_loaded_still_draws():
+    page = AppTest.from_file(str(APP))
+    page.session_state["turns"] = [{"question": "q", "answer": "a", "calls": CALLS[2:3]}]
+    page.run(timeout=30)
+    assert not page.exception
+    assert len(page.get("plotly_chart")) == 1
