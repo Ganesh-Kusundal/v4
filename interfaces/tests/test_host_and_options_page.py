@@ -53,3 +53,37 @@ def test_options_payoff_accepts_what_the_options_page_sends() -> None:
     }
     response = TestClient(create_app()).post("/api/options/payoff", json=body)
     assert response.status_code == 200, response.text
+
+
+def test_an_extra_named_origin_may_mutate_and_nothing_else_opens(monkeypatch) -> None:
+    """TRADEX_UI_EXTRA_ORIGINS adds exact origins; a wildcard in it adds none."""
+    from tradex_interfaces.auth.origin import allowed_ui_origins
+
+    monkeypatch.delenv("TRADEX_UI_ORIGIN", raising=False)
+    monkeypatch.setenv("TRADEX_UI_EXTRA_ORIGINS", " http://127.0.0.1:5199/ , *, ")
+    assert allowed_ui_origins(None) == [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:5199",
+        "http://localhost:5199",
+    ]
+
+    client = TestClient(create_app())
+
+    def post(origin: str) -> int:
+        return client.post(
+            "/api/options/payoff", json={}, headers={"Origin": origin}
+        ).status_code
+
+    assert post("http://localhost:5199") != 403
+    assert post("https://evil.example") == 403
+    assert post("http://127.0.0.1:5198") == 403
+    # CORS answers the extra origin by name, never with "*".
+    preflight = client.options(
+        "/api/options/payoff",
+        headers={
+            "Origin": "http://127.0.0.1:5199",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert preflight.headers["access-control-allow-origin"] == "http://127.0.0.1:5199"

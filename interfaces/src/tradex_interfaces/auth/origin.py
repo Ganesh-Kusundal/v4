@@ -102,17 +102,14 @@ def resolve_ui_origin(state: object = None) -> str:
 _LOOPBACK_TWIN = {"127.0.0.1": "localhost", "localhost": "127.0.0.1"}
 
 
-def allowed_ui_origins(state: object = None) -> list[str]:
-    """The UI origin under both loopback names.
+#: Comma-separated extra page origins allowed beside the UI origin (a second
+#: front end on another port). Each entry is a full origin; ``"*"`` is refused.
+UI_EXTRA_ORIGINS_ENV_VAR: Final[str] = "TRADEX_UI_EXTRA_ORIGINS"
 
-    ``http://localhost:3090`` and ``http://127.0.0.1:3090`` are the same dev
-    server, but a browser sends whichever name was typed, and allowing only
-    one left the other with a refused socket and no explanation. A
-    non-loopback origin has no twin and stays the single allowed value.
-    """
+
+def _with_twin(origin: str) -> list[str]:
     from urllib.parse import urlsplit
 
-    origin = resolve_ui_origin(state)
     parts = urlsplit(origin)
     twin = _LOOPBACK_TWIN.get(parts.hostname or "")
     if twin is None:
@@ -121,9 +118,30 @@ def allowed_ui_origins(state: object = None) -> list[str]:
     return [origin, f"{parts.scheme}://{twin}{port}"]
 
 
+def allowed_ui_origins(state: object = None) -> list[str]:
+    """The UI origin under both loopback names, then any extra named origins.
+
+    ``http://localhost:3090`` and ``http://127.0.0.1:3090`` are the same dev
+    server, but a browser sends whichever name was typed, and allowing only
+    one left the other with a refused socket and no explanation. A
+    non-loopback origin has no twin and stays the single allowed value.
+
+    ``TRADEX_UI_EXTRA_ORIGINS`` adds further origins, comma-separated. Every
+    entry is an exact origin: there is no wildcard and no pattern.
+    """
+    allowed = _with_twin(resolve_ui_origin(state))
+    for raw in os.environ.get(UI_EXTRA_ORIGINS_ENV_VAR, "").split(","):
+        extra = _configured(raw.strip().rstrip("/"), UI_EXTRA_ORIGINS_ENV_VAR)
+        if extra is None:
+            continue
+        allowed += [o for o in _with_twin(extra) if o not in allowed]
+    return allowed
+
+
 __all__ = [
     "allowed_ui_origins",
     "DEFAULT_UI_ORIGIN",
+    "UI_EXTRA_ORIGINS_ENV_VAR",
     "UI_ORIGIN_ENV_VAR",
     "UI_ORIGIN_STATE_ATTR",
     "resolve_ui_origin",
