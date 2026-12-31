@@ -8621,7 +8621,8 @@
             "enum": [
               "halftrend",
               "sweep_poc",
-              "momentum_flag"
+              "momentum_flag",
+              "mtf_zone"
             ],
             "title": "Strategy",
             "type": "string"
@@ -8775,6 +8776,17 @@
           "or_width_pct": {
             "title": "Or Width Pct",
             "type": "number"
+          },
+          "picked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picked At"
           },
           "pnl": {
             "title": "Pnl",
@@ -8949,6 +8961,11 @@
             ],
             "title": "Max Trades"
           },
+          "rolling": {
+            "default": false,
+            "title": "Rolling",
+            "type": "boolean"
+          },
           "scan_time": {
             "default": "09:45",
             "pattern": "^(09:(3[5-9]|[45]\\d)|10:[0-5]\\d|11:([0-2]\\d|30))$",
@@ -8979,7 +8996,8 @@
             "enum": [
               "halftrend",
               "sweep_poc",
-              "momentum_flag"
+              "momentum_flag",
+              "mtf_zone"
             ],
             "title": "Strategy",
             "type": "string"

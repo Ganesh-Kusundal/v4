@@ -135,6 +135,10 @@ class MomentumFlagStrategy(HalfTrendMomentumStrategy):
     long only, and its stop and target come from the pattern.
     """
 
+    #: No entry from this time on; and whether a red 5-minute bar closes a trade.
+    entry_stop = _ENTRY_STOP
+    exit_on_red = True
+
     def __init__(
         self,
         strategy_id: str,
@@ -215,7 +219,7 @@ class MomentumFlagStrategy(HalfTrendMomentumStrategy):
             # The order carries the stop and the target. This also closes a trade
             # whose levels the engine dropped because the fill landed outside them.
             broke = self._levels is not None and not self._levels[0] < close < self._levels[1]
-            red = bar["close"] < bar["open"]
+            red = self.exit_on_red and bar["close"] < bar["open"]
             if not (timed or broke or red or self._exiting is closing):
                 return None
             self._exiting = closing
@@ -226,7 +230,7 @@ class MomentumFlagStrategy(HalfTrendMomentumStrategy):
         self._reset_trade()
         if (
             self._trigger is None
-            or not self._entry_start <= label < _ENTRY_STOP
+            or not self._entry_start <= label < self.entry_stop
             or not self._may_trade()
         ):
             return None

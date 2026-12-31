@@ -1341,7 +1341,7 @@ class TickLabPaperStartRequest(_Strict):
     tick_exits: bool = Field(default=False, json_schema_extra=_not_required)
     # sweep_poc and momentum_flag set their own stop and target and ignore stop_pct,
     # target_pct and flip. momentum_flag also picks its stocks by its own rule.
-    strategy: Literal["halftrend", "sweep_poc", "momentum_flag"] = Field(
+    strategy: Literal["halftrend", "sweep_poc", "momentum_flag", "mtf_zone"] = Field(
         default="halftrend", json_schema_extra=_not_required
     )
 
@@ -1359,6 +1359,8 @@ class TickLabRunRequest(TickLabPaperStartRequest):
     scan_time: str = Field(default="09:45", pattern=_SCAN_CLOCK)
     # Run as if it were this IST minute: later bars of the day stay unseen.
     until: str | None = Field(default=None, pattern=_CLOCK)
+    # ``momentum_flag`` and ``mtf_zone`` only: pick at every rolling scan of the morning, not once.
+    rolling: bool = False
 
 
 class TickLabFill(_Strict):
@@ -1413,6 +1415,8 @@ class TickLabPick(_Strict):
     # headline published since the last close. None when not known.
     float_traded_pct: float | None = None
     news: str | None = None
+    #: ``HH:MM`` of the rolling scan that picked it; ``None`` on a single scan.
+    picked_at: str | None = None
     fills: list[TickLabFill]
     rejected: list[TickLabRejectedOrder]
     trades: int

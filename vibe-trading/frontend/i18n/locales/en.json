@@ -1849,25 +1849,36 @@
   },
   "momentum": {
     "title": "Momentum Auto-Trader",
-    "subtitle": "Buys bull flags and flat-top breakouts in Nifty 500 stocks, with paper money on live quotes. No order reaches a broker. All times are IST.",
+    "subtitle": "Buys momentum stocks of the Nifty 500 by the rules you choose, with paper money on live quotes. No order reaches a broker. All times are IST.",
     "rules": "Rules",
-    "backtest": "These rules lost money on stored data: about ₹2.4 lakh on ₹10 lakh from January 2022 to December 2026, with a loss in every year. Eight changes to the exits and entries also lost. Use this page to study the pattern with paper money, not as a way to make money.",
     "stocksLabel": "Stocks",
-    "stocks": "At 09:45, the Nifty 500 stocks that are up since the open on at least twice their usual volume and above their 20-day average. Of the 15 strongest, those with a news story since the last close come first, then those that have traded the largest share of their free float.",
+    "stocks": "Every 5 minutes from 09:20 to 11:10, the Nifty 500 stocks that are up since the open on at least twice their usual volume and above their 20-day average. Of the 15 strongest, those with a news story since the last close come first, then those that have traded the largest share of their free float. The best of each scan join the list and stay for the day.",
     "entryLabel": "Buy",
-    "entry": "From 09:50 to 11:15, on a 5-minute bull flag or flat-top breakout, while the day's volume is still twice the usual and the price is above the day's average price.",
     "exitLabel": "Sell",
-    "exit": "At the stop under the pullback, at the target twice that far above, or when a 5-minute bar closes red. Whatever is left is sold at 15:15.",
     "sizeLabel": "Size",
-    "size": "The capital is split equally between the picked stocks. A trade whose stop is more than 1% away is skipped. At most four trades a stock a day, three after a loss.",
+    "size": "Each stock gets the capital divided by \"Stocks to pick\", which is how many stocks each scan may add; the list can grow longer than that. A trade whose stop is more than 1% away is skipped. At most four trades a stock a day, three after a loss.",
     "notDoneLabel": "Not done",
-    "notDone": "Selling half at the target, and short selling. A test on a stored day is ranked without news, which is only known for today.",
+    "notDone": "Selling half at the target, short selling, and a list from the pre-open session. A test on a stored day is ranked without news, which is only known for today.",
     "run": "Test on this day",
     "paperStart": "Start paper trading today",
+    "pickedAt": "Picked at",
     "floatTraded": "Float traded %",
     "news": "News since last close",
     "empty": "Start paper trading for today, or choose a stored day and test the rules on it.",
-    "otherStrategy": "This session was started in Tick Lab with another strategy ({{strategy}})."
+    "otherStrategy": "This session trades other rules than the ones chosen here ({{strategy}}).",
+    "choice": "Entry rules",
+    "momentum_flag": {
+      "name": "Bull flag and flat top",
+      "backtest": "These rules lost money on stored data: about ₹6.4 lakh on ₹10 lakh from January 2022 to December 2026, with a loss in every year. Picking once at 09:45 lost less, about ₹2.1 lakh. Eight changes to the exits and entries also lost. Use this page to study the pattern with paper money, not as a way to make money.",
+      "entry": "From the scan that picked the stock until 11:15, on a 5-minute bull flag or flat-top breakout, while the day's volume is still twice the usual and the price is above the day's average price.",
+      "exit": "At the stop under the pullback, at the target twice that far above, or when a 5-minute bar closes red. Whatever is left is sold at 15:15."
+    },
+    "mtf_zone": {
+      "name": "Multi-timeframe zones",
+      "backtest": "These rules lost money on stored data, far more than the bull flag rules: about ₹29 lakh on ₹10 lakh from January 2022 to December 2026, with a loss in every one of the 60 months. Two trades in three ended at the stop, and after fees and slippage a win was no bigger than a loss. Use this page to study the pattern with paper money, not as a way to make money.",
+      "entry": "Until 14:30, when a green 5-minute bar has its low inside a 1-hour zone, on at least 1.5 times the volume of the last ten bars. A zone is a 1-hour fair value gap: three hourly bars where the third stays above the first one's high. The daily trend comes from the stock list. A buy with an hourly swing high just above it is skipped.",
+      "exit": "At the stop under the 5-minute bar's low, or at the target twice that far above. A red bar does not close the trade. Whatever is left is sold at 15:15."
+    }
   },
   "tickLab": {
     "title": "Tick Lab",

@@ -38,6 +38,7 @@ from tradex_market_data.window_loader import MarketWindowLoader
 from tradex_strategy.core.sizing import PositionSizer
 from tradex_strategy.extensions.strategies.halftrend_momentum import HalfTrendMomentumStrategy
 from tradex_strategy.extensions.strategies.momentum_flag import MomentumFlagStrategy
+from tradex_strategy.extensions.strategies.mtf_zone import MtfZoneStrategy
 from tradex_strategy.extensions.strategies.sweep_poc import SweepPocStrategy
 
 from tradex_runtime.clocks import SimClock
@@ -55,25 +56,32 @@ STRATEGIES: dict[str, tuple[str, type[HalfTrendMomentumStrategy]]] = {
     "halftrend": ("halftrend_momentum", HalfTrendMomentumStrategy),
     "sweep_poc": ("sweep_poc", SweepPocStrategy),
     "momentum_flag": ("momentum_flag", MomentumFlagStrategy),
+    "mtf_zone": ("mtf_zone", MtfZoneStrategy),
 }
+#: The strategies of the Momentum page: they share its pick rule and may scan
+#: again through the morning.
+MOMENTUM = ("momentum_flag", "mtf_zone")
 
 #: Which stocks a strategy trades: the biggest morning moves, either way.
 _PICKS: dict[str, Any] = {
     "rank_by": "abs_morn_x_or", "direction": "both", "min_price": Decimal(0),
     "above_sma_days": None, "rel_vol_min": None,
 }
-#: ``momentum_flag`` instead takes stocks that are up since the open on at least
+#: The :data:`MOMENTUM` strategies instead take stocks that are up since the open on at least
 #: twice their usual volume and above their 20-day average, the biggest rise on
 #: the most volume first.
 _MOMENTUM_PICKS: dict[str, Any] = {
     "rank_by": "orb_strength", "direction": "long", "min_price": Decimal(50),
     "above_sma_days": 20, "rel_vol_min": Decimal(2), "pre_ret_min_pct": Decimal(0),
 }
-#: Of that many strongest (the selector's longest list), ``momentum_flag`` puts
+#: Of that many strongest (the selector's longest list), they put
 #: first the stocks with a news story since the last close, then those that have
 #: traded the largest share of their free float; a stock whose float is not
 #: stored comes after those whose is.
 _STRONGEST = 15
+#: A rolling scan looks again every five minutes of the morning, up to the
+#: strategy's last entry at 11:15.
+ROLLING_SCANS = tuple(f"{m // 60:02d}:{m % 60:02d}" for m in range(9 * 60 + 20, 11 * 60 + 15, 5))
 
 #: Asked for some symbols, answers ``{symbol: headline}`` for those with fresh news.
 News = Callable[[tuple[str, ...]], dict[str, str]]
@@ -103,8 +111,13 @@ def run_day(
     tick_exits: bool = False,
     until: str | None = None,
     strategy: str = "halftrend",
+    rolling: bool = False,
 ) -> dict[str, Any]:
     """Pick and trade one stored day.
+
+    ``rolling`` (the :data:`MOMENTUM` strategies only) picks at every one of :data:`ROLLING_SCANS`
+    and not once at ``scan_time``; see :func:`rolling_picks`. ``scan_time`` and
+    ``entry_start`` are then ignored.
 
     ``strategy`` is a key of :data:`STRATEGIES`. ``sweep_poc`` sets its own stop and
     target, so it ignores ``stop_pct``, ``target_pct`` and ``flip``.
@@ -118,7 +131,11 @@ def run_day(
     fill, ``open`` before 15:14 and ``eod_exit`` after.
     Times are naive IST, as stored.
     """
-    first_entry = first_entry_time(entry_start, scan_time)
+    if rolling and strategy not in MOMENTUM:
+        raise DayRunRefusedError("only momentum_flag and mtf_zone scan again through the morning")
+    if rolling:
+        scan_time, entry_start = ROLLING_SCANS[0], None
+    first_entry = scan_time if rolling else first_entry_time(entry_start, scan_time)
     if until is not None and until < first_entry:
         raise DayRunRefusedError(f"until must not be before the first entry at {first_entry}")
     root = datalake_root()
@@ -126,7 +143,10 @@ def run_day(
     if day not in days:
         raise DayRunRefusedError(f"the lake has no bars for {day}")
 
-    by_symbol, symbols, notes = select_picks(root, day, scan_time, top_k, strategy)
+    if rolling:
+        by_symbol, symbols, notes = rolling_picks(root, day, top_k, until)
+    else:
+        by_symbol, symbols, notes = select_picks(root, day, scan_time, top_k, strategy)
     bars = load_bars(symbols, warmup_start(days, day), day, until)
     records = (
         _run(
@@ -142,6 +162,7 @@ def run_day(
             stop_pct=stop_pct,
             target_pct=target_pct,
             strategy=strategy,
+            entry_starts={s: notes[s]["picked_at"] for s in symbols} if rolling else None,
         )
         if symbols
         else []
@@ -175,12 +196,12 @@ def select_picks(
     news: News | None = None,
 ) -> tuple[dict[str, IntradayCandidate], tuple[str, ...], dict[str, dict[str, Any]]]:
     """Every candidate of *day* by symbol, the picked symbols in rank order, and
-    per pick what ``momentum_flag`` ranked it on (see :data:`_STRONGEST`).
+    per pick what a :data:`MOMENTUM` strategy ranked it on (see :data:`_STRONGEST`).
 
     The float is the latest one stored, also for a past *day*. *news* is only
     known for today, so a stored day is ranked without it.
     """
-    momentum = strategy == "momentum_flag"
+    momentum = strategy in MOMENTUM
     rule = _MOMENTUM_PICKS if momentum else _PICKS
     spec = SelectorSpec(scan_time=scan_time, top_k=_STRONGEST if momentum else top_k, **rule)
     candidates = load_intraday_candidates(root, spec, day, day).get(day, [])
@@ -199,6 +220,28 @@ def select_picks(
     order = sorted(picks, key=lambda s: (s not in fresh, -traded.get(s, -1.0)))[:top_k]
     notes = {s: {"float_traded_pct": traded.get(s), "news": fresh.get(s)} for s in order}
     return by_symbol, tuple(order), notes
+
+
+def rolling_picks(
+    root: Path, day: date, top_k: int, until: str | None = None, news: News | None = None
+) -> tuple[dict[str, IntradayCandidate], tuple[str, ...], dict[str, dict[str, Any]]]:
+    """The momentum picks of every scan of *day* up to *until*, first picked first.
+
+    A stock joins at the first scan that picks it, as it measured then, and stays
+    for the day; its note says when under ``picked_at``. Returns
+    :func:`select_picks`' shape, with only the picked stocks as candidates.
+    """
+    by_symbol: dict[str, IntradayCandidate] = {}
+    notes: dict[str, dict[str, Any]] = {}
+    for scan in ROLLING_SCANS:
+        if until is not None and scan > until:
+            break
+        candidates, symbols, found = select_picks(root, day, scan, top_k, "momentum_flag", news)
+        for symbol in symbols:
+            if symbol not in by_symbol:
+                by_symbol[symbol] = candidates[symbol]
+                notes[symbol] = found[symbol] | {"picked_at": scan}
+    return by_symbol, tuple(by_symbol), notes
 
 
 def fresh_headlines(items: list[dict[str, Any]], since: datetime) -> dict[str, str]:
@@ -264,6 +307,7 @@ def summarise(
             "scan_price": float(c.scan_px),
             "float_traded_pct": (notes or {}).get(symbol, {}).get("float_traded_pct"),
             "news": (notes or {}).get(symbol, {}).get("news"),
+            "picked_at": (notes or {}).get(symbol, {}).get("picked_at"),
             "fills": fills,
             "rejected": [
                 {k: r[k] for k in ("time", "side", "qty", "reason")} for r in mine if r["rejected"]
@@ -355,9 +399,14 @@ def build_day_pipeline(
     tick_exits: bool,
     *,
     strategy: str = "halftrend",
+    entry_starts: dict[str, str] | None = None,
     **params: Any,
 ) -> Pipeline:
-    """One pipeline with its own bus, cash and simulated fills, and a strategy per symbol."""
+    """One pipeline with its own bus, cash and simulated fills, and a strategy per symbol.
+
+    ``entry_starts`` gives each symbol its own first entry minute, in place of
+    the shared ``entry_start``.
+    """
     if strategy not in STRATEGIES:
         raise DayRunRefusedError(f"unknown strategy {strategy!r}; choose from {sorted(STRATEGIES)}")
     strategy_id, build = STRATEGIES[strategy]
@@ -365,7 +414,7 @@ def build_day_pipeline(
         build(
             f"{strategy_id}:{symbol}",
             Equity.of("NSE", symbol),
-            **params,
+            **params | ({"entry_start": entry_starts[symbol]} if entry_starts else {}),
         )
         for symbol in symbols
     ]

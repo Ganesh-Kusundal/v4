@@ -5610,7 +5610,7 @@ export interface components {
              * Strategy
              * @enum {string}
              */
-            strategy?: "halftrend" | "sweep_poc" | "momentum_flag";
+            strategy?: "halftrend" | "sweep_poc" | "momentum_flag" | "mtf_zone";
             /** Target Pct */
             target_pct?: number | null;
             /** Tick Exits */
@@ -5663,6 +5663,8 @@ export interface components {
             news?: string | null;
             /** Or Width Pct */
             or_width_pct: number;
+            /** Picked At */
+            picked_at?: string | null;
             /** Pnl */
             pnl: number;
             /** Pre Ret Pct */
@@ -5733,6 +5735,11 @@ export interface components {
             /** Max Trades */
             max_trades?: number | null;
             /**
+             * Rolling
+             * @default false
+             */
+            rolling: boolean;
+            /**
              * Scan Time
              * @default 09:45
              */
@@ -5748,7 +5755,7 @@ export interface components {
              * Strategy
              * @enum {string}
              */
-            strategy?: "halftrend" | "sweep_poc" | "momentum_flag";
+            strategy?: "halftrend" | "sweep_poc" | "momentum_flag" | "mtf_zone";
             /** Target Pct */
             target_pct?: number | null;
             /** Tick Exits */

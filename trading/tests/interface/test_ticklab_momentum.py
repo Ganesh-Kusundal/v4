@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, time
 
 import pandas as pd
 import pytest
@@ -10,7 +10,7 @@ from tradex_domain.fundamentals import FundamentalsSnapshot
 from tradex_domain.market_calendar import IST
 from tradex_domain.value_objects import InstrumentId
 from tradex_market_data.fundamentals.store import FundamentalsStore
-from tradex_runtime.ticklab_day import fresh_headlines, run_day, select_picks
+from tradex_runtime.ticklab_day import DayRunRefusedError, fresh_headlines, run_day, select_picks
 from tradex_runtime.ticklab_paper import TickLabPaperSession
 from trading.tests.interface import test_ticklab_route as lab
 
@@ -26,12 +26,15 @@ def lake(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _seed(root, heavy: tuple[str, ...]) -> None:
-    """The lab's three rising stocks; *heavy* ones trade three times their usual volume today."""
+def _seed(root, heavy: tuple[str, ...], late: tuple[str, ...] = ()) -> None:
+    """The lab's three rising stocks; *heavy* ones trade three times their usual volume
+    today, *late* ones nine times, but only from 10:00."""
     for symbol, scale in lab.STOCKS.items():
         frame = lab._frame(symbol, scale)
         if symbol in heavy:
             frame.loc[frame.timestamp.dt.date == DAY, "volume"] *= 3
+        if symbol in late:
+            frame.loc[frame.timestamp >= datetime.combine(DAY, time(10)), "volume"] *= 9
         for (year, month), part in frame.groupby(
             [frame.timestamp.dt.year, frame.timestamp.dt.month]
         ):
@@ -53,6 +56,38 @@ def test_momentum_picks_nothing_on_an_ordinary_day(lake):
     _seed(lake, heavy=())
     result = run_day(DAY, strategy="momentum_flag")
     assert result["picks"] == [] and result["trades"] == 0
+
+
+def test_a_rolling_scan_adds_a_stock_whose_volume_comes_later(lake):
+    _seed(lake, heavy=("BBB",), late=("CCC",))
+    once = run_day(DAY, strategy="momentum_flag")
+    assert [p["symbol"] for p in once["picks"]] == ["BBB"]
+    rolling = run_day(DAY, strategy="momentum_flag", rolling=True)
+    # 135 shares-units by 10:10 against the usual 55: the first scan past twice.
+    assert [(p["symbol"], p["picked_at"]) for p in rolling["picks"]] == [
+        ("BBB", "09:20"), ("CCC", "10:10"),
+    ]
+    for pick in rolling["picks"]:
+        bought = [f["time"].strftime("%H:%M") for f in pick["fills"] if f["side"] == "BUY"]
+        assert all(t >= pick["picked_at"] for t in bought)
+    # Hidden from 10:00 on, the later scans have not happened.
+    early = run_day(DAY, strategy="momentum_flag", rolling=True, until="10:00")
+    assert [p["symbol"] for p in early["picks"]] == ["BBB"]
+
+
+def test_the_zone_strategy_shares_the_momentum_picks_and_the_rolling_scan(lake):
+    _seed(lake, heavy=("BBB",), late=("CCC",))
+    assert [p["symbol"] for p in run_day(DAY, strategy="mtf_zone")["picks"]] == ["BBB"]
+    rolling = run_day(DAY, strategy="mtf_zone", rolling=True)
+    assert [(p["symbol"], p["picked_at"]) for p in rolling["picks"]] == [
+        ("BBB", "09:20"), ("CCC", "10:10"),
+    ]
+
+
+def test_only_the_momentum_strategy_scans_again(lake):
+    _seed(lake, heavy=("BBB",))
+    with pytest.raises(DayRunRefusedError, match="momentum_flag"):
+        run_day(DAY, rolling=True)
 
 
 def _floats(root, **shares: int) -> None:
@@ -127,3 +162,45 @@ def test_the_paper_session_ranks_without_news_when_the_news_source_fails():
 
     assert session(broken)._fresh_news(("AAA",)) == {}
     assert session(None)._fresh_news(("AAA",)) == {}
+
+
+def test_the_paper_session_adds_stocks_as_later_scans_pick_them(tmp_path, monkeypatch):
+    from trading.tests.interface import test_ticklab_paper as paper
+
+    monkeypatch.setattr(lab, "SESSIONS", SESSIONS)
+    monkeypatch.setattr(paper, "DAY", DAY)
+    monkeypatch.setattr(
+        paper, "_seed", lambda root, stocks: _seed(root, heavy=("BBB",), late=("CCC",))
+    )
+    market = paper.Market(tmp_path, monkeypatch)
+    params = {"top_k": 2, "capital": 200_000, "strategy": "momentum_flag", "tick_exits": True}
+
+    state = market.go_live("09:20", **params)
+    assert state["status"] == "running"
+    assert [p["symbol"] for p in state["run"]["picks"]] == ["BBB"]
+
+    minute = paper.at("09:21")
+    while minute <= paper.at("11:15"):  # the lake fills as the morning goes, for the scans
+        market.store((minute - paper.MINUTE).time().isoformat())
+        clock = minute.time().isoformat()
+        market.play(clock, clock)
+        minute += paper.MINUTE
+    state = market.session.state()
+    assert state["status"] == "running"
+    assert [(p["symbol"], p["picked_at"]) for p in state["run"]["picks"]] == [
+        ("BBB", "09:20"), ("CCC", "10:10"),
+    ]
+    assert market.broker.wire == {"BBB", "CCC"}
+
+    market.play("11:16", "15:29")
+    state = market.poll("15:31")
+    assert state["status"] == "finished"
+    offline = market.offline(**params, rolling=True)
+    # A live scan at 10:10 cannot see the 10:10 bar yet; a stored day's scan does,
+    # so what CCC measured at its pick differs. Every fill and the P&L do not.
+    for run in (state["run"], offline):
+        for key in ("score", "pre_ret_pct", "or_width_pct", "scan_price"):
+            del run["picks"][1][key]
+    assert state["run"] == offline
+    assert state["health"]["missed_minutes"] == 0
+    assert market.broker.wire == set() and market.broker.refused == []

@@ -55,7 +55,7 @@ it("runs the latest day and shows picks, fills and rejected orders", async () =>
 
   const card = await screen.findByRole("region", { name: "CGCL" });
   expect(apiMock.runTickLab).toHaveBeenCalledWith({
-    day: "2026-12-24", top_k: 3, capital: 1000000, slippage_bps: 5, flip: false, scan_time: "09:45",
+    day: "2026-12-24", top_k: 3, capital: 1000000, slippage_bps: 5, flip: false, scan_time: "09:45", rolling: false,
   });
   const fills = within(card).getByRole("table", { name: "Fills for CGCL" });
   expect(fills).toHaveTextContent("09:46");
@@ -124,7 +124,7 @@ it("sends the chosen strategy; the sweep strategy brings its own levels", async 
   fireEvent.click(screen.getByRole("button", { name: "Run" }));
   await screen.findByRole("region", { name: "Run summary" });
   expect(apiMock.runTickLab).toHaveBeenCalledWith({
-    day: "2026-12-24", top_k: 3, capital: 1000000, slippage_bps: 5, flip: false, scan_time: "09:45",
+    day: "2026-12-24", top_k: 3, capital: 1000000, slippage_bps: 5, flip: false, scan_time: "09:45", rolling: false,
     strategy: "sweep_poc", tick_exits: true,
   });
 });

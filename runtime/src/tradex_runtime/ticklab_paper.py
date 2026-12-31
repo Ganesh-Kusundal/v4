@@ -13,6 +13,10 @@ which the feed therefore saw only in part. The session waits for the stored bars
 of P, warms up through P, and drops every quote of P or earlier. So each minute
 comes from one source, whole, and the first order can come in P+1.
 
+``momentum_flag`` and ``mtf_zone`` pick again at every one of ``ROLLING_SCANS``. The stocks a scan
+adds are handed over the same way, with a pipeline of their own, so the stocks
+already trading are not touched.
+
 Minutes the feed did not deliver are not filled in from the lake: ``health`` and
 the message in :meth:`TickLabPaperSession.state` report them.
 """
@@ -23,7 +27,7 @@ import logging
 import threading
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from queue import Empty, Full, Queue
@@ -39,6 +43,8 @@ from tradex_market_data.paths import datalake_root
 from tradex_reactive.bus import ReactiveBus
 
 from tradex_runtime.ticklab_day import (
+    MOMENTUM,
+    ROLLING_SCANS,
     build_day_pipeline,
     first_entry_time,
     fresh_headlines,
@@ -52,7 +58,8 @@ from tradex_runtime.ticklab_day import (
 log = logging.getLogger(__name__)
 
 SCAN_TIME = "09:45"
-_SCAN_GIVE_UP = time(10, 15)
+#: A scan whose bars are still not stored this long after it is given up.
+_SCAN_GIVE_UP = timedelta(minutes=30)
 #: The strategy closes everything at the 15:15 open, so a later start cannot trade.
 _LAST_START = time(15, 15)
 #: A minute after the close, for the last quotes to arrive.
@@ -80,6 +87,25 @@ class _ReadAgainError(Exception):
 
 class PaperRefusedError(RuntimeError):
     """The paper session cannot start now; the message says why."""
+
+
+def _scan_times(strategy: str | None) -> tuple[str, ...]:
+    return ROLLING_SCANS if strategy in MOMENTUM else (SCAN_TIME,)
+
+
+@dataclass
+class _Batch:
+    """The stocks one scan added, warmed up through the minute *through*."""
+
+    symbols: tuple[str, ...]
+    instruments: tuple[Any, ...]
+    through: datetime
+    pipeline: Any = None
+    candle_bus: Any = None
+    aggregator: Any = None
+    closed: list[Any] = field(default_factory=list)
+    #: Quotes that came while the batch waited for its stored bars.
+    held: list[Quote] = field(default_factory=list)
 
 
 class TickLabPaperSession:
@@ -136,15 +162,26 @@ class TickLabPaperSession:
         self._last_print: dict[str, datetime] = {}
         self._subscription: Any = None
         self._subscribed: tuple[Any, ...] = ()
+        self._wanted: set[Any] = set()
         self._candidates: dict[str, Any] = {}
         self._notes: dict[str, dict[str, Any]] = {}
+        #: Scans still to come, the stocks picked so far, and of those the ones
+        #: trading (``None`` until the first scan is done).
+        self._scans = list(_scan_times(params.get("strategy")))
+        self._known: tuple[str, ...] = ()
         self._symbols: tuple[str, ...] | None = None
         self._bars: dict[str, list[Any]] = {}
-        self._warm_through: datetime | None = None
-        self._pipeline: Any = None
-        self._candle_bus: Any = None
-        self._aggregator: Any = None
-        self._closed: list[Any] = []
+        self._pending: _Batch | None = None
+        self._batches: list[_Batch] = []
+        self._batch_of: dict[str, _Batch] = {}
+
+    @property
+    def _rolling(self) -> bool:
+        return len(_scan_times(self._params.get("strategy"))) > 1
+
+    @property
+    def _first_scan(self) -> str:
+        return _scan_times(self._params.get("strategy"))[0]
 
     # -- controls ------------------------------------------------------------------
 
@@ -165,13 +202,18 @@ class TickLabPaperSession:
         """Start today's session; the parameters are :func:`run_day`'s.
 
         The stocks are picked from the bars before 09:45, at once if it is later.
+        ``momentum_flag`` and ``mtf_zone`` pick at every rolling scan instead, the ones already
+        past at once, and ignores ``entry_start``: a stock may be bought from
+        the scan that picked it.
         """
         params = {
             "top_k": top_k, "capital": capital, "slippage_bps": slippage_bps, "flip": flip,
             "stop_pct": stop_pct, "target_pct": target_pct, "tick_exits": tick_exits,
             "max_trades": max_trades, "entry_start": entry_start, "strategy": strategy,
         }
-        first_entry_time(entry_start, SCAN_TIME)
+        scans = _scan_times(strategy)
+        if len(scans) == 1:
+            first_entry_time(entry_start, SCAN_TIME)
         with self._control, self._lock:
             now = self._now()
             if self._status in _ACTIVE:
@@ -183,9 +225,14 @@ class TickLabPaperSession:
             if now.time() >= _LAST_START:
                 raise PaperRefusedError("too late: the strategy is flat from 15:15")
             self._reset(params, now)
-            waiting = now < self._at(time.fromisoformat(SCAN_TIME))
+            waiting = now < self._at(time.fromisoformat(scans[0]))
             self._status = "waiting_for_scan" if waiting else "waiting_for_bars"
-            self._message = f"Picks stocks at {SCAN_TIME}." if waiting else "Picking stocks."
+            when = (
+                f"every 5 minutes from {scans[0]} to {scans[-1]}"
+                if len(scans) > 1
+                else f"at {SCAN_TIME}"
+            )
+            self._message = f"Picks stocks {when}." if waiting else "Picking stocks."
             self._stop.clear()
             if self._poll_seconds is not None:
                 self._thread = threading.Thread(
@@ -238,12 +285,15 @@ class TickLabPaperSession:
                 return
             if self._status == "running":
                 self._trade()
-            elif self._now() < (self._retry_at or self._at(time.fromisoformat(SCAN_TIME))):
-                return
-            elif self._symbols is None:
+            if self._status not in _ACTIVE:
+                pass
+            elif self._pending is not None:
+                if self._retry_at is None or self._now() >= self._retry_at:
+                    self._warm_up()
+            elif self._scans and self._now() >= (
+                self._retry_at or self._at(time.fromisoformat(self._scans[0]))
+            ):
                 self._pick()
-            else:
-                self._warm_up()
         except _ReadAgainError:
             return
         except Exception as exc:  # noqa: BLE001 - shown in the state, never only logged
@@ -268,51 +318,83 @@ class TickLabPaperSession:
 
     def _pick(self) -> None:
         now, root = self._now(), datalake_root()
-        ready, expected = self._read(scan_coverage, root, self._day, SCAN_TIME)
+        due = [t for t in self._scans if self._at(time.fromisoformat(t)) <= now]
+        scan = due[-1]
+        ready, expected = self._read(scan_coverage, root, self._day, scan)
         if not expected or ready < expected * _READY_SHARE:
-            have = f"{ready} of {expected} stocks have today's bars up to {SCAN_TIME}"
-            if now >= self._at(_SCAN_GIVE_UP):
-                self._end("error", f"Gave up: only {have}. Is the live lake sync running?")
-            else:
+            have = f"{ready} of {expected} stocks have today's bars up to {scan}"
+            if now < self._at(time.fromisoformat(scan)) + _SCAN_GIVE_UP:
                 self._retry_at = now + _SCAN_RETRY
-                self._say("waiting_for_bars", f"Waiting for the lake: {have}.")
+                self._say(
+                    "running" if self._batches else "waiting_for_bars",
+                    f"Waiting for the lake: {have}.",
+                )
+                return
+            del self._scans[: len(due)]
+            self._retry_at = None
+            if not self._scans and not self._known:
+                self._end("error", f"Gave up: only {have}. Is the live lake sync running?")
             return
-        candidates, symbols, notes = self._read(
-            select_picks, root, self._day, SCAN_TIME, self._params["top_k"],
-            self._params["strategy"], self._fresh_news,
-        )
-        if not symbols:
-            with self._lock:
-                self._candidates, self._symbols = candidates, symbols
-            self._end("finished", "No stock passed the pick rule today.")
+        p = self._params
+        candidates: dict[str, Any] = {}
+        notes: dict[str, dict[str, Any]] = {}
+        new: list[str] = []
+        for t in due:  # all read before anything is kept: a failed read starts over
+            found, symbols, found_notes = self._read(
+                select_picks, root, self._day, t, p["top_k"], p["strategy"], self._fresh_news
+            )
+            fresh = [s for s in symbols if s not in self._known and s not in new]
+            new += fresh
+            if self._rolling:
+                candidates |= {s: found[s] for s in fresh}
+                notes |= {s: found_notes[s] | {"picked_at": t} for s in fresh}
+            else:
+                candidates, notes = found, found_notes
+        del self._scans[: len(due)]
+        self._retry_at = None
+        with self._lock:
+            self._candidates |= candidates
+            self._notes |= notes
+            if not new and self._symbols is None:
+                self._symbols = ()
+        if not new:
+            if not self._scans and not self._known:
+                self._end("finished", "No stock passed the pick rule today.")
+            elif not self._known:
+                self._say(
+                    "waiting_for_scan",
+                    f"No stock passed the pick rule at {scan}. Next scan at {self._scans[0]}.",
+                )
             return
-        instruments = tuple(Equity.of("NSE", s) for s in symbols)
-        wanted = {i.instrument_id for i in instruments}
-
-        def queue(quote: Quote) -> None:
-            if quote.instrument.instrument_id in wanted:
-                self._arrived[quote.instrument.symbol] = self._now()
-                try:
-                    self._quotes.put_nowait(quote)
-                except Full:
-                    self._dropped += 1
-
+        instruments = tuple(Equity.of("NSE", s) for s in new)
         with self._lock:
             if self._status not in _ACTIVE:
                 return
-            self._subscribed = instruments
-            self._subscription = self._served_bus.of_type(Quote).subscribe(queue)
+            subscribed = self._subscribed + instruments
+            self._subscribed = subscribed
+            self._wanted |= {i.instrument_id for i in instruments}
+            if self._subscription is None:
+                self._subscription = self._served_bus.of_type(Quote).subscribe(self._queue)
         self._registry.subscribe(instruments, client=_CLIENT)
         through = self._now().replace(second=0, microsecond=0)
         with self._lock:
-            self._subscribed = instruments  # a stop() meanwhile may have cleared it
-            self._candidates, self._symbols, self._notes = candidates, symbols, notes
-            self._warm_through = through
+            self._subscribed = subscribed  # a stop() meanwhile may have cleared it
+            self._known += tuple(new)
+            self._pending = _Batch(tuple(new), instruments, through)
             self._retry_at = through + _MINUTE
         self._say(
-            "waiting_for_bars",
-            f"Picked {', '.join(symbols)}. Waiting for their stored {through:%H:%M} bars.",
+            "running" if self._batches else "waiting_for_bars",
+            f"Picked {', '.join(new)}. Waiting for their stored {through:%H:%M} bars.",
         )
+
+    def _queue(self, quote: Quote) -> None:
+        """On the served bus's thread: only queue, never trade."""
+        if quote.instrument.instrument_id in self._wanted:
+            self._arrived[quote.instrument.symbol] = self._now()
+            try:
+                self._quotes.put_nowait(quote)
+            except Full:
+                self._dropped += 1
 
     def _fresh_news(self, symbols: tuple[str, ...]) -> dict[str, str]:
         """Headlines since the last close. News only orders the picks, so a failure costs none."""
@@ -329,8 +411,9 @@ class TickLabPaperSession:
         return fresh_headlines(items, datetime.combine(last, MARKET_CLOSE, tzinfo=IST))
 
     def _warm_up(self) -> None:
-        now, through, symbols = self._now(), self._warm_through, self._symbols
-        assert through is not None and symbols
+        batch = self._pending
+        assert batch is not None
+        now, through, symbols = self._now(), batch.through, batch.symbols
         first = warmup_start(self._read(stored_trading_days, datalake_root()), self._day)
         stored_bars = self._read(load_bars, symbols, first, self._day, None)
         bars = {
@@ -342,13 +425,22 @@ class TickLabPaperSession:
             self._retry_at = now + _HANDOVER_RETRY
             return
         p = self._params
+        # shortcut: each batch has its own cash, the full capital, so the batches
+        # together could hold more than the capital. Five years of stored days never
+        # ran short on one shared account; share it if "Stocks to pick" times the
+        # amount per stock is ever allowed above the capital.
         pipeline = build_day_pipeline(
             symbols,
             p["capital"],
             p["slippage_bps"],
             p["tick_exits"],
             capital_per_stock=Decimal(p["capital"]) / p["top_k"],
-            entry_start=first_entry_time(p["entry_start"], SCAN_TIME),
+            entry_start=(
+                self._first_scan if self._rolling else first_entry_time(p["entry_start"], SCAN_TIME)
+            ),
+            entry_starts=(
+                {s: self._notes[s]["picked_at"] for s in symbols} if self._rolling else None
+            ),
             max_trades=p["max_trades"],
             flip=p["flip"],
             stop_pct=p["stop_pct"],
@@ -363,17 +455,31 @@ class TickLabPaperSession:
             if self._status not in _ACTIVE:  # stopped during the warm-up
                 pipeline.close()
                 return
-            self._bars, self._pipeline = bars, pipeline
+            added = bool(self._batches)
+            self._bars |= bars
+            batch.pipeline = pipeline
             # A bus of its own: a closed bar must reach the pipeline before the
             # quote that closed it does.
-            self._candle_bus = ReactiveBus()
-            self._aggregator = SessionBarAggregator(
-                self._candle_bus, self._subscribed, Timeframe.M1, on_candle=self._closed.append
+            batch.candle_bus = ReactiveBus()
+            batch.aggregator = SessionBarAggregator(
+                batch.candle_bus, batch.instruments, Timeframe.M1, on_candle=batch.closed.append
             )
+            self._batches.append(batch)
+            self._batch_of |= dict.fromkeys(symbols, batch)
+            self._symbols = (self._symbols or ()) + symbols
+            self._pending, self._retry_at = None, None
+            for quote in batch.held:
+                self._on_quote(quote)
+            batch.held.clear()
+        start = f"{through + _MINUTE:%H:%M}"
         self._say(
             "running",
-            f"Paper trading from {through + _MINUTE:%H:%M}; earlier minutes only warmed up "
-            f"the indicators.{missing} {_IN_MEMORY}",
+            (
+                f"Paper trading; added {', '.join(symbols)} from {start}."
+                if added
+                else f"Paper trading from {start}; earlier minutes only warmed up the indicators."
+            )
+            + f"{missing} {_IN_MEMORY}",
         )
 
     def _trade(self) -> None:
@@ -385,38 +491,45 @@ class TickLabPaperSession:
                     break
                 self._on_quote(quote)
             if self._status == "running" and self._now() >= self._at(_FINISH):
-                self._aggregator.flush()
-                self._deliver_closed()
+                for batch in self._batches:
+                    batch.aggregator.flush()
+                    self._deliver_closed(batch)
                 self._end("finished", f"The session is over. {_IN_MEMORY}")
 
     def _on_quote(self, quote: Quote) -> None:
         if quote.timestamp is None:
             return
+        batch = self._batch_of.get(quote.instrument.symbol)
+        if batch is None:  # picked, still waiting for its stored bars
+            if self._pending is not None:
+                self._pending.held.append(quote)
+            return
         stamp = to_ist_naive(quote.timestamp)
-        if not self._warm_through + _MINUTE <= stamp < self._at(MARKET_CLOSE):
+        if not batch.through + _MINUTE <= stamp < self._at(MARKET_CLOSE):
             return
         # The pipeline runs on the lake's clock, naive IST.
         quote = replace(quote, timestamp=stamp)
         self._last_print[quote.instrument.symbol] = stamp
-        self._candle_bus.publish(quote)
-        self._deliver_closed()
-        self._pipeline.bus.publish(quote)
-        self._raise_failure()
+        batch.candle_bus.publish(quote)
+        self._deliver_closed(batch)
+        batch.pipeline.bus.publish(quote)
+        self._raise_failure(batch)
 
-    def _deliver_closed(self) -> None:
-        while self._closed:
-            bar = self._closed.pop(0)
+    def _deliver_closed(self, batch: _Batch) -> None:
+        while batch.closed:
+            bar = batch.closed.pop(0)
             bar = replace(bar, timestamp=to_ist_naive(bar.timestamp))
             seen = self._bars[bar.instrument.symbol]
             if seen and bar.timestamp <= seen[-1].timestamp:
                 continue  # rebuilt from a late print: that minute was delivered
             seen.append(bar)
-            self._pipeline.push_candle(bar)
-            self._raise_failure()
+            batch.pipeline.push_candle(bar)
+            self._raise_failure(batch)
 
-    def _raise_failure(self) -> None:
-        if self._pipeline.pipeline_errors:
-            raise self._pipeline.pipeline_errors[0]
+    @staticmethod
+    def _raise_failure(batch: _Batch) -> None:
+        if batch.pipeline.pipeline_errors:
+            raise batch.pipeline.pipeline_errors[0]
 
     # -- shared bits -------------------------------------------------------------------
 
@@ -442,8 +555,8 @@ class TickLabPaperSession:
             if self._status in _ACTIVE:
                 self._say(status, message)
                 self._ended_at = self._now()
-                if self._pipeline is not None:
-                    self._pipeline.close()
+                for batch in self._batches:
+                    batch.pipeline.close()
 
     def _detach(self) -> None:
         with self._lock:
@@ -459,14 +572,14 @@ class TickLabPaperSession:
 
     def _health(self) -> tuple[dict[str, Any] | None, list[str]]:
         """What the feed did not deliver, and the sentences that say so."""
-        if self._pipeline is None:
+        if not self._batches:
             return None, []
-        live_from = self._warm_through + _MINUTE
         until = min(self._ended_at or self._now(), self._at(MARKET_CLOSE))
-        elapsed = max(0, (until - live_from) // _MINUTE)
         missed: dict[str, int] = {}
         ages: dict[str, float] = {}
         for symbol in self._symbols or ():
+            live_from = self._batch_of[symbol].through + _MINUTE
+            elapsed = max(0, (until - live_from) // _MINUTE)
             have = {c.timestamp for c in self._bars[symbol]}
             if symbol in self._last_print:  # that minute's bar closes at the next print
                 have.add(self._last_print[symbol].replace(second=0, microsecond=0))
@@ -499,7 +612,7 @@ class TickLabPaperSession:
         return health, warnings
 
     def _summary(self) -> dict[str, Any] | None:
-        if self._symbols is None or (self._symbols and self._pipeline is None):
+        if self._symbols is None:
             return None
         p = self._params
         return summarise(
@@ -507,10 +620,12 @@ class TickLabPaperSession:
             self._candidates,
             self._symbols,
             self._bars,
-            list(self._pipeline.recorded_fills) if self._pipeline is not None else [],
+            [r for batch in self._batches for r in batch.pipeline.recorded_fills],
             top_k=p["top_k"],
-            scan_time=SCAN_TIME,
-            entry_start=first_entry_time(p["entry_start"], SCAN_TIME),
+            scan_time=self._first_scan,
+            entry_start=(
+                self._first_scan if self._rolling else first_entry_time(p["entry_start"], SCAN_TIME)
+            ),
             capital=p["capital"],
             slippage_bps=p["slippage_bps"],
             day_over=self._status == "finished",

@@ -356,7 +356,7 @@ def test_a_failure_ends_the_session_and_leaves_the_feed(market):
     def boom(bar):
         raise RuntimeError("bad bar")
 
-    market.session._pipeline.push_candle = boom
+    market.session._batches[0].pipeline.push_candle = boom
     market.play("09:46", "09:47")
     state = market.session.state()
     assert (state["status"], state["message"]) == ("error", "RuntimeError: bad bar")

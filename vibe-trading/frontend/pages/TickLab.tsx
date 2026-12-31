@@ -30,8 +30,8 @@ const pointAt = <P extends { time: number }>(points: P[], now: number) => points
 const DASH = "—";
 const pct = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
 
-/** `only` fixes the strategy: the page then runs that one and shows its rules (the Momentum page). */
-export function TickLab({ only }: { only?: "momentum_flag" } = {}) {
+/** `only` makes it the Momentum page: its two strategies, their rules, and a scan all morning. */
+export function TickLab({ only }: { only?: "momentum" } = {}) {
   const { t } = useTranslation();
   const [days, setDays] = useState<string[] | null>(null);
   const [day, setDay] = useState("");
@@ -39,7 +39,7 @@ export function TickLab({ only }: { only?: "momentum_flag" } = {}) {
   const [capital, setCapital] = useState("1000000");
   const [slippage, setSlippage] = useState("5");
   const [flip, setFlip] = useState(false);
-  const [strategy, setStrategy] = useState<NonNullable<RunBody["strategy"]>>(only ?? "halftrend");
+  const [strategy, setStrategy] = useState<NonNullable<RunBody["strategy"]>>(only ? "mtf_zone" : "halftrend");
   const [stop, setStop] = useState("");
   const [target, setTarget] = useState("");
   const [tickExits, setTickExits] = useState(false);
@@ -105,6 +105,8 @@ export function TickLab({ only }: { only?: "momentum_flag" } = {}) {
 
   // Every strategy but HalfTrend sets its own stop and target, checked on every tick; the form's levels are HalfTrend's.
   const sweep = strategy !== "halftrend";
+  // Whose rules the Momentum page states.
+  const rules = strategy === "momentum_flag" ? "momentum_flag" : "mtf_zone";
   const levels = () => (sweep
     ? { strategy, tick_exits: true }
     : stop && target ? { stop_pct: Number(stop), target_pct: Number(target), tick_exits: tickExits } : {});
@@ -134,6 +136,8 @@ export function TickLab({ only }: { only?: "momentum_flag" } = {}) {
     setPlaying(false);
     const next: RunBody = {
       day, top_k: Number(topK), capital: Number(capital), slippage_bps: Number(slippage), flip, scan_time: "09:45",
+      // The momentum page scans all morning, as its paper session does.
+      rolling: Boolean(only),
       // The server takes the two levels as a pair; the form requires both or neither.
       ...levels(),
     };
@@ -170,12 +174,12 @@ export function TickLab({ only }: { only?: "momentum_flag" } = {}) {
       {only && (
         <section aria-label={t("momentum.rules")} className={cn(CARD, "p-4")}>
           <h2 className="text-sm font-semibold">{t("momentum.rules")}</h2>
-          <p className="mt-2 rounded-md border border-warning/40 bg-warning/10 p-2 text-sm font-medium text-warning">{t("momentum.backtest")}</p>
+          <p className="mt-2 rounded-md border border-warning/40 bg-warning/10 p-2 text-sm font-medium text-warning">{t(`momentum.${rules}.backtest`)}</p>
           <dl className="mt-2 grid gap-x-4 gap-y-1.5 text-sm sm:grid-cols-[7rem_1fr]">
             {(["stocks", "entry", "exit", "size", "notDone"] as const).map((rule) => (
               <div key={rule} className="contents">
                 <dt className="font-medium text-muted-foreground">{t(`momentum.${rule}Label`)}</dt>
-                <dd>{t(`momentum.${rule}`)}</dd>
+                <dd>{t(rule === "entry" || rule === "exit" ? `momentum.${rules}.${rule}` : `momentum.${rule}`)}</dd>
               </div>
             ))}
           </dl>
@@ -186,6 +190,12 @@ export function TickLab({ only }: { only?: "momentum_flag" } = {}) {
         {field(t("tickLab.day"), (
           <select className={INPUT} value={day} onChange={(e) => setDay(e.target.value)} required>
             {[...(days ?? [])].reverse().map((d) => <option key={d} value={d}>{d}</option>)}
+          </select>
+        ))}
+        {only && field(t("momentum.choice"), (
+          <select className={INPUT} value={strategy} onChange={(e) => setStrategy(e.target.value as typeof strategy)}>
+            <option value="mtf_zone">{t("momentum.mtf_zone.name")}</option>
+            <option value="momentum_flag">{t("momentum.momentum_flag.name")}</option>
           </select>
         ))}
         {!only && field(t("tickLab.strategy"), (
@@ -227,7 +237,7 @@ export function TickLab({ only }: { only?: "momentum_flag" } = {}) {
           </span>
           {/* Missed bars or a quiet feed make the paper result unreliable: the server says so in the message. */}
           <span className={paper.health && (paper.health.stale || paper.health.missed_minutes > 0 || paper.health.dropped_quotes > 0) ? "font-medium text-warning" : "text-muted-foreground"}>{paper.message}</span>
-          {only && paper.params && (paper.params.strategy ?? "halftrend") !== only && (
+          {only && paper.params && (paper.params.strategy ?? "halftrend") !== strategy && (
             <span className="font-medium text-warning">{t("momentum.otherStrategy", { strategy: paper.params.strategy ?? "halftrend" })}</span>
           )}
           {view === "run" && <button type="button" className="ml-auto underline" onClick={() => setView("paper")}>{t("tickLab.paperShow")}</button>}
@@ -288,7 +298,7 @@ export function TickLab({ only }: { only?: "momentum_flag" } = {}) {
                 <table aria-label={t("tickLab.picks")} className="w-full whitespace-nowrap">
                   <thead>
                     <tr className="border-b">
-                      {[t("tickLab.rank"), t("tickLab.symbol"), t("tickLab.score"), t("tickLab.preRet"), t("tickLab.orWidth"), t("tickLab.gap"), t("tickLab.scanPrice"), ...(only ? [t("momentum.floatTraded"), t("momentum.news")] : []), t("tickLab.trades"), t("tickLab.pnl")]
+                      {[t("tickLab.rank"), t("tickLab.symbol"), t("tickLab.score"), t("tickLab.preRet"), t("tickLab.orWidth"), t("tickLab.gap"), t("tickLab.scanPrice"), ...(only ? [t("momentum.pickedAt"), t("momentum.floatTraded"), t("momentum.news")] : []), t("tickLab.trades"), t("tickLab.pnl")]
                         .map((h) => <th key={h} className={TH}>{h}</th>)}
                     </tr>
                   </thead>
@@ -310,6 +320,7 @@ export function TickLab({ only }: { only?: "momentum_flag" } = {}) {
                         <td className={TD}>{p.or_width_pct.toFixed(2)}%</td>
                         <td className={cn(TD, signed(p.gap_pct))}>{pct(p.gap_pct)}</td>
                         <td className={TD}>{p.scan_price.toFixed(2)}</td>
+                        {only && <td className={TD}>{p.picked_at ?? DASH}</td>}
                         {only && <td className={TD}>{p.float_traded_pct == null ? DASH : `${p.float_traded_pct.toFixed(2)}%`}</td>}
                         {only && <td className="max-w-xs truncate px-3 py-2 text-xs" title={p.news ?? undefined}>{p.news ?? DASH}</td>}
                         <td className={TD}>{now === null ? p.trades : DASH}</td>

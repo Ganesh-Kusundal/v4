@@ -20,9 +20,25 @@ beforeEach(() => {
   apiMock.getTickLabPaper.mockResolvedValue(IDLE);
 });
 
-const MOMENTUM = { top_k: 3, capital: 1000000, slippage_bps: 5, flip: false, strategy: "momentum_flag", tick_exits: true };
+const MOMENTUM = { top_k: 3, capital: 1000000, slippage_bps: 5, flip: false, strategy: "mtf_zone", tick_exits: true };
 
-it("states the rules and always trades with the momentum strategy", async () => {
+it("trades the bull flag rules when they are chosen, and states them", async () => {
+  apiMock.runTickLab.mockResolvedValue(EMPTY_RUN);
+  render(<Momentum />);
+  await screen.findByRole("option", { name: "2026-12-24" });
+  const rules = screen.getByRole("region", { name: "Rules" });
+  expect(rules).toHaveTextContent("1-hour");
+  expect(rules).not.toHaveTextContent("flat-top breakout");
+
+  fireEvent.change(screen.getByLabelText("Entry rules"), { target: { value: "momentum_flag" } });
+  expect(rules).toHaveTextContent("flat-top breakout");
+  expect(rules).toHaveTextContent("closes red");
+  fireEvent.click(screen.getByRole("button", { name: "Test on this day" }));
+  await screen.findByText("No stocks were picked for this day.");
+  expect(apiMock.runTickLab).toHaveBeenCalledWith(expect.objectContaining({ strategy: "momentum_flag", rolling: true }));
+});
+
+it("states the rules and always trades with a momentum strategy", async () => {
   apiMock.runTickLab.mockResolvedValue(EMPTY_RUN);
   render(<Momentum />);
   await screen.findByRole("option", { name: "2026-12-24" });
@@ -35,7 +51,7 @@ it("states the rules and always trades with the momentum strategy", async () => 
 
   fireEvent.click(screen.getByRole("button", { name: "Test on this day" }));
   await screen.findByText("No stocks were picked for this day.");
-  expect(apiMock.runTickLab).toHaveBeenCalledWith({ day: "2026-12-24", scan_time: "09:45", ...MOMENTUM });
+  expect(apiMock.runTickLab).toHaveBeenCalledWith({ day: "2026-12-24", scan_time: "09:45", rolling: true, ...MOMENTUM });
 });
 
 it("starts today's paper session with the momentum strategy", async () => {
@@ -53,7 +69,7 @@ it("says so when the running paper session trades another strategy", async () =>
   render(<Momentum />);
 
   expect(await screen.findByRole("status", { name: "Paper session" }))
-    .toHaveTextContent("This session was started in Tick Lab with another strategy (halftrend).");
+    .toHaveTextContent("This session trades other rules than the ones chosen here (halftrend).");
 });
 
 it("shows what each pick was ranked on: the float traded and a fresh headline", async () => {
@@ -65,7 +81,7 @@ it("shows what each pick was ranked on: the float traded and a fresh headline", 
   apiMock.runTickLab.mockResolvedValue({
     ...EMPTY_RUN,
     picks: [
-      { ...pick, float_traded_pct: 1.234, news: "Dixon wins a large order" },
+      { ...pick, float_traded_pct: 1.234, news: "Dixon wins a large order", picked_at: "10:10" },
       { ...pick, rank: 2, symbol: "MMTC", instrument: "NSE:MMTC", float_traded_pct: null, news: null },
     ],
   });
@@ -74,6 +90,8 @@ it("shows what each pick was ranked on: the float traded and a fresh headline", 
   fireEvent.click(screen.getByRole("button", { name: "Test on this day" }));
 
   const rows = within(await screen.findByRole("table", { name: "Picks" })).getAllByRole("row");
+  expect(rows[0]).toHaveTextContent("Picked at");
+  expect(rows[1]).toHaveTextContent("10:10");
   expect(rows[0]).toHaveTextContent("Float traded %");
   expect(rows[0]).toHaveTextContent("News since last close");
   expect(rows[1]).toHaveTextContent("1.23%");
