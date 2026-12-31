@@ -38,3 +38,10 @@ def test_a_past_turn_draws_candles_with_its_indicators_and_tables():
     # sma sits in the price range (price pane); rsi does not (its own pane)
     assert '"name":"sma sma"' in spec and '"yaxis":"y2"' in spec
     assert len(page.dataframe) == 4
+
+
+def test_an_answer_with_no_tool_call_is_flagged():
+    page = AppTest.from_file(str(APP))
+    page.session_state["turns"] = [{"question": "q", "answer": "CGCL closed at 248", "calls": []}]
+    page.run(timeout=30)
+    assert "No data was loaded" in page.warning[0].value

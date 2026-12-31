@@ -26,6 +26,18 @@ from tradex_agent.store import default_db_path
 API = os.environ.get("TRADEX_API", "http://127.0.0.1:8000")
 TIME_KEYS = ("timestamp", "time", "date", "ts")
 OHLC = ["open", "high", "low", "close"]
+# shortcut: sent with every question because the backend prompt does not know this
+# page exists; move it into tradex_agent.prompt once that reaches the running backend.
+PAGE_NOTE = (
+    "(Page note: this page draws charts and tables itself from your tool results. "
+    "To show a chart, load the bars with market_history and any indicator with "
+    "compute_indicator. Never type out bars or prices you did not load, and never "
+    "say you cannot plot.)"
+)
+NO_DATA = (
+    "No data was loaded for this answer. Any number in it did not come from the "
+    "system and may be made up. Ask again, or pick another model in the sidebar."
+)
 
 
 def tables(result: Any) -> list[tuple[str, pd.DataFrame]]:
@@ -94,6 +106,9 @@ def price_chart(symbol: str, bars: pd.DataFrame, studies: list[tuple[str, pd.Dat
 
 def draw(calls: list[dict[str, Any]], key: str) -> None:
     """Charts for bars and indicator points, a table for everything."""
+    if not calls:
+        st.warning(NO_DATA)
+        return
     bars: dict[str, pd.DataFrame] = {}
     studies: dict[str, list[tuple[str, pd.DataFrame]]] = {}
     plain: list[tuple[str, pd.DataFrame]] = []
@@ -141,7 +156,7 @@ def ask(session_id: str, text: str, status: Any, model: str | None = None) -> st
     kind = ""
     with requests.post(
         f"{API}/api/agent/sessions/{session_id}/messages",
-        json={"text": text, "model": model}, stream=True, timeout=(5, 600),
+        json={"text": f"{text}\n\n{PAGE_NOTE}", "model": model}, stream=True, timeout=(5, 600),
     ) as reply:
         if reply.status_code != 200:
             return f"**The backend answered {reply.status_code}:** {reply.text[:300]}"
