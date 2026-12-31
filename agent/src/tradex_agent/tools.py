@@ -909,9 +909,14 @@ def compute_indicator(
     }
     if end:
         body["to"] = _ist_epoch(end, end_of_day=True)
+    daily = str(interval).lower().endswith("d")
+    floor = _ist_epoch(start) if start else None
     if start:
-        body["from"] = _ist_epoch(start)
-    elif str(interval).lower().endswith("d"):
+        # Compute over earlier bars too: an indicator started at `start` is empty
+        # for its first `length` points, which is most of a short window.
+        first = datetime.fromisoformat(str(start).strip()[:10]) - timedelta(days=500 if daily else 10)
+        body["from"] = _ist_epoch(first.date().isoformat())
+    elif daily:
         # The route's default window is 10 days: too few daily bars for most indicators.
         anchor = datetime.fromisoformat(str(end)[:10]) if end else datetime.now()
         body["from"] = _ist_epoch((anchor - timedelta(days=500)).date().isoformat())
@@ -919,7 +924,12 @@ def compute_indicator(
     if data.get("ok") is False:
         return dict(data)
     points = data.get("points") or []
-    shown = points[-max(1, min(200, int(tail))) :]
+    if floor is not None:
+        # Only the window asked for is returned; a 1m session is 375 points.
+        points = [pt for pt in points if isinstance(pt.get("time"), (int, float)) and pt["time"] >= floor]
+        shown = points[-400:]
+    else:
+        shown = points[-max(1, min(200, int(tail))) :]
     return {
         "indicator": data.get("id"),
         "symbol": body["symbol"],

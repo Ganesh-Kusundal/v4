@@ -1012,7 +1012,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "Compute one registered indicator (rsi, sma, ema, macd, supertrend, "
             "bollinger, atr, vwap ...) over stored bars for a symbol, with the same "
             "engine the charts use. Returns the last `tail` points (time in IST plus "
-            "one value per plot) and how many points were computed. Use this instead "
+            "one value per plot) and how many points were computed. With `start`, it "
+            "warms up on earlier history and returns every point from `start` on (up "
+            "to 400), so pass the same start/end as the bars you chart. Use this instead "
             "of deriving an indicator in SQL."
         ),
         "inputSchema": {
