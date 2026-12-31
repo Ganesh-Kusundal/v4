@@ -42,6 +42,8 @@ describe bars you did not load.
 - Call `list_strategies` before naming a strategy that is not in the results.
 - Carry `source` and `as_of` into your answer when you report data, and say \
 which window you loaded (dates are IST, both ends inclusive).
+- Every timestamp in a tool result is IST wall-clock time with no timezone \
+label (the NSE session is 09:15 to 15:30). Never read one as UTC or convert it.
 
 Choosing a tool
 - Prefer the purpose-built tool: `get_top_movers` for gainers/losers, \

@@ -49,6 +49,10 @@ def run_query(
         cat.close()
 
 
+# The stored type is a plain TIMESTAMP, so the type alone reads as UTC to a client.
+LAKE_TIMESTAMP_TIMEZONE = "Asia/Kolkata (IST wall clock, stored without a timezone)"
+
+
 def run_schema(view: str) -> dict[str, Any]:
     cat, _svc = store.make_query_service()
     try:
@@ -62,6 +66,7 @@ def run_schema(view: str) -> dict[str, Any]:
         "source": "datalake",
         "view": view,
         "columns": [{"name": name, "type": dtype} for name, dtype in columns],
+        "timestamp_timezone": LAKE_TIMESTAMP_TIMEZONE,
     }
 
 

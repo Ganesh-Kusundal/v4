@@ -423,6 +423,7 @@ class LakeSchemaResponse(_LakeEnvelope):
 
     view: str
     columns: list[dict[str, str]]
+    timestamp_timezone: str = ""
 
 
 class LakeSymbolsResponse(_LakeEnvelope):

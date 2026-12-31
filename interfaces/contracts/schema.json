@@ -3815,6 +3815,11 @@
             ],
             "title": "Source"
           },
+          "timestamp_timezone": {
+            "default": "",
+            "title": "Timestamp Timezone",
+            "type": "string"
+          },
           "view": {
             "title": "View",
             "type": "string"
