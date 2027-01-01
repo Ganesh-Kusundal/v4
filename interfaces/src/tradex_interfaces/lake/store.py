@@ -2,18 +2,49 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import glob
 import os
 import re
+import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from tradex_market_data.cache import SingleFlight, TTLCache, cached_call
 from tradex_market_data.paths import datalake_root
+
+_LAKE_POOL_WORKERS = 2
+_lake_pool_lock = threading.Lock()
+_lake_pool: ThreadPoolExecutor | None = None
+
+
+def _get_lake_pool() -> ThreadPoolExecutor:
+    global _lake_pool
+    with _lake_pool_lock:
+        if _lake_pool is None:
+            _lake_pool = ThreadPoolExecutor(
+                max_workers=_LAKE_POOL_WORKERS, thread_name_prefix="lake-query"
+            )
+        return _lake_pool
+
+
+async def run_in_lake_pool[T](fn: Callable[..., T], *args: Any) -> T:
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(_get_lake_pool(), fn, *args)
+
+
+def shutdown_lake_pool() -> None:
+    global _lake_pool
+    with _lake_pool_lock:
+        pool = _lake_pool
+        _lake_pool = None
+    if pool is not None:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 CACHE_TTL_S = 300.0
 CACHE_MAXSIZE = 256
@@ -209,7 +240,7 @@ def latest_lake_date(svc=None) -> tuple[str | None, int]:
     if newest is not None:
         cat, scoped = make_query_service(months=(newest,))
         try:
-            res = scoped.execute(sql, limit=1)
+            res = scoped.execute(sql, limit=1, include_fingerprint=False)
         finally:
             cat.close()
         if res.rows and res.rows[0] and res.rows[0][0] is not None:
@@ -217,7 +248,11 @@ def latest_lake_date(svc=None) -> tuple[str | None, int]:
     if max_date is None and svc is not None:
         # The newest month held no session bar (only phantom post-market ones):
         # fall back to the wide read rather than report an empty lake.
-        res = svc.execute(f"{sql} WHERE year >= {now().year - 1}", limit=1)
+        res = svc.execute(
+            f"{sql} WHERE year >= {now().year - 1}",
+            limit=1,
+            include_fingerprint=False,
+        )
         if res.rows and res.rows[0] and res.rows[0][0] is not None:
             max_date = str(res.rows[0][0])
     return max_date, len(existing_symbols)

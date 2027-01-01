@@ -27,6 +27,8 @@ def run_breadth(dma: int, days: int) -> dict[str, Any]:
         }
 
     cat, svc = store.service_for_files(recent_files)
+    from duck_analytics.query import QueryTimeoutError
+
     try:
         sql = f"""
         WITH daily AS (
@@ -71,7 +73,12 @@ def run_breadth(dma: int, days: int) -> dict[str, Any]:
         ORDER BY dt DESC
         LIMIT {days}
         """
-        cur = svc.execute(sql, limit=store.LAKE_ROW_CAP, require_complete=True)
+        cur = svc.execute(
+            sql,
+            limit=store.LAKE_ROW_CAP,
+            require_complete=True,
+            include_fingerprint=False,
+        )
         cols = cur.columns
         rows = [
             {col: store.json_safe(val) for col, val in zip(cols, row)}
@@ -91,6 +98,8 @@ def run_breadth(dma: int, days: int) -> dict[str, Any]:
             "has_gap": has_gap,
             "rows": rows,
         }
+    except QueryTimeoutError as exc:
+        return {"ok": False, "error": "query_timeout", "detail": str(exc)}
     finally:
         cat.close()
 
@@ -108,7 +117,7 @@ def latest_breadth() -> dict[str, Any] | None:
         rows = store.cached_lake_call(
             ("breadth", str(store.ohlcv_base_path()), dma, days),
             lambda: run_breadth(dma, days),
-        )["rows"]
+        ).get("rows") or []
     except (duckdb.Error, OSError, RuntimeError, ValueError):
         logger.warning("breadth scan failed", exc_info=True)
         return None
@@ -123,8 +132,12 @@ def run_momentum(
     only_above_sma50: bool,
 ) -> dict[str, Any]:
     from duck_analytics.config import months_between
+    from duck_analytics.query import QueryTimeoutError
 
-    max_date_str, universe_count = store.latest_lake_date()
+    try:
+        max_date_str, universe_count = store.latest_lake_date()
+    except QueryTimeoutError as exc:
+        return {"ok": False, "error": "query_timeout", "detail": str(exc)}
     expected_date_str, has_gap = store.gap_metadata(max_date_str)
     if not max_date_str:
         return {
@@ -246,7 +259,7 @@ def run_momentum(
         LIMIT {limit}
         """
 
-        res = svc.execute(sql, limit=limit)
+        res = svc.execute(sql, limit=limit, include_fingerprint=False)
         evaluated_symbols = 0
         stale_symbols_count = 0
         min_symbol_last_date: str | None = None
@@ -275,5 +288,7 @@ def run_momentum(
             "has_gap": any_gap,
             "rows": rows,
         }
+    except QueryTimeoutError as exc:
+        return {"ok": False, "error": "query_timeout", "detail": str(exc)}
     finally:
         cat.close()

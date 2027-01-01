@@ -327,6 +327,9 @@ async def _lifespan(app: FastAPI):  # noqa: ANN201 - Starlette lifespan signatur
         orderflow = getattr(app.state, "orderflow", None)
         if orderflow is not None:
             orderflow.stop()
+        from tradex_interfaces.lake import store
+
+        store.shutdown_lake_pool()
 
 
 def _request_correlation_id(request: Request) -> str:

@@ -133,6 +133,7 @@ _FAILURE_STATUS: dict[str, int] = {
     "sql_required": 422,
     "query_not_allowed": 422,
     "invalid_sql": 422,
+    "query_timeout": 504,
     "query_failed": 500,
     "invalid_rank_by": 422,
     "look_ahead_bias": 422,
@@ -181,7 +182,7 @@ async def lake_date_range(symbol: str) -> Any:
 @router.post("/bars", response_model=LakeQueryResponse)
 async def lake_bars(body: LakeBarsRequest) -> Any:
     """OHLCV bars for up to 50 symbols, rolled up from 1-minute bars to ``timeframe``."""
-    return _lake_response(await asyncio.to_thread(queries.run_bars, body))
+    return _lake_response(await store.run_in_lake_pool(queries.run_bars, body))
 
 
 @router.post(
@@ -195,7 +196,7 @@ async def lake_query(body: LakeQueryRequest) -> Any:
             {"ok": False, "error": "sql_required", "detail": "sql parameter is required"}
         )
     limit = max(1, min(500, int(body.limit or 100)))
-    return _lake_response(await asyncio.to_thread(queries.run_query, sql, limit))
+    return _lake_response(await store.run_in_lake_pool(queries.run_query, sql, limit))
 
 
 @router.post(
@@ -206,7 +207,7 @@ async def lake_breadth(body: LakeBreadthRequest) -> Any:
     dma = max(5, min(200, int(body.dma or 50)))
     days = max(1, min(60, int(body.days or 10)))
     return _lake_response(
-        await asyncio.to_thread(
+        await store.run_in_lake_pool(
             store.cached_lake_call,
             ("breadth", str(store.ohlcv_base_path()), dma, days),
             lambda: screeners.run_breadth(dma, days),
@@ -227,7 +228,7 @@ async def lake_momentum(body: LakeMomentumRequest) -> Any:
     min_price = max(0.0, float(body.min_price or 20))
     only_above_sma50 = bool(body.only_above_sma50)
     return _lake_response(
-        await asyncio.to_thread(
+        await store.run_in_lake_pool(
             screeners.run_momentum, lookback, direction, limit, min_price, only_above_sma50
         )
     )
@@ -245,7 +246,7 @@ async def lake_intraday_screener(
     min_avg_volume = max(1_000, int(body.min_avg_volume or 50_000))
     symbols = sorted({s.upper() for s in body.symbols}) if body.symbols else None
 
-    result = await asyncio.to_thread(
+    result = await store.run_in_lake_pool(
         store.cached_lake_call,
         (
             "intraday_screener",

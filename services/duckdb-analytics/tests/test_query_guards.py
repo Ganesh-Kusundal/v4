@@ -95,6 +95,101 @@ class TestTimeout:
             or "INTERRUPTED" in str(ei.value)
         )
 
+    def test_timeout_raises_query_timeout_error(self, catalog, tmp_path):
+        from duck_analytics import QueryTimeoutError
+        from duck_analytics.config import AnalyticsConfig
+        from duck_analytics.query import QueryService
+
+        cfg = AnalyticsConfig(base_path=tmp_path / "missing", statement_timeout_s=0.2)
+        svc = QueryService(catalog, cfg)
+        with pytest.raises(QueryTimeoutError, match="timed out"):
+            svc.execute(
+                "WITH RECURSIVE t(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM t) "
+                "SELECT sum(x) FROM t"
+            )
+
+    def test_transient_tprotocol_error_retries_once(self, tmp_path):
+        import threading
+
+        import duckdb
+
+        from duck_analytics.config import AnalyticsConfig
+        from duck_analytics.query import QueryService
+
+        class _FakeRelation:
+            description = [("x",)]
+
+            def fetchall(self):
+                return [(42,)]
+
+        class _FakeConn:
+            def __init__(self, errors: list[Exception]) -> None:
+                self._errors = list(errors)
+                self.calls = 0
+
+            def execute(self, sql, args):
+                self.calls += 1
+                if self._errors:
+                    raise self._errors.pop(0)
+                return _FakeRelation()
+
+            def interrupt(self):
+                pass
+
+        class _FakeCat:
+            def __init__(self, conn: _FakeConn) -> None:
+                self.connection = conn
+                self.execution_lock = threading.RLock()
+                self.dataset_fingerprint = "fp-1"
+
+        conn = _FakeConn([duckdb.Error("TProtocolException: Invalid data")])
+        svc = QueryService(_FakeCat(conn), AnalyticsConfig(base_path=tmp_path / "missing"))
+        res = svc.execute("SELECT 1 AS x")
+        assert conn.calls == 2
+        assert res.rows == [(42,)]
+
+        conn2 = _FakeConn([duckdb.Error("don't know what type")])
+        svc2 = QueryService(_FakeCat(conn2), AnalyticsConfig(base_path=tmp_path / "missing"))
+        res2 = svc2.execute("SELECT 1 AS x")
+        assert conn2.calls == 2
+        assert res2.rows == [(42,)]
+
+    def test_include_fingerprint_false_skips_dataset_fingerprint(self, tmp_path):
+        import threading
+
+        from duck_analytics.config import AnalyticsConfig
+        from duck_analytics.query import QueryService
+
+        class _FakeRelation:
+            description = [("x",)]
+
+            def fetchall(self):
+                return [(7,)]
+
+        class _FakeConn:
+            def execute(self, sql, args):
+                return _FakeRelation()
+
+            def interrupt(self):
+                pass
+
+        class _ExplodingFingerprintCat:
+            def __init__(self) -> None:
+                self.connection = _FakeConn()
+                self.execution_lock = threading.RLock()
+                self.fp_calls = 0
+
+            @property
+            def dataset_fingerprint(self) -> str:
+                self.fp_calls += 1
+                raise AssertionError("dataset_fingerprint must not be accessed")
+
+        cat = _ExplodingFingerprintCat()
+        svc = QueryService(cat, AnalyticsConfig(base_path=tmp_path / "missing"))
+        res = svc.execute("SELECT 1 AS x", include_fingerprint=False)
+        assert res.dataset_fingerprint == ""
+        assert cat.fp_calls == 0
+
 
 class TestPointInTimeFlag:
     def test_raw_queries_are_not_verified_safe(self, service):

@@ -171,6 +171,8 @@ def run_intraday_screener(
     cap = "" if symbols else f"LIMIT {limit}"
 
     cat, svc = store.service_for_files(recent_files)
+    from duck_analytics.query import QueryTimeoutError
+
     try:
         sql = f"""
         WITH cutoff AS (
@@ -318,7 +320,12 @@ def run_intraday_screener(
         {cap}
         """
 
-        cur = svc.execute(sql, limit=store.LAKE_ROW_CAP, require_complete=True)
+        cur = svc.execute(
+            sql,
+            limit=store.LAKE_ROW_CAP,
+            require_complete=True,
+            include_fingerprint=False,
+        )
         cols = cur.columns
         raw_rows = cur.rows
 
@@ -361,7 +368,9 @@ def run_intraday_screener(
                     GROUP BY symbol
                     """,
                     [data_max_date],
-                    limit=store.LAKE_ROW_CAP, require_complete=True,
+                    limit=store.LAKE_ROW_CAP,
+                    require_complete=True,
+                    include_fingerprint=False,
                 ).rows
             for sym, hi, lo in hl_rows:
                 if sym and hi is not None and lo is not None:
@@ -398,6 +407,8 @@ def run_intraday_screener(
             "has_gap": has_gap,
             "rows": rows,
         }
+    except QueryTimeoutError as exc:
+        return {"ok": False, "error": "query_timeout", "detail": str(exc)}
     finally:
         cat.close()
 
@@ -507,7 +518,9 @@ def lake_day_coverage(
               AND timestamp::TIME <= CAST(? AS TIME)
             """,
             [day.isoformat(), MARKET_OPEN_STR, f"{scan_time}:00"],
-            limit=store.LAKE_ROW_CAP, require_complete=True,
+            limit=store.LAKE_ROW_CAP,
+            require_complete=True,
+            include_fingerprint=False,
         )
         holding = {str(r[0]) for r in cur.rows} & set(members)
 
@@ -634,6 +647,8 @@ def run_intraday_screener_run(args: dict[str, Any]) -> dict[str, Any]:
     )
 
     cat, svc = store.service_for_files(recent_files)
+    from duck_analytics.query import QueryTimeoutError
+
     try:
         if not (as_of_date and re.fullmatch(r"\d{4}-\d{2}-\d{2}", as_of_date)):
             day_filter = (
@@ -678,7 +693,12 @@ def run_intraday_screener_run(args: dict[str, Any]) -> dict[str, Any]:
         ORDER BY f.day_rank ASC
         LIMIT {max_picks}
         """
-        cur = svc.execute(sql, limit=store.LAKE_ROW_CAP, require_complete=True)
+        cur = svc.execute(
+            sql,
+            limit=store.LAKE_ROW_CAP,
+            require_complete=True,
+            include_fingerprint=False,
+        )
         cols = cur.columns
         raw_rows = cur.rows
         data_max_date = None
@@ -691,7 +711,10 @@ def run_intraday_screener_run(args: dict[str, Any]) -> dict[str, Any]:
             rows.append(rec)
 
         if data_max_date is None:
-            meta = svc.execute("SELECT max(timestamp)::DATE::VARCHAR FROM ohlcv_raw").rows
+            meta = svc.execute(
+                "SELECT max(timestamp)::DATE::VARCHAR FROM ohlcv_raw",
+                include_fingerprint=False,
+            ).rows
             row0 = meta[0] if meta else None
             if row0 and row0[0]:
                 data_max_date = str(row0[0])
@@ -728,5 +751,7 @@ def run_intraday_screener_run(args: dict[str, Any]) -> dict[str, Any]:
             "coverage": coverage,
             "rows": rows,
         }
+    except QueryTimeoutError as exc:
+        return {"ok": False, "error": "query_timeout", "detail": str(exc)}
     finally:
         cat.close()
