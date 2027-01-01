@@ -485,3 +485,173 @@ def test_server_shutdown_stops_the_live_session_first(client, market):
     assert seen == ["waiting_for_scan"]
     assert session.state()["status"] == "stopped"
     client.__enter__()
+
+
+def test_stop_accepts_timeout_s(market):
+    from unittest.mock import MagicMock
+
+    fake_thread = MagicMock()
+    session = market.session
+    session._thread = fake_thread
+    session.stop(timeout_s=0.1)
+    fake_thread.join.assert_called_once_with(timeout=0.1)
+
+
+def _fresh_summarise_for_session(session: TickLabPaperSession) -> dict:
+    from tradex_runtime.ticklab_day import first_entry_time, summarise
+    from tradex_runtime.ticklab_paper import SCAN_TIME
+
+    p = session._params
+    return summarise(
+        session._day,
+        session._candidates,
+        session._symbols,
+        session._bars,
+        [r for batch in session._batches for r in batch.pipeline.recorded_fills],
+        top_k=p["top_k"],
+        scan_time=session._first_scan,
+        entry_start=(
+            session._first_scan
+            if session._rolling
+            else first_entry_time(p["entry_start"], SCAN_TIME)
+        ),
+        capital=p["capital"],
+        slippage_bps=p["slippage_bps"],
+        day_over=session._status == "finished",
+        notes=session._notes,
+    )
+
+
+def test_paper_warmup_caches_history_bars_across_late_minute_retries(market, monkeypatch):
+    from tradex_runtime import ticklab_paper
+
+    day_calls: list[tuple] = []
+    load_calls: list[tuple] = []
+    real_days = ticklab_paper.stored_trading_days
+    real_load = ticklab_paper.load_bars
+
+    def spy_days(*args, **kwargs):
+        day_calls.append(args)
+        return real_days(*args, **kwargs)
+
+    def spy_load(*args, **kwargs):
+        load_calls.append(args)
+        return real_load(*args, **kwargs)
+
+    monkeypatch.setattr(ticklab_paper, "stored_trading_days", spy_days)
+    monkeypatch.setattr(ticklab_paper, "load_bars", spy_load)
+
+    market.now = at("11:00:20")
+    market.store("11:00")
+    # Drop BBB's 11:00 bar so only BBB is late on the first warmup attempt.
+    bbb_path = market.live / f"ohlcv/symbol=BBB/year={DAY.year}/month={DAY.month:02d}/data.parquet"
+    frame = pd.read_parquet(bbb_path)
+    frame[frame.timestamp < at("11:00")].to_parquet(bbb_path, index=False)
+
+    market.session.start(top_k=2)
+    market.session.poll()  # picks AAA, BBB; sets through=11:00
+
+    first_state = market.poll("11:01:05")
+    assert first_state["status"] == "waiting_for_bars"
+    assert len(day_calls) == 1
+    assert len(load_calls) == 1
+    assert load_calls[0][0] == ("AAA", "BBB")
+    assert load_calls[0][1] < DAY
+    assert load_calls[0][2:] == (DAY, None)
+    assert market.session._pending.cached_warmup is not None
+
+    # Now BBB's 11:00 bar arrives on disk.
+    market.store("11:00")
+    second_state = market.poll("11:01:15")
+    assert second_state["status"] == "running"
+    assert len(day_calls) == 1
+    assert len(load_calls) == 2
+    assert load_calls[1] == (("BBB",), DAY, DAY, None)
+
+    for sym in ("AAA", "BBB"):
+        stamps = [b.timestamp for b in market.session._bars[sym]]
+        assert stamps[-1] == at("11:00")
+        assert stamps == sorted(set(stamps))
+
+
+def test_paper_state_reuses_incremental_timeline_without_recomputing(market, monkeypatch):
+    from tradex_runtime import ticklab_day
+
+    timeline_calls: list[int] = []
+    real_timeline = ticklab_day._timeline
+
+    def spy_timeline(fills, minutes, slippage):
+        timeline_calls.append(len(minutes))
+        return real_timeline(fills, minutes, slippage)
+
+    monkeypatch.setattr(ticklab_day, "_timeline", spy_timeline)
+
+    market.go_live("09:45", top_k=1, entry_start="11:00")
+    s1 = market.session.state()
+    calls_after_first = len(timeline_calls)
+    assert calls_after_first == 1
+
+    # Second state() with no new bar or fill must not recompute _timeline.
+    s2 = market.session.state()
+    assert len(timeline_calls) == calls_after_first
+    assert s2["run"] == s1["run"]
+
+    # Playing 09:46..09:47 closes bar 09:46 with no fill -> only appended.
+    market.play("09:46", "09:47")
+    s3 = market.session.state()
+    assert len(timeline_calls) == calls_after_first
+    tl1 = s1["run"]["picks"][0]["timeline"]
+    tl3 = s3["run"]["picks"][0]["timeline"]
+    assert len(tl3) == len(tl1) + 1
+    assert tl3[-1]["time"] == at("09:46")
+    assert tl3[:-1] == tl1
+
+    # Must match summarise() called without precomputed_timelines.
+    expected = _fresh_summarise_for_session(market.session)
+    assert s3["run"] == expected
+
+
+def test_paper_incremental_timeline_matches_summarise_with_fills(market, monkeypatch):
+    from tradex_runtime import ticklab_day
+
+    timeline_calls: list[int] = []
+    real_timeline = ticklab_day._timeline
+
+    def spy_timeline(fills, minutes, slippage):
+        timeline_calls.append(len(minutes))
+        return real_timeline(fills, minutes, slippage)
+
+    monkeypatch.setattr(ticklab_day, "_timeline", spy_timeline)
+
+    market.go_live("09:45", top_k=1, **PROTECTED)
+    saw_fill = False
+    for minute in pd.date_range(at("09:46"), at("12:30"), freq="min"):
+        market.play(f"{minute:%H:%M}", f"{minute:%H:%M}")
+        state = market.session.state()
+        if state["run"]["picks"][0]["fills"]:
+            saw_fill = True
+        monkeypatch.setattr(ticklab_day, "_timeline", real_timeline)
+        expected = _fresh_summarise_for_session(market.session)
+        monkeypatch.setattr(ticklab_day, "_timeline", spy_timeline)
+        assert state["run"] == expected, minute
+
+    assert saw_fill
+    # Repeated state() after fills with no new bar must reuse the cache.
+    calls_before = len(timeline_calls)
+    s_again = market.session.state()
+    assert len(timeline_calls) == calls_before
+    assert s_again["run"] == state["run"]
+
+    # Finishing flips day_over=True; must equal offline run and cache thereafter.
+    market.play("12:31", "15:29")
+    done = market.poll("15:31")
+    assert done["status"] == "finished"
+    assert done["run"] == market.offline(top_k=1, **PROTECTED)
+    calls_after_finish = len(timeline_calls)
+    assert market.session.state()["run"] == done["run"]
+    assert len(timeline_calls) == calls_after_finish
+
+    # Resetting for a new session clears the timeline cache cleanly.
+    market.session._reset({}, None)
+    assert market.session._timeline_cache == {}
+    assert market.session._timeline_fill_counts == {}

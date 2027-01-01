@@ -15,7 +15,7 @@ def run_query(
     months: tuple[tuple[int, int], ...] = (),
 ) -> dict[str, Any]:
     import duckdb
-    from duck_analytics.query import QueryNotAllowedError
+    from duck_analytics.query import QueryNotAllowedError, QueryTimeoutError
 
     try:
         # Unscoped calls pass no arguments, as they always have.
@@ -27,7 +27,7 @@ def run_query(
     except (FileNotFoundError, ValueError) as exc:
         return {"ok": False, "error": "empty_scope", "detail": str(exc)}
     try:
-        res = svc.execute(sql, limit=limit)
+        res = svc.execute(sql, limit=limit, include_fingerprint=False)
         return {
             "ok": True,
             "source": "datalake",
@@ -39,6 +39,8 @@ def run_query(
         }
     except QueryNotAllowedError as exc:
         return {"ok": False, "error": "query_not_allowed", "detail": str(exc)}
+    except QueryTimeoutError as exc:
+        return {"ok": False, "error": "query_timeout", "detail": str(exc)}
     except (duckdb.ProgrammingError, duckdb.DataError) as exc:
         # The caller's SQL is wrong (unknown column, bad cast, syntax): theirs
         # to fix, so not a 500 that reads as "the server broke" and gets retried.

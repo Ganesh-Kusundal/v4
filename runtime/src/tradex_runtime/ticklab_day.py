@@ -278,6 +278,7 @@ def summarise(
     slippage_bps: float,
     day_over: bool = True,
     notes: dict[str, dict[str, Any]] | None = None,
+    precomputed_timelines: dict[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """The result of a day from the *records* a pipeline kept and the *bars* it saw.
 
@@ -315,13 +316,17 @@ def summarise(
             "trades": sum(f["reason"] in ("entry", "reverse") for f in fills),
             "fees": round(sum(f["fee"] for f in fills), 2),
             "pnl": round(sum(_cash_flow(f) for f in fills), 2),
-            "timeline": _timeline(
-                fills,
-                [
-                    b for b in bars[symbol]
-                    if b.timestamp >= datetime.combine(day, time.fromisoformat(scan_time))
-                ],
-                slippage,
+            "timeline": (
+                precomputed_timelines[symbol]
+                if precomputed_timelines is not None and symbol in precomputed_timelines
+                else _timeline(
+                    fills,
+                    [
+                        b for b in bars[symbol]
+                        if b.timestamp >= datetime.combine(day, time.fromisoformat(scan_time))
+                    ],
+                    slippage,
+                )
             ),
         })
     pnl = round(sum(p["pnl"] for p in picks), 2)
@@ -496,22 +501,26 @@ def _close_at_last_bar(
     }]
 
 
+def _timeline_point(
+    own: list[dict[str, Any]], bar: Any, slippage: PercentageSlippageModel
+) -> dict[str, Any]:
+    """Net P&L and position at one minute's close from non-``open`` fills *own*."""
+    done = [f for f in own if f["time"] < bar.timestamp + timedelta(minutes=1)]
+    return {
+        "time": bar.timestamp,
+        "pnl": round(
+            sum(_cash_flow(f) for f in done + _close_at_last_bar(done, bar, slippage)), 2
+        ),
+        "position": sum(f["qty"] if f["side"] == "BUY" else -f["qty"] for f in done),
+    }
+
+
 def _timeline(
     fills: list[dict[str, Any]], minutes: list[Any], slippage: PercentageSlippageModel
 ) -> list[dict[str, Any]]:
     """Net P&L and position at each minute's close, an open position priced as closed there."""
     own = [f for f in fills if f["reason"] != "open"]
-    rows = []
-    for bar in minutes:
-        done = [f for f in own if f["time"] < bar.timestamp + timedelta(minutes=1)]
-        rows.append({
-            "time": bar.timestamp,
-            "pnl": round(
-                sum(_cash_flow(f) for f in done + _close_at_last_bar(done, bar, slippage)), 2
-            ),
-            "position": sum(f["qty"] if f["side"] == "BUY" else -f["qty"] for f in done),
-        })
-    return rows
+    return [_timeline_point(own, bar, slippage) for bar in minutes]
 
 
 def _total_timeline(timelines: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:

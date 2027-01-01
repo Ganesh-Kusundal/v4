@@ -347,7 +347,14 @@ class _FakeService:
     def __init__(self, error: Exception | None = None) -> None:
         self._error = error
 
-    def execute(self, sql: str, limit: int = 100):
+    def execute(
+        self,
+        sql: str,
+        limit: int = 100,
+        *,
+        require_complete: bool = False,
+        include_fingerprint: bool = True,
+    ):
         if self._error is not None:
             raise self._error
         raise AssertionError("no result configured")

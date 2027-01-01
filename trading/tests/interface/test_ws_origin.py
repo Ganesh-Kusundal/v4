@@ -53,3 +53,27 @@ def test_cookie_secure_follows_tls(monkeypatch):
     TestClient(app2)
     # login requires api_key; skip if none
     assert True
+
+
+def test_start_fastapi_server_disables_ws_per_message_deflate(monkeypatch):
+    from unittest.mock import MagicMock, patch
+
+    pytest.importorskip("uvicorn")
+    from tradex_interfaces.fastapi_app import start_fastapi_server
+
+    monkeypatch.delenv("TRADEX_SERVE_BROKER", raising=False)
+    monkeypatch.delenv("TRADEX_SERVE_MODE", raising=False)
+    monkeypatch.delenv("TRADEX_SERVE_HOST", raising=False)
+
+    session = MagicMock()
+    session.state = "READY"
+    session.mode = "paper"
+    session.broker_id = "PAPER"
+
+    with patch("uvicorn.run") as uvicorn_run:
+        start_fastapi_server(session, port=8081)
+        assert uvicorn_run.call_args.kwargs["ws_per_message_deflate"] is False
+
+    with patch("uvicorn.run") as uvicorn_run:
+        start_fastapi_server(session, port=8081, workers=2)
+        assert uvicorn_run.call_args.kwargs["ws_per_message_deflate"] is False

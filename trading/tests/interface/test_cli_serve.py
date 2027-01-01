@@ -140,3 +140,67 @@ def test_workers_forwarded_only_with_split_brain_flag() -> None:
     boot.assert_called_once()
     assert start.call_args.kwargs["workers"] == 3
     assert start.call_args.kwargs["reload"] is True
+
+
+def test_main_serve_orders_paper_data_auto_boots_only_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tradex_interfaces import cli
+
+    session = _paper_session()
+    data_broker = MagicMock()
+    monkeypatch.setenv("TRADEX_RISK_MAX_ORDER_VALUE", "1000000")
+    monkeypatch.setenv("TRADEX_RISK_MAX_POSITION_VALUE", "1000000")
+    monkeypatch.setenv("TRADEX_RISK_MAX_ORDERS_PER_MINUTE", "100")
+    monkeypatch.setenv("TRADEX_RISK_MAX_DAILY_LOSS", "1000000")
+    monkeypatch.setenv("TRADEX_RISK_MAX_DRAWDOWN_PCT", "0.5")
+
+    with patch(
+        "tradex_runtime.startup.boot",
+        return_value=session,
+    ) as boot, patch(
+        "tradex_runtime.live.build_broker_from_env",
+        return_value=data_broker,
+    ), patch(
+        "tradex_interfaces.fastapi_app.start_fastapi_server",
+    ) as start:
+        result = cli.main(["serve", "--orders", "paper", "--data", "auto"])
+
+    assert result == 0
+    boot.assert_called_once()
+    assert boot.call_args.kwargs["data_brokers"] == {
+        "dhan": data_broker,
+        "upstox": data_broker,
+    }
+    start.assert_called_once()
+    assert start.call_args.args[0] is session
+    session.stop.assert_called_once()
+
+
+def test_main_serve_broker_paper_still_preboots(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tradex_interfaces import cli
+
+    session = _paper_session()
+    monkeypatch.setenv("TRADEX_RISK_MAX_ORDER_VALUE", "1000000")
+    monkeypatch.setenv("TRADEX_RISK_MAX_POSITION_VALUE", "1000000")
+    monkeypatch.setenv("TRADEX_RISK_MAX_ORDERS_PER_MINUTE", "100")
+    monkeypatch.setenv("TRADEX_RISK_MAX_DAILY_LOSS", "1000000")
+    monkeypatch.setenv("TRADEX_RISK_MAX_DRAWDOWN_PCT", "0.5")
+
+    with patch(
+        "tradex_runtime.startup.boot",
+        return_value=session,
+    ) as boot, patch(
+        "tradex_interfaces.fastapi_app.start_fastapi_server",
+    ) as start:
+        result = cli.main(["serve", "--broker", "paper"])
+
+    assert result == 0
+    boot.assert_called_once()
+    # Pre-booted session is passed straight into start_fastapi_server and stopped by main()
+    assert boot.call_args.kwargs == {}
+    start.assert_called_once()
+    assert start.call_args.args[0] is session
+    session.stop.assert_called_once()

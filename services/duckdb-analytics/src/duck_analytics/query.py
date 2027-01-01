@@ -28,6 +28,20 @@ from duck_analytics.catalog import DuckDBCatalog
 from duck_analytics.config import AnalyticsConfig
 
 
+class QueryTimeoutError(RuntimeError):
+    """Raised when DuckDB interrupts a statement after exceeding timeout."""
+
+
+def _is_transient_read_error(exc: BaseException) -> bool:
+    """True for torn-parquet read errors caused by concurrent upsert rewrites."""
+    if isinstance(exc, duckdb.IOException):
+        return True
+    if isinstance(exc, duckdb.Error):
+        msg = str(exc)
+        return "TProtocolException" in msg or "don't know what type" in msg
+    return False
+
+
 @dataclass(frozen=True, slots=True)
 class QueryResult:
     """Rows plus execution metadata for callers/MCP."""
@@ -71,6 +85,7 @@ class QueryService:
         *,
         limit: int | None = None,
         require_complete: bool = False,
+        include_fingerprint: bool = True,
     ) -> QueryResult:
         """Run *sql* read-only. Named params use DuckDB ``$name`` syntax.
 
@@ -97,16 +112,29 @@ class QueryService:
                 rel = con.execute(limited_sql, args)
                 rows = rel.fetchall()
                 col_names = [c[0] for c in (rel.description or [])]
-            except duckdb.IOException as e:
-                # Torn parquet file during a concurrent upsert rewrite — retry once.
+            except duckdb.InterruptException as exc:
+                raise QueryTimeoutError(f"query timed out after {timeout_s}s") from exc
+            except duckdb.Error as e:
+                if not _is_transient_read_error(e):
+                    raise
+                # Torn parquet file or drained live delta during compaction — refresh & retry once.
+                if callable(getattr(self._catalog, "refresh_views", None)):
+                    try:
+                        self._catalog.refresh_views()
+                    except (FileNotFoundError, duckdb.Error):
+                        pass
                 try:
                     rel = con.execute(limited_sql, args)
                     rows = rel.fetchall()
                     col_names = [c[0] for c in (rel.description or [])]
-                except duckdb.IOException:
-                    raise RuntimeError(
-                        f"data file unreadable after retry (concurrent rewrite?): {e}"
-                    ) from e
+                except duckdb.InterruptException as exc:
+                    raise QueryTimeoutError(f"query timed out after {timeout_s}s") from exc
+                except duckdb.Error as retry_exc:
+                    if _is_transient_read_error(retry_exc):
+                        raise RuntimeError(
+                            f"data file unreadable after retry (concurrent rewrite?): {e}"
+                        ) from e
+                    raise
             finally:
                 if timer is not None:
                     timer.cancel()
@@ -128,8 +156,10 @@ class QueryService:
             truncated=truncated,
             elapsed_ms=round(elapsed_ms, 2),
             point_in_time_safe=False,
-            dataset_fingerprint=self._catalog.dataset_fingerprint,
+            dataset_fingerprint=(
+                self._catalog.dataset_fingerprint if include_fingerprint else ""
+            ),
         )
 
 
-__all__ = ["QueryService", "QueryResult", "QueryNotAllowedError"]
+__all__ = ["QueryService", "QueryResult", "QueryNotAllowedError", "QueryTimeoutError"]

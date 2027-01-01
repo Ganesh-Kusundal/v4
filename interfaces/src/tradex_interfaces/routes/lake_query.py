@@ -30,7 +30,7 @@ from tradex_interfaces.contracts import (
     LakeSchemaResponse,
     LakeSymbolsResponse,
 )
-from tradex_interfaces.lake import gap_sync, intraday, intraday_backtest, queries, screeners, store
+from tradex_interfaces.lake import gap_sync, intraday, intraday_backtest, store
 
 router = APIRouter(prefix="/api/lake", tags=["lake"])
 logger = logging.getLogger(__name__)
@@ -133,6 +133,7 @@ _FAILURE_STATUS: dict[str, int] = {
     "sql_required": 422,
     "query_not_allowed": 422,
     "invalid_sql": 422,
+    "query_timeout": 504,
     "query_failed": 500,
     "invalid_rank_by": 422,
     "look_ahead_bias": 422,
@@ -158,10 +159,9 @@ def _lake_response(payload: Any) -> Any:
 async def lake_schema(view: str = "ohlcv") -> Any:
     """Columns of a lake view: ``ohlcv`` (session bars) or ``ohlcv_raw`` (everything stored)."""
     return _lake_response(
-        await asyncio.to_thread(
-            store.cached_lake_call,
+        await store.cached_lake_call_in_pool(
             ("schema", str(store.ohlcv_base_path()), view),
-            lambda: queries.run_schema(view),
+            lambda: store.get_lake_port().call("schema", {"view": view}),
         )
     )
 
@@ -169,19 +169,40 @@ async def lake_schema(view: str = "ohlcv") -> Any:
 @router.get("/symbols", response_model=LakeSymbolsResponse)
 async def lake_symbols() -> Any:
     """Every symbol the lake holds."""
-    return _lake_response(await asyncio.to_thread(queries.run_symbols))
+    return _lake_response(
+        await asyncio.to_thread(lambda: store.get_lake_port().call("symbols", {}))
+    )
 
 
 @router.get("/date-range/{symbol}", response_model=LakeDateRangeResponse)
 async def lake_date_range(symbol: str) -> Any:
     """First and last stored bar for one symbol."""
-    return _lake_response(await asyncio.to_thread(queries.run_date_range, symbol.strip().upper()))
+    normalized = symbol.strip().upper()
+    return _lake_response(
+        await asyncio.to_thread(
+            lambda: store.get_lake_port().call("date_range", {"symbol": normalized})
+        )
+    )
 
 
 @router.post("/bars", response_model=LakeQueryResponse)
 async def lake_bars(body: LakeBarsRequest) -> Any:
     """OHLCV bars for up to 50 symbols, rolled up from 1-minute bars to ``timeframe``."""
-    return _lake_response(await asyncio.to_thread(queries.run_bars, body))
+    payload = body.model_dump()
+    return _lake_response(
+        await store.cached_lake_call_in_pool(
+            (
+                "bars",
+                str(store.ohlcv_base_path()),
+                body.timeframe,
+                body.start,
+                body.end,
+                tuple(body.symbols),
+                body.limit,
+            ),
+            lambda: store.get_lake_port().call("bars", payload),
+        )
+    )
 
 
 @router.post(
@@ -195,7 +216,12 @@ async def lake_query(body: LakeQueryRequest) -> Any:
             {"ok": False, "error": "sql_required", "detail": "sql parameter is required"}
         )
     limit = max(1, min(500, int(body.limit or 100)))
-    return _lake_response(await asyncio.to_thread(queries.run_query, sql, limit))
+    return _lake_response(
+        await store.cached_lake_call_in_pool(
+            ("query", str(store.ohlcv_base_path()), sql, limit),
+            lambda: store.get_lake_port().call("query", {"sql": sql, "limit": limit}),
+        )
+    )
 
 
 @router.post(
@@ -206,10 +232,9 @@ async def lake_breadth(body: LakeBreadthRequest) -> Any:
     dma = max(5, min(200, int(body.dma or 50)))
     days = max(1, min(60, int(body.days or 10)))
     return _lake_response(
-        await asyncio.to_thread(
-            store.cached_lake_call,
+        await store.cached_lake_call_in_pool(
             ("breadth", str(store.ohlcv_base_path()), dma, days),
-            lambda: screeners.run_breadth(dma, days),
+            lambda: store.get_lake_port().call("breadth", {"dma": dma, "days": days}),
         )
     )
 
@@ -226,9 +251,25 @@ async def lake_momentum(body: LakeMomentumRequest) -> Any:
     limit = max(1, min(50, int(body.limit or 15)))
     min_price = max(0.0, float(body.min_price or 20))
     only_above_sma50 = bool(body.only_above_sma50)
+    payload = {
+        "lookback": lookback,
+        "direction": direction,
+        "limit": limit,
+        "min_price": min_price,
+        "only_above_sma50": only_above_sma50,
+    }
     return _lake_response(
-        await asyncio.to_thread(
-            screeners.run_momentum, lookback, direction, limit, min_price, only_above_sma50
+        await store.cached_lake_call_in_pool(
+            (
+                "momentum",
+                str(store.ohlcv_base_path()),
+                lookback,
+                direction,
+                limit,
+                min_price,
+                only_above_sma50,
+            ),
+            lambda: store.get_lake_port().call("momentum", payload),
         )
     )
 
@@ -244,9 +285,15 @@ async def lake_intraday_screener(
     min_price = max(5.0, float(body.min_price or 20))
     min_avg_volume = max(1_000, int(body.min_avg_volume or 50_000))
     symbols = sorted({s.upper() for s in body.symbols}) if body.symbols else None
+    payload = {
+        "limit": limit,
+        "min_price": min_price,
+        "min_avg_volume": min_avg_volume,
+        "symbols": symbols,
+        "order_by": body.order_by,
+    }
 
-    result = await asyncio.to_thread(
-        store.cached_lake_call,
+    result = await store.cached_lake_call_in_pool(
         (
             "intraday_screener",
             str(store.ohlcv_base_path()),
@@ -256,13 +303,7 @@ async def lake_intraday_screener(
             tuple(symbols or ()),
             body.order_by,
         ),
-        lambda: intraday.run_intraday_screener(
-            limit,
-            min_price,
-            min_avg_volume,
-            symbols=symbols,
-            order_by=body.order_by,
-        ),
+        lambda: store.get_lake_port().call("intraday_screener", payload),
     )
     # Outside the cache: quotes move while the lake result is held.
     if rows := result.get("rows"):

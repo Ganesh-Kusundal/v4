@@ -12,5 +12,6 @@ tradex_brokers / tradex_domain.
 
 from duck_analytics.catalog import DuckDBCatalog
 from duck_analytics.config import AnalyticsConfig
+from duck_analytics.query import QueryTimeoutError
 
-__all__ = ["AnalyticsConfig", "DuckDBCatalog"]
+__all__ = ["AnalyticsConfig", "DuckDBCatalog", "QueryTimeoutError"]

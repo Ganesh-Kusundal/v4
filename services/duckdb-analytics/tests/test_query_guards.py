@@ -95,6 +95,101 @@ class TestTimeout:
             or "INTERRUPTED" in str(ei.value)
         )
 
+    def test_timeout_raises_query_timeout_error(self, catalog, tmp_path):
+        from duck_analytics import QueryTimeoutError
+        from duck_analytics.config import AnalyticsConfig
+        from duck_analytics.query import QueryService
+
+        cfg = AnalyticsConfig(base_path=tmp_path / "missing", statement_timeout_s=0.2)
+        svc = QueryService(catalog, cfg)
+        with pytest.raises(QueryTimeoutError, match="timed out"):
+            svc.execute(
+                "WITH RECURSIVE t(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM t) "
+                "SELECT sum(x) FROM t"
+            )
+
+    def test_transient_tprotocol_error_retries_once(self, tmp_path):
+        import threading
+
+        import duckdb
+
+        from duck_analytics.config import AnalyticsConfig
+        from duck_analytics.query import QueryService
+
+        class _FakeRelation:
+            description = [("x",)]
+
+            def fetchall(self):
+                return [(42,)]
+
+        class _FakeConn:
+            def __init__(self, errors: list[Exception]) -> None:
+                self._errors = list(errors)
+                self.calls = 0
+
+            def execute(self, sql, args):
+                self.calls += 1
+                if self._errors:
+                    raise self._errors.pop(0)
+                return _FakeRelation()
+
+            def interrupt(self):
+                pass
+
+        class _FakeCat:
+            def __init__(self, conn: _FakeConn) -> None:
+                self.connection = conn
+                self.execution_lock = threading.RLock()
+                self.dataset_fingerprint = "fp-1"
+
+        conn = _FakeConn([duckdb.Error("TProtocolException: Invalid data")])
+        svc = QueryService(_FakeCat(conn), AnalyticsConfig(base_path=tmp_path / "missing"))
+        res = svc.execute("SELECT 1 AS x")
+        assert conn.calls == 2
+        assert res.rows == [(42,)]
+
+        conn2 = _FakeConn([duckdb.Error("don't know what type")])
+        svc2 = QueryService(_FakeCat(conn2), AnalyticsConfig(base_path=tmp_path / "missing"))
+        res2 = svc2.execute("SELECT 1 AS x")
+        assert conn2.calls == 2
+        assert res2.rows == [(42,)]
+
+    def test_include_fingerprint_false_skips_dataset_fingerprint(self, tmp_path):
+        import threading
+
+        from duck_analytics.config import AnalyticsConfig
+        from duck_analytics.query import QueryService
+
+        class _FakeRelation:
+            description = [("x",)]
+
+            def fetchall(self):
+                return [(7,)]
+
+        class _FakeConn:
+            def execute(self, sql, args):
+                return _FakeRelation()
+
+            def interrupt(self):
+                pass
+
+        class _ExplodingFingerprintCat:
+            def __init__(self) -> None:
+                self.connection = _FakeConn()
+                self.execution_lock = threading.RLock()
+                self.fp_calls = 0
+
+            @property
+            def dataset_fingerprint(self) -> str:
+                self.fp_calls += 1
+                raise AssertionError("dataset_fingerprint must not be accessed")
+
+        cat = _ExplodingFingerprintCat()
+        svc = QueryService(cat, AnalyticsConfig(base_path=tmp_path / "missing"))
+        res = svc.execute("SELECT 1 AS x", include_fingerprint=False)
+        assert res.dataset_fingerprint == ""
+        assert cat.fp_calls == 0
+
 
 class TestPointInTimeFlag:
     def test_raw_queries_are_not_verified_safe(self, service):
@@ -574,3 +669,175 @@ class TestResourceCaps:
     def test_oversized_statement_rejected(self, service):
         with pytest.raises(QueryNotAllowedError):
             service.execute("SELECT 1 /* " + "x" * 200_000 + " */")
+
+
+class TestLiveDeltaCatalog:
+    def test_catalog_unions_ohlcv_live_preserving_schema_and_guards(self, lake):
+        import pandas as pd
+
+        from duck_analytics.catalog import DuckDBCatalog
+        from duck_analytics.config import AnalyticsConfig
+        from duck_analytics.query import QueryService
+
+        live_dir = lake.parent / "ohlcv_live" / "date=2026-08-06"
+        live_dir.mkdir(parents=True)
+        pd.DataFrame(
+            [
+                {
+                    "symbol": "TCS",
+                    "exchange": "NSE",
+                    "kind": "equity",
+                    "timeframe": "1m",
+                    "timestamp": pd.Timestamp("2026-08-06 09:20:00"),
+                    "open": 4000.0,
+                    "high": 4010.0,
+                    "low": 3995.0,
+                    "close": 4005.0,
+                    "volume": 123,
+                }
+            ]
+        ).to_parquet(live_dir / "minute=0920.parquet", index=False)
+
+        with DuckDBCatalog(AnalyticsConfig(base_path=lake)) as cat:
+            schema = dict(cat.schema_of("ohlcv_raw"))
+            assert schema["symbol"] == "VARCHAR"
+            assert schema["year"] == "BIGINT"
+            assert schema["month"] == "BIGINT"
+            assert schema["ts"] == "TIMESTAMP"
+            svc = QueryService(cat, AnalyticsConfig(base_path=lake))
+            res = svc.execute(
+                "SELECT symbol, year, month, close FROM ohlcv "
+                "WHERE symbol='TCS' AND year=2026 AND month=8 "
+                "AND ts = TIMESTAMP '2026-08-06 09:20:00'"
+            )
+            assert res.rows == [("TCS", 2026, 8, 4005.0)]
+
+    def test_dataset_fingerprint_ignores_vanished_file(self, lake, monkeypatch):
+        import os
+
+        from duck_analytics.catalog import DuckDBCatalog
+        from duck_analytics.config import AnalyticsConfig
+
+        live_dir = lake.parent / "ohlcv_live" / "date=2026-08-06"
+        live_dir.mkdir(parents=True)
+        vanished = live_dir / "minute=0920.parquet"
+        vanished.write_bytes(b"placeholder")
+
+        real_stat = os.stat
+
+        def flaky_stat(path, *args, **kwargs):
+            if str(path) == str(vanished):
+                raise FileNotFoundError(path)
+            return real_stat(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "stat", flaky_stat)
+        with DuckDBCatalog(AnalyticsConfig(base_path=lake)) as cat:
+            fp = cat.dataset_fingerprint
+            assert fp
+
+    def test_live_only_month_catalog_and_store_newest_month(self, tmp_path, monkeypatch):
+        from datetime import datetime
+
+        import pandas as pd
+        from tradex_interfaces.lake import store
+
+        from duck_analytics.catalog import DuckDBCatalog
+        from duck_analytics.config import AnalyticsConfig
+        from duck_analytics.query import QueryService
+
+        cold_root = tmp_path / "ohlcv"
+        cold_root.mkdir(parents=True)
+        live_dir = tmp_path / "ohlcv_live" / "date=2026-09-01"
+        live_dir.mkdir(parents=True)
+        pd.DataFrame(
+            [
+                {
+                    "symbol": "NEWCO",
+                    "exchange": "NSE",
+                    "kind": "equity",
+                    "timeframe": "1m",
+                    "timestamp": pd.Timestamp("2026-09-01 09:20:00"),
+                    "open": 100.0,
+                    "high": 102.0,
+                    "low": 99.0,
+                    "close": 101.5,
+                    "volume": 500,
+                }
+            ]
+        ).to_parquet(live_dir / "minute=0920.parquet", index=False)
+
+        cfg = AnalyticsConfig(base_path=cold_root, months=((2026, 9),))
+        with DuckDBCatalog(cfg) as cat:
+            schema = dict(cat.schema_of("ohlcv_raw"))
+            assert schema["symbol"] == "VARCHAR"
+            assert schema["year"] == "BIGINT"
+            assert schema["month"] == "BIGINT"
+            assert schema["ts"] == "TIMESTAMP"
+            res = QueryService(cat, cfg).execute(
+                "SELECT symbol, year, month, close FROM ohlcv ORDER BY ts"
+            )
+            assert res.rows == [("NEWCO", 2026, 9, 101.5)]
+
+        monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(tmp_path))
+        monkeypatch.setattr(store, "now", lambda _tz=None: datetime(2026, 9, 1, 9, 25))
+        assert store.newest_month() == (2026, 9)
+        recent_files, _count = store.recent_parquet_files(months_back=1)
+        assert any("minute=0920.parquet" in f for f in recent_files)
+        cat, svc = store.service_for_files(recent_files)
+        try:
+            res = svc.execute("SELECT symbol, year, month, close FROM ohlcv")
+            assert res.rows == [("NEWCO", 2026, 9, 101.5)]
+        finally:
+            cat.close()
+
+    def test_query_service_refreshes_views_before_retry_on_io_exception(self):
+        import threading
+
+        import duckdb
+
+        from duck_analytics.config import AnalyticsConfig
+        from duck_analytics.query import QueryService
+
+        class _FakeRel:
+            description = [("ok",)]
+
+            def fetchall(self):
+                return [(1,)]
+
+        class _FakeCon:
+            def __init__(self):
+                self.calls = 0
+
+            def execute(self, _sql, _args):
+                self.calls += 1
+                if self.calls == 1:
+                    raise duckdb.IOException(
+                        "No files found that match the pattern 'ohlcv_live/date=*/minute=*.parquet'"
+                    )
+                return _FakeRel()
+
+            def interrupt(self):
+                pass
+
+        class _FakeCatalog:
+            def __init__(self):
+                self.connection = _FakeCon()
+                self.execution_lock = threading.RLock()
+                self.dataset_fingerprint = "fp"
+                self.events: list[str] = []
+                orig_execute = self.connection.execute
+
+                def _recording_execute(sql, args):
+                    self.events.append("execute")
+                    return orig_execute(sql, args)
+
+                self.connection.execute = _recording_execute
+
+            def refresh_views(self):
+                self.events.append("refresh_views")
+
+        cat = _FakeCatalog()
+        svc = QueryService(cat, AnalyticsConfig(statement_timeout_s=0))
+        res = svc.execute("SELECT 1 AS ok")
+        assert res.rows == [(1,)]
+        assert cat.events == ["execute", "refresh_views", "execute"]

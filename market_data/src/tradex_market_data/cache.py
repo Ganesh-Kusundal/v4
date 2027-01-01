@@ -115,6 +115,24 @@ class SingleFlight:
                     self._entries.pop(key, None)
 
 
+def start_refresh_if_stale(
+    cache: TTLCache,
+    flights: SingleFlight,
+    key: Hashable,
+    fn: Callable[[], Any],
+    ttl: float,
+    *,
+    keep: Callable[[Any], bool] = lambda _value: True,
+) -> bool:
+    """If ``key`` is stale, kick off one background refresh and return True."""
+    if not cache.begin_refresh(key):
+        return False
+    threading.Thread(
+        target=_refresh, args=(cache, flights, key, fn, ttl, keep), daemon=True
+    ).start()
+    return True
+
+
 def cached_call(
     cache: TTLCache,
     flights: SingleFlight,
@@ -132,10 +150,7 @@ def cached_call(
     """
     value = cache.get(key, time.monotonic())
     if value is not None:
-        if cache.begin_refresh(key):
-            threading.Thread(
-                target=_refresh, args=(cache, flights, key, fn, ttl, keep), daemon=True
-            ).start()
+        start_refresh_if_stale(cache, flights, key, fn, ttl, keep=keep)
         return value
     with flights.lock(key):
         value = cache.get(key, time.monotonic())

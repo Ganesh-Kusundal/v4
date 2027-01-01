@@ -39,7 +39,14 @@ class _FakeService:
         self._error = error
         self.calls: list[tuple[str, int]] = []
 
-    def execute(self, sql: str, limit: int = 100):
+    def execute(
+        self,
+        sql: str,
+        limit: int = 100,
+        *,
+        require_complete: bool = False,
+        include_fingerprint: bool = True,
+    ):
         self.calls.append((sql, limit))
         if self._error is not None:
             raise self._error

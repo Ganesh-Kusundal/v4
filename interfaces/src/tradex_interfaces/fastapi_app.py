@@ -293,7 +293,7 @@ async def _lifespan(app: FastAPI):  # noqa: ANN201 - Starlette lifespan signatur
         yield
     finally:
         if syncer is not None:
-            syncer.stop()
+            syncer.stop(timeout_s=3.0)
         # Compat-router teardown (W3B T10): shut its executors; the broker
         # session itself is stopped by _stop_bound_session below.
         for _name in ("depth_subscription", "quote_book_subscription"):
@@ -321,12 +321,22 @@ async def _lifespan(app: FastAPI):  # noqa: ANN201 - Starlette lifespan signatur
         ticklab_paper = getattr(app.state, "ticklab_paper", None)
         if ticklab_paper is not None:
             try:
-                ticklab_paper.stop()
+                ticklab_paper.stop(timeout_s=3.0)
             except Exception:  # noqa: BLE001 - teardown must not mask shutdown
                 log.error("tick lab paper teardown failed", exc_info=True)
         orderflow = getattr(app.state, "orderflow", None)
         if orderflow is not None:
             orderflow.stop()
+        from tradex_interfaces.lake import store
+        from tradex_interfaces.lake.worker import InProcessLakeAdapter
+
+        store.shutdown_lake_pool()
+        lake_port = store.get_lake_port()
+        try:
+            lake_port.close()
+        except Exception:  # noqa: BLE001 - teardown must not mask shutdown
+            log.error("lake worker teardown failed", exc_info=True)
+        store.set_lake_port(InProcessLakeAdapter())
 
 
 def _request_correlation_id(request: Request) -> str:
@@ -1319,6 +1329,7 @@ def start_fastapi_server(
             workers=workers,
             reload=reload,
             access_log=False,  # tradex.access logs each request, without the query string
+            ws_per_message_deflate=False,
         )
         return
 
@@ -1327,6 +1338,17 @@ def start_fastapi_server(
     os.environ.pop(_SERVE_ENV_BROKER, None)
     os.environ.pop(_SERVE_ENV_MODE, None)
     os.environ.pop(_SERVE_ENV_HOST, None)
+    if os.environ.get("TRADEX_LAKE_IN_PROCESS", "").strip().lower() not in {"1", "true", "yes"}:
+        from tradex_interfaces.lake import store
+        from tradex_interfaces.lake.worker import SubprocessLakeAdapter
+
+        store.set_lake_port(SubprocessLakeAdapter())
     price_paper_from_lake(session)
     app = create_app(session)
-    uvicorn.run(app, host=normalized_host, port=port, access_log=False)
+    uvicorn.run(
+        app,
+        host=normalized_host,
+        port=port,
+        access_log=False,
+        ws_per_message_deflate=False,
+    )

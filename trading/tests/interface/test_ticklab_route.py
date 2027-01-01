@@ -283,3 +283,42 @@ def test_route(lake):
     for scan in ("09:00", "09:34", "12:00"):  # too early for 20 bars, or past the selector
         bad = {"day": DAY.isoformat(), "scan_time": scan}
         assert client.post("/api/ticklab/run", json=bad).status_code == 422
+
+
+def test_summarise_uses_precomputed_timelines(lake, monkeypatch):
+    from tradex_market_data.intraday_selector import stored_trading_days
+    from tradex_runtime import ticklab_day
+    from tradex_runtime.ticklab_day import load_bars, select_picks, summarise, warmup_start
+
+    _seed(lake)
+    days = stored_trading_days(lake)
+    by_symbol, symbols, notes = select_picks(lake, DAY, "09:45", 2, "halftrend")
+    bars = load_bars(symbols, warmup_start(days, DAY), DAY, None)
+
+    sentinel = [{"time": datetime.combine(DAY, time(9, 45)), "pnl": 42.0, "position": 0}]
+    calls: list[int] = []
+    real_timeline = ticklab_day._timeline
+
+    def spy_timeline(fills, minutes, slippage):
+        calls.append(len(minutes))
+        return real_timeline(fills, minutes, slippage)
+
+    monkeypatch.setattr(ticklab_day, "_timeline", spy_timeline)
+
+    result = summarise(
+        DAY,
+        by_symbol,
+        symbols,
+        bars,
+        [],
+        top_k=2,
+        scan_time="09:45",
+        entry_start="09:50",
+        capital=200_000,
+        slippage_bps=5.0,
+        notes=notes,
+        precomputed_timelines={symbols[0]: sentinel},
+    )
+    assert result["picks"][0]["timeline"] == sentinel
+    # Only the uncached second symbol invoked _timeline.
+    assert len(calls) == 1
