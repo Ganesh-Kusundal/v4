@@ -42,6 +42,7 @@ from tradex_market_data.intraday_selector import scan_coverage, stored_trading_d
 from tradex_market_data.paths import datalake_root
 from tradex_reactive.bus import ReactiveBus
 
+from tradex_runtime import ticklab_day
 from tradex_runtime.ticklab_day import (
     MOMENTUM,
     ROLLING_SCANS,
@@ -106,6 +107,8 @@ class _Batch:
     closed: list[Any] = field(default_factory=list)
     #: Quotes that came while the batch waited for its stored bars.
     held: list[Quote] = field(default_factory=list)
+    #: Cached ``(first_day, stored_bars)`` across ``late``-minute retries.
+    cached_warmup: tuple[date, dict[str, list[Any]]] | None = None
 
 
 class TickLabPaperSession:
@@ -174,6 +177,9 @@ class TickLabPaperSession:
         self._pending: _Batch | None = None
         self._batches: list[_Batch] = []
         self._batch_of: dict[str, _Batch] = {}
+        self._timeline_cache: dict[str, list[dict[str, Any]]] = {}
+        self._timeline_fill_counts: dict[str, int] = {}
+        self._timeline_day_over = False
 
     @property
     def _rolling(self) -> bool:
@@ -414,11 +420,27 @@ class TickLabPaperSession:
         batch = self._pending
         assert batch is not None
         now, through, symbols = self._now(), batch.through, batch.symbols
-        first = warmup_start(self._read(stored_trading_days, datalake_root()), self._day)
-        stored_bars = self._read(load_bars, symbols, first, self._day, None)
+        if batch.cached_warmup is None:
+            first = warmup_start(self._read(stored_trading_days, datalake_root()), self._day)
+            stored_bars = self._read(load_bars, symbols, first, self._day, None)
+            batch.cached_warmup = (first, stored_bars)
+        else:
+            first, stored_bars = batch.cached_warmup
+            late = [
+                s
+                for s in symbols
+                if not any(c.timestamp == through for c in stored_bars.get(s, ()))
+            ]
+            if late:
+                tail = self._read(load_bars, tuple(late), self._day, self._day, None)
+                for symbol, candles in tail.items():
+                    by_ts = {c.timestamp: c for c in stored_bars.get(symbol, ())}
+                    for candle in candles:
+                        by_ts[candle.timestamp] = candle
+                    stored_bars[symbol] = [by_ts[ts] for ts in sorted(by_ts)]
         bars = {
-            symbol: [c for c in stored if c.timestamp <= through]
-            for symbol, stored in stored_bars.items()
+            symbol: [c for c in stored_bars.get(symbol, ()) if c.timestamp <= through]
+            for symbol in symbols
         }
         late = [s for s, b in bars.items() if not b or b[-1].timestamp != through]
         if late and now < through + _MINUTE + _HANDOVER_WAIT:
@@ -468,6 +490,7 @@ class TickLabPaperSession:
             self._batch_of |= dict.fromkeys(symbols, batch)
             self._symbols = (self._symbols or ()) + symbols
             self._pending, self._retry_at = None, None
+            batch.cached_warmup = None
             for quote in batch.held:
                 self._on_quote(quote)
             batch.held.clear()
@@ -525,6 +548,32 @@ class TickLabPaperSession:
             seen.append(bar)
             batch.pipeline.push_candle(bar)
             self._raise_failure(batch)
+            self._update_timeline_on_bar(batch, bar)
+
+    def _update_timeline_on_bar(self, batch: _Batch, bar: Any) -> None:
+        symbol = bar.instrument.symbol
+        cached = self._timeline_cache.get(symbol)
+        if cached is None:
+            return
+        own = self._symbol_own_fills(batch, symbol)
+        if len(own) != self._timeline_fill_counts.get(symbol):
+            self._timeline_cache.pop(symbol, None)
+            self._timeline_fill_counts.pop(symbol, None)
+            return
+        scan_dt = self._at(time.fromisoformat(self._first_scan))
+        if bar.timestamp >= scan_dt:
+            slippage = ticklab_day._slippage(self._params["slippage_bps"])
+            cached.append(ticklab_day._timeline_point(own, bar, slippage))
+
+    @staticmethod
+    def _symbol_own_fills(batch: _Batch, symbol: str) -> list[dict[str, Any]]:
+        instrument_id = str(Equity.of("NSE", symbol).instrument_id)
+        return [
+            {k: r[k] for k in ("time", "side", "price", "qty", "fee")}
+            | {"reason": r.get("exit_kind") or r["reason"]}
+            for r in batch.pipeline.recorded_fills
+            if r["instrument"] == instrument_id and not r["rejected"]
+        ]
 
     @staticmethod
     def _raise_failure(batch: _Batch) -> None:
@@ -615,6 +664,39 @@ class TickLabPaperSession:
         if self._symbols is None:
             return None
         p = self._params
+        day_over = self._status == "finished"
+        if day_over != self._timeline_day_over:
+            self._timeline_cache.clear()
+            self._timeline_fill_counts.clear()
+            self._timeline_day_over = day_over
+        scan_dt = self._at(time.fromisoformat(self._first_scan))
+        slippage = ticklab_day._slippage(p["slippage_bps"])
+        precomputed: dict[str, list[dict[str, Any]]] = {}
+        for symbol in self._symbols:
+            own = self._symbol_own_fills(self._batch_of[symbol], symbol)
+            fill_count = len(own)
+            cached = self._timeline_cache.get(symbol)
+            bars = self._bars.get(symbol, ())
+            last_bar_ts = bars[-1].timestamp if bars else None
+            expected_last_ts = (
+                last_bar_ts if (last_bar_ts is not None and last_bar_ts >= scan_dt) else None
+            )
+            cached_last_ts = cached[-1]["time"] if cached else None
+            if (
+                cached is None
+                or fill_count != self._timeline_fill_counts.get(symbol)
+                or cached_last_ts != expected_last_ts
+            ):
+                fills = (
+                    own + ticklab_day._close_at_last_bar(own, bars[-1], slippage, day_over=day_over)
+                    if bars
+                    else list(own)
+                )
+                minutes = [b for b in bars if b.timestamp >= scan_dt]
+                cached = ticklab_day._timeline(fills, minutes, slippage)
+                self._timeline_cache[symbol] = cached
+                self._timeline_fill_counts[symbol] = fill_count
+            precomputed[symbol] = list(cached)
         return summarise(
             self._day,
             self._candidates,
@@ -628,8 +710,9 @@ class TickLabPaperSession:
             ),
             capital=p["capital"],
             slippage_bps=p["slippage_bps"],
-            day_over=self._status == "finished",
+            day_over=day_over,
             notes=self._notes,
+            precomputed_timelines=precomputed,
         )
 
 
