@@ -13,11 +13,13 @@ Provides two entry points that share the single domain ranking kernel
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
+import time as _time
+from typing import TypeVar
 
 import duckdb
 from tradex_domain.market import Candle
@@ -33,6 +35,8 @@ _MARKET_OPEN = time(9, 15, 0)
 _MARKET_CLOSE = time(15, 30, 0)
 # `before_scan` candidates take the day open from a bar in 09:15..09:20, or are dropped.
 _LAST_OPEN_BAR = time(9, 20, 0)
+
+_T = TypeVar("_T")
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,9 +218,60 @@ def _collect_partition_files(
     return sorted(files)
 
 
+def _open_read_connection(threads: int = 4) -> duckdb.DuckDBPyConnection:
+    """Open an in-memory DuckDB connection capped for bounded read queries."""
+    con = duckdb.connect(":memory:")
+    try:
+        con.execute(
+            f"SET enable_progress_bar = false; "
+            f"SET threads = {max(1, int(threads))}; "
+            f"SET autoinstall_known_extensions = false; "
+            f"SET autoload_known_extensions = false;"
+        )
+    except Exception:
+        con.close()
+        raise
+    return con
+
+
+def _is_transient_parquet_error(exc: BaseException) -> bool:
+    """Return True for torn-read Parquet errors caused by concurrent file replacement."""
+    if not isinstance(exc, (duckdb.IOException, duckdb.Error)):
+        return False
+    msg = str(exc)
+    return "TProtocolException" in msg or "don't know what type" in msg
+
+
+def _execute_with_replace_retry(
+    fn: Callable[[], _T],
+    *,
+    attempts: int = 3,
+    delay_s: float = 0.05,
+) -> _T:
+    """Retry transient Parquet torn-read errors with a brief delay between attempts."""
+    max_attempts = max(1, int(attempts))
+    for _ in range(max_attempts - 1):
+        try:
+            return fn()
+        except BaseException as exc:
+            if not _is_transient_parquet_error(exc):
+                raise
+            _time.sleep(delay_s)
+    return fn()
+
+
 def _view_has_kind_column(con: duckdb.DuckDBPyConnection, table_name: str = "ohlcv_raw") -> bool:
     rows = con.execute(f"DESCRIBE SELECT * FROM {table_name}").fetchall()
     return any(str(row[0]).lower() == "kind" for row in rows)
+
+
+def _create_ohlcv_raw_view(con: duckdb.DuckDBPyConnection, file_strs: Sequence[str]) -> bool:
+    escaped = ", ".join("'" + p.replace("'", "''") + "'" for p in file_strs)
+    con.execute(
+        f"CREATE TEMP VIEW ohlcv_raw AS "
+        f"SELECT * FROM read_parquet([{escaped}], union_by_name=true, hive_partitioning=false)"
+    )
+    return _view_has_kind_column(con, "ohlcv_raw")
 
 
 def load_prior_day_stats(
@@ -234,69 +289,64 @@ def load_prior_day_stats(
         return {}
 
     file_strs = [str(f) for f in files]
-    con = duckdb.connect(":memory:")
-    try:
-        con.execute("SET enable_progress_bar = false;")
-        escaped = ", ".join("'" + p.replace("'", "''") + "'" for p in file_strs)
-        con.execute(
-            f"CREATE TEMP VIEW ohlcv_raw AS "
-            f"SELECT * FROM read_parquet([{escaped}], union_by_name=true)"
-        )
-        has_kind = _view_has_kind_column(con, "ohlcv_raw")
-        ctes = build_intraday_feature_ctes(
-            scan_time=spec.scan_time,
-            vol_lookback_days=spec.vol_lookback_days,
-            above_sma_days=spec.above_sma_days,
-            source_table="ohlcv_raw",
-            include_kind_filter=has_kind,
-            before_scan=spec.before_scan_only,
-        )
-        vol_lb = max(3, min(60, int(spec.vol_lookback_days)))
-        sma_len = (
-            max(5, min(200, int(spec.above_sma_days)))
-            if spec.above_sma_days is not None
-            else None
-        )
-        sma_expr = (
-            f"avg(day_close) FILTER (WHERE rn_d <= {sma_len})"
-            if sma_len is not None
-            else "NULL::DOUBLE"
-        )
-        sql = f"""
-        {ctes},
-        hist_days AS (
-            SELECT
-                d.symbol,
-                d.dt,
-                d.day_close,
-                s.vol_scan,
-                row_number() OVER (PARTITION BY d.symbol ORDER BY d.dt DESC) AS rn_d
-            FROM daily_ref d
-            JOIN scan_agg s USING (symbol, dt)
-            WHERE d.dt < ?
-        )
-        SELECT
-            symbol,
-            max(day_close) FILTER (WHERE rn_d = 1) AS prev_close,
-            {sma_expr} AS prev_sma,
-            avg(vol_scan) FILTER (WHERE rn_d <= {vol_lb}) AS avg_scan_vol,
-            count(vol_scan) FILTER (WHERE rn_d <= {vol_lb})::INTEGER AS hist_vol_count
-        FROM hist_days
-        GROUP BY symbol
-        HAVING max(day_close) FILTER (WHERE rn_d = 1) IS NOT NULL
-           AND avg(vol_scan) FILTER (WHERE rn_d <= {vol_lb}) IS NOT NULL
-        """
-        stats: dict[str, PriorDayStats] = {}
-        for sym, prev_close, prev_sma, avg_vol, cnt in con.execute(sql, [day]).fetchall():
-            stats[str(sym)] = PriorDayStats(
-                prev_close=_to_decimal(prev_close),
-                prev_sma=_to_decimal(prev_sma) if prev_sma is not None else None,
-                avg_scan_volume=_to_decimal(avg_vol),
-                hist_vol_count=int(cnt),
+
+    def _query() -> list[tuple[object, ...]]:
+        with _open_read_connection(threads=4) as con:
+            has_kind = _create_ohlcv_raw_view(con, file_strs)
+            ctes = build_intraday_feature_ctes(
+                scan_time=spec.scan_time,
+                vol_lookback_days=spec.vol_lookback_days,
+                above_sma_days=spec.above_sma_days,
+                source_table="ohlcv_raw",
+                include_kind_filter=has_kind,
+                before_scan=spec.before_scan_only,
             )
-        return stats
-    finally:
-        con.close()
+            vol_lb = max(3, min(60, int(spec.vol_lookback_days)))
+            sma_len = (
+                max(5, min(200, int(spec.above_sma_days)))
+                if spec.above_sma_days is not None
+                else None
+            )
+            sma_expr = (
+                f"avg(day_close) FILTER (WHERE rn_d <= {sma_len})"
+                if sma_len is not None
+                else "NULL::DOUBLE"
+            )
+            sql = f"""
+            {ctes},
+            hist_days AS (
+                SELECT
+                    d.symbol,
+                    d.dt,
+                    d.day_close,
+                    s.vol_scan,
+                    row_number() OVER (PARTITION BY d.symbol ORDER BY d.dt DESC) AS rn_d
+                FROM daily_ref d
+                JOIN scan_agg s USING (symbol, dt)
+                WHERE d.dt < ?
+            )
+            SELECT
+                symbol,
+                max(day_close) FILTER (WHERE rn_d = 1) AS prev_close,
+                {sma_expr} AS prev_sma,
+                avg(vol_scan) FILTER (WHERE rn_d <= {vol_lb}) AS avg_scan_vol,
+                count(vol_scan) FILTER (WHERE rn_d <= {vol_lb})::INTEGER AS hist_vol_count
+            FROM hist_days
+            GROUP BY symbol
+            HAVING max(day_close) FILTER (WHERE rn_d = 1) IS NOT NULL
+               AND avg(vol_scan) FILTER (WHERE rn_d <= {vol_lb}) IS NOT NULL
+            """
+            return con.execute(sql, [day]).fetchall()
+
+    stats: dict[str, PriorDayStats] = {}
+    for sym, prev_close, prev_sma, avg_vol, cnt in _execute_with_replace_retry(_query):
+        stats[str(sym)] = PriorDayStats(
+            prev_close=_to_decimal(prev_close),
+            prev_sma=_to_decimal(prev_sma) if prev_sma is not None else None,
+            avg_scan_volume=_to_decimal(avg_vol),
+            hist_vol_count=int(cnt),
+        )
+    return stats
 
 
 def stored_trading_days(lake_root: Path) -> list[date]:
@@ -312,13 +362,16 @@ def stored_trading_days(lake_root: Path) -> list[date]:
     files = [str(f) for s in symbols for f in s.glob("year=*/month=*/*.parquet")]
     if not files:
         return []
-    with duckdb.connect(":memory:") as con:
-        rows = con.execute(
-            "SELECT DISTINCT CAST(timestamp AS DATE) AS day "
-            "FROM read_parquet(?, union_by_name=true) ORDER BY day",
-            [files],
-        ).fetchall()
-    return [row[0] for row in rows]
+
+    def _query() -> list[tuple[object, ...]]:
+        with _open_read_connection(threads=4) as con:
+            return con.execute(
+                "SELECT DISTINCT CAST(timestamp AS DATE) AS day "
+                "FROM read_parquet(?, union_by_name=true, hive_partitioning=false) ORDER BY day",
+                [files],
+            ).fetchall()
+
+    return [row[0] for row in _execute_with_replace_retry(_query)]
 
 
 def scan_coverage(lake_root: Path, day: date, scan_time: str) -> tuple[int, int]:
@@ -331,25 +384,30 @@ def scan_coverage(lake_root: Path, day: date, scan_time: str) -> tuple[int, int]
     if not files:
         return 0, 0
     last_bar = datetime.combine(day, _parse_scan_time(scan_time)) - timedelta(minutes=1)
-    with duckdb.connect(":memory:") as con:
-        row = con.execute(
-            """
-            WITH bars AS (
-                SELECT symbol, timestamp
-                FROM read_parquet(?, union_by_name=true)
-                WHERE lower(kind) IN ('equity', 'eq')
-            ),
-            expected AS (
-                SELECT DISTINCT symbol FROM bars WHERE CAST(timestamp AS DATE) = (
-                    SELECT max(CAST(timestamp AS DATE)) FROM bars WHERE timestamp < ?
+    file_strs = [str(f) for f in files]
+
+    def _query() -> tuple[object, ...] | None:
+        with _open_read_connection(threads=4) as con:
+            return con.execute(
+                """
+                WITH bars AS (
+                    SELECT symbol, timestamp
+                    FROM read_parquet(?, union_by_name=true, hive_partitioning=false)
+                    WHERE lower(kind) IN ('equity', 'eq')
+                ),
+                expected AS (
+                    SELECT DISTINCT symbol FROM bars WHERE CAST(timestamp AS DATE) = (
+                        SELECT max(CAST(timestamp AS DATE)) FROM bars WHERE timestamp < ?
+                    )
                 )
-            )
-            SELECT count(*) FILTER (WHERE symbol IN (
-                SELECT symbol FROM bars WHERE timestamp = ?
-            )), count(*) FROM expected
-            """,
-            [[str(f) for f in files], datetime.combine(day, time.min), last_bar],
-        ).fetchone()
+                SELECT count(*) FILTER (WHERE symbol IN (
+                    SELECT symbol FROM bars WHERE timestamp = ?
+                )), count(*) FROM expected
+                """,
+                [file_strs, datetime.combine(day, time.min), last_bar],
+            ).fetchone()
+
+    row = _execute_with_replace_retry(_query)
     return (int(row[0]), int(row[1])) if row else (0, 0)
 
 
@@ -375,52 +433,47 @@ def load_intraday_candidates(
         return {}
 
     file_strs = [str(f) for f in files]
-    con = duckdb.connect(":memory:")
-    try:
-        con.execute("SET enable_progress_bar = false;")
-        escaped = ", ".join("'" + p.replace("'", "''") + "'" for p in file_strs)
-        con.execute(
-            f"CREATE TEMP VIEW ohlcv_raw AS "
-            f"SELECT * FROM read_parquet([{escaped}], union_by_name=true)"
-        )
-        has_kind = _view_has_kind_column(con, "ohlcv_raw")
 
-        ctes = build_intraday_feature_ctes(
-            scan_time=spec.scan_time,
-            vol_lookback_days=spec.vol_lookback_days,
-            above_sma_days=spec.above_sma_days,
-            source_table="ohlcv_raw",
-            include_kind_filter=has_kind,
-            before_scan=spec.before_scan_only,
-        )
-        history_filter = (
-            "open_px IS NOT NULL"
-            if spec.before_scan_only
-            else "prev_day_close IS NOT NULL AND avg_vol_scan IS NOT NULL"
-        )
-        sql = f"""
-        {ctes}
-        SELECT
-            symbol,
-            dt,
-            open_px,
-            scan_px,
-            hi_scan,
-            lo_scan,
-            prev_day_close,
-            prev_sma,
-            vol_scan::BIGINT AS scan_volume,
-            avg_vol_scan,
-            hist_vol_count::INTEGER AS hist_vol_count,
-            bars_scan::INTEGER AS scan_bars
-        FROM scan_hist
-        WHERE dt >= ? AND dt <= ?
-          AND {history_filter}
-        ORDER BY dt, symbol
-        """
-        rows = con.execute(sql, [start, end]).fetchall()
-    finally:
-        con.close()
+    def _query() -> list[tuple[object, ...]]:
+        with _open_read_connection(threads=4) as con:
+            has_kind = _create_ohlcv_raw_view(con, file_strs)
+
+            ctes = build_intraday_feature_ctes(
+                scan_time=spec.scan_time,
+                vol_lookback_days=spec.vol_lookback_days,
+                above_sma_days=spec.above_sma_days,
+                source_table="ohlcv_raw",
+                include_kind_filter=has_kind,
+                before_scan=spec.before_scan_only,
+            )
+            history_filter = (
+                "open_px IS NOT NULL"
+                if spec.before_scan_only
+                else "prev_day_close IS NOT NULL AND avg_vol_scan IS NOT NULL"
+            )
+            sql = f"""
+            {ctes}
+            SELECT
+                symbol,
+                dt,
+                open_px,
+                scan_px,
+                hi_scan,
+                lo_scan,
+                prev_day_close,
+                prev_sma,
+                vol_scan::BIGINT AS scan_volume,
+                avg_vol_scan,
+                hist_vol_count::INTEGER AS hist_vol_count,
+                bars_scan::INTEGER AS scan_bars
+            FROM scan_hist
+            WHERE dt >= ? AND dt <= ?
+              AND {history_filter}
+            ORDER BY dt, symbol
+            """
+            return con.execute(sql, [start, end]).fetchall()
+
+    rows = _execute_with_replace_retry(_query)
 
     by_day: dict[date, list[IntradayCandidate]] = defaultdict(list)
     for (

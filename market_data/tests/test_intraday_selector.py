@@ -353,3 +353,98 @@ def test_mixed_schema_lake_keeps_legacy_and_equity_and_excludes_index(tmp_path: 
     assert "AAA" in stats
     assert "BBB" in stats
     assert "NIFTY50" not in stats
+
+
+def test_open_read_connection_caps_threads() -> None:
+    from tradex_market_data.intraday_selector import _open_read_connection
+
+    with _open_read_connection() as con:
+        threads, autoinstall, autoload = con.execute(
+            "SELECT current_setting('threads'), "
+            "current_setting('autoinstall_known_extensions'), "
+            "current_setting('autoload_known_extensions')"
+        ).fetchone()
+    assert threads == 4
+    assert autoinstall is False
+    assert autoload is False
+
+
+def test_scan_coverage_retries_transient_parquet_replace_error(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import tradex_market_data.intraday_selector as selector_mod
+    from tradex_market_data.intraday_selector import scan_coverage
+
+    end_day = date(2026, 3, 27)
+    days = _seed_20_day_lake(tmp_path, end_day)
+    target_day = days[-1]
+
+    real_open = selector_mod._open_read_connection
+    calls = 0
+
+    class _FailingOnceConnection:
+        def __init__(self, inner: duckdb.DuckDBPyConnection) -> None:
+            self._inner = inner
+
+        def __enter__(self) -> _FailingOnceConnection:
+            return self
+
+        def __exit__(self, exc_type, exc, tb) -> None:
+            self._inner.close()
+
+        def execute(self, *_args, **_kwargs):
+            raise duckdb.Error("TProtocolException: Invalid data")
+
+        def close(self) -> None:
+            self._inner.close()
+
+    def _flaky_open(threads: int = 4):
+        nonlocal calls
+        calls += 1
+        con = real_open(threads=threads)
+        if calls == 1:
+            return _FailingOnceConnection(con)
+        return con
+
+    monkeypatch.setattr(selector_mod, "_open_read_connection", _flaky_open)
+    ready, expected = scan_coverage(tmp_path, target_day, "09:46")
+    assert (ready, expected) == (3, 3)
+    assert calls == 2
+
+
+def test_execute_with_replace_retry_reraises_after_attempts() -> None:
+    import pytest
+    from tradex_market_data.intraday_selector import _execute_with_replace_retry
+
+    transient_calls = 0
+
+    def _always_torn() -> None:
+        nonlocal transient_calls
+        transient_calls += 1
+        raise duckdb.Error("TProtocolException: Invalid data")
+
+    with pytest.raises(duckdb.Error, match="TProtocolException"):
+        _execute_with_replace_retry(_always_torn, attempts=3, delay_s=0.0)
+    assert transient_calls == 3
+
+    io_calls = 0
+
+    def _always_io_torn() -> None:
+        nonlocal io_calls
+        io_calls += 1
+        raise duckdb.IOException("don't know what type")
+
+    with pytest.raises(duckdb.IOException, match="don't know what type"):
+        _execute_with_replace_retry(_always_io_torn, attempts=2, delay_s=0.0)
+    assert io_calls == 2
+
+    parser_calls = 0
+
+    def _parser_error() -> None:
+        nonlocal parser_calls
+        parser_calls += 1
+        raise duckdb.ParserException("syntax error at or near SELECT")
+
+    with pytest.raises(duckdb.ParserException):
+        _execute_with_replace_retry(_parser_error, attempts=3, delay_s=0.0)
+    assert parser_calls == 1
