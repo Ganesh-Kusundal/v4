@@ -304,6 +304,26 @@ def run_cli(argv: list[str] | None = None, runtime: Any | None = None) -> int:
     return 2
 
 
+def _should_preboot_runtime(args: Any) -> bool:
+    """Whether ``main()`` should pre-boot a default runtime session.
+
+    ``serve`` boots its own session when ``--data`` is supplied or when the
+    resolved order broker is not paper; skipping pre-boot avoids booting and
+    immediately tearing down a second session on the same paper journal.
+    """
+    if args.command != "serve":
+        return True
+    from tradex_domain import BrokerId
+
+    try:
+        broker_name, data_name = _serve_split(args)
+    except ValueError:
+        return False
+    if data_name is not None:
+        return False
+    return BrokerId(broker_name) is BrokerId.PAPER
+
+
 def main(argv: list[str] | None = None) -> int:
     """TradeX v4 CLI entry point (console script ``tradex``).
 
@@ -355,6 +375,9 @@ def main(argv: list[str] | None = None) -> int:
         # `tradex sync` unusable: the AC-10 risk gate refuses to boot without a
         # complete policy, so the command died before reaching its own dispatch.
         return run_cli(argv)
+
+    if not _should_preboot_runtime(args):
+        return run_cli(argv, runtime=None)
 
     from tradex_config.env import RemovedSettingError, from_env
     from tradex_runtime.startup import boot

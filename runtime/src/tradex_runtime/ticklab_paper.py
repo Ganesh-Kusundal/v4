@@ -240,14 +240,14 @@ class TickLabPaperSession:
                 )
                 self._thread.start()
 
-    def stop(self) -> None:
+    def stop(self, timeout_s: float = 10.0) -> None:
         """Stop trading and leave the feed; the last state stays readable. Idempotent."""
         with self._control:
             self._stop.set()
             self._end("stopped", f"Stopped at {self._now():%H:%M}. {_IN_MEMORY}")
             thread = self._thread
             if thread is not None:
-                thread.join(timeout=10)
+                thread.join(timeout=timeout_s)
             self._detach()
 
     def state(self) -> dict[str, Any]:

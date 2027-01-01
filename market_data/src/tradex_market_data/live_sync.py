@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import math
 import threading
+import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
@@ -494,24 +495,40 @@ class LiveMarketSyncer:
             )
             self._thread.start()
 
+    @staticmethod
+    def _join_within(thread: threading.Thread | None, deadline: float) -> bool:
+        """Join *thread* within *deadline*; return True if it is still alive."""
+        if thread is None or not thread.is_alive():
+            return False
+        remaining = max(0.0, deadline - time.monotonic())
+        if remaining > 0.0:
+            thread.join(timeout=remaining)
+        return thread.is_alive()
+
     def stop(self, timeout_s: float = 10.0) -> None:
         self._stop_event.set()
-        thread = self._thread
-        if thread is not None and thread.is_alive():
-            thread.join(timeout=timeout_s)
-        catchup_thread = self._catchup_thread
-        if catchup_thread is not None and catchup_thread.is_alive():
-            catchup_thread.join(timeout=timeout_s)
+        deadline = time.monotonic() + max(0.0, timeout_s)
+        timed_out = self._join_within(self._thread, deadline)
+        timed_out = self._join_within(self._catchup_thread, deadline) or timed_out
         ex = self._flush_executor
         if ex is not None:
             for fut in list(self._flush_futures):
+                remaining = max(0.0, deadline - time.monotonic())
+                if timed_out or remaining <= 0.0:
+                    timed_out = True
+                    break
                 try:
-                    fut.result(timeout=timeout_s)
+                    fut.result(timeout=remaining)
+                except TimeoutError:
+                    timed_out = True
+                    break
                 except Exception:  # noqa: BLE001 — shutdown must finish
                     pass
-            ex.shutdown(wait=True)
+            timed_out = timed_out or time.monotonic() >= deadline
+            ex.shutdown(wait=not timed_out, cancel_futures=timed_out)
             self._flush_executor = None
-        self._kick_flush()
+        if not timed_out and time.monotonic() < deadline:
+            self._kick_flush()
         with self._lock:
             if self._enabled:
                 self._state = "stopped"

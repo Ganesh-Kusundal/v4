@@ -2210,3 +2210,47 @@ def test_close_run_waits_for_the_large_run_spacing(monkeypatch):
     for minute in (45, 46, 56):
         syncer._maybe_retry_catchup(at(minute))
     assert started[3:] == [(at(45), None)]
+
+
+def test_stop_respects_shared_deadline_and_skips_kick_flush_on_expiry(monkeypatch):
+    import threading
+    import time
+
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(),
+        broker_name="upstox",
+        quote_service=MagicMock(),
+        store=MagicMock(),
+        instruments=[Equity.of("NSE", "RELIANCE")],
+    )
+    release = threading.Event()
+    slow_thread = threading.Thread(target=release.wait, daemon=True)
+    slow_catchup = threading.Thread(target=release.wait, daemon=True)
+    slow_thread.start()
+    slow_catchup.start()
+    fake_future = MagicMock()
+    fake_future.result.side_effect = TimeoutError("flush timed out")
+    fake_executor = MagicMock()
+    kick_called = []
+
+    syncer._thread = slow_thread
+    syncer._catchup_thread = slow_catchup
+    syncer._flush_executor = fake_executor
+    syncer._flush_futures = [fake_future]
+    monkeypatch.setattr(syncer, "_kick_flush", lambda: kick_called.append(True))
+
+    try:
+        start = time.monotonic()
+        syncer.stop(timeout_s=0.15)
+        elapsed = time.monotonic() - start
+    finally:
+        release.set()
+        slow_thread.join(timeout=1.0)
+        slow_catchup.join(timeout=1.0)
+
+    # Shared deadline: cumulative wait must be close to timeout_s (well under 2 * timeout_s)
+    assert elapsed < 0.25
+    fake_executor.shutdown.assert_called_once_with(wait=False, cancel_futures=True)
+    assert kick_called == []
+    assert syncer._flush_executor is None
+    assert syncer.status()["state"] == "stopped"

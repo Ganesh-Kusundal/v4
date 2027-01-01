@@ -485,3 +485,13 @@ def test_server_shutdown_stops_the_live_session_first(client, market):
     assert seen == ["waiting_for_scan"]
     assert session.state()["status"] == "stopped"
     client.__enter__()
+
+
+def test_stop_accepts_timeout_s(market):
+    from unittest.mock import MagicMock
+
+    fake_thread = MagicMock()
+    session = market.session
+    session._thread = fake_thread
+    session.stop(timeout_s=0.1)
+    fake_thread.join.assert_called_once_with(timeout=0.1)

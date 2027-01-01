@@ -293,7 +293,7 @@ async def _lifespan(app: FastAPI):  # noqa: ANN201 - Starlette lifespan signatur
         yield
     finally:
         if syncer is not None:
-            syncer.stop()
+            syncer.stop(timeout_s=3.0)
         # Compat-router teardown (W3B T10): shut its executors; the broker
         # session itself is stopped by _stop_bound_session below.
         for _name in ("depth_subscription", "quote_book_subscription"):
@@ -321,7 +321,7 @@ async def _lifespan(app: FastAPI):  # noqa: ANN201 - Starlette lifespan signatur
         ticklab_paper = getattr(app.state, "ticklab_paper", None)
         if ticklab_paper is not None:
             try:
-                ticklab_paper.stop()
+                ticklab_paper.stop(timeout_s=3.0)
             except Exception:  # noqa: BLE001 - teardown must not mask shutdown
                 log.error("tick lab paper teardown failed", exc_info=True)
         orderflow = getattr(app.state, "orderflow", None)
