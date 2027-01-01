@@ -266,3 +266,68 @@ def test_subprocess_adapter_recovers_after_worker_sigkill(tmp_path, monkeypatch)
         assert second["pid"] != first_pid
     finally:
         adapter.close()
+
+
+def test_breadth_cache_hit_does_not_stall_behind_blocked_lake_pool() -> None:
+    both_blocked = threading.Event()
+    release_block = threading.Event()
+    blocked_lock = threading.Lock()
+    blocked_count = 0
+
+    class _BlockingMissPort:
+        def call(
+            self, op: str, payload: dict[str, Any], *, timeout_s: float = 65.0
+        ) -> dict[str, Any]:
+            nonlocal blocked_count
+            if payload.get("dma") in (20, 30):
+                with blocked_lock:
+                    blocked_count += 1
+                    if blocked_count == 2:
+                        both_blocked.set()
+                release_block.wait(timeout=5.0)
+            return {
+                "ok": True,
+                "source": "datalake",
+                "dma": payload["dma"],
+                "universe_count": 100,
+                "data_max_date": "2026-08-12",
+                "latest_breadth_date": "2026-08-12",
+                "expected_last_closed_date": "2026-08-12",
+                "has_gap": False,
+                "rows": [],
+            }
+
+        def close(self) -> None:
+            pass
+
+    store.invalidate_lake_cache()
+    store.set_lake_port(_BlockingMissPort())
+    client = TestClient(create_app(session=None))
+    miss_threads: list[threading.Thread] = []
+    try:
+        # Warm dma=50 cache entry.
+        warm = client.post("/api/lake/breadth", json={"dma": 50, "days": 10})
+        assert warm.status_code == 200, warm.text
+
+        # Occupy both lake-query worker slots with slow misses.
+        for dma in (20, 30):
+            t = threading.Thread(
+                target=lambda d=dma: client.post("/api/lake/breadth", json={"dma": d, "days": 10}),
+                daemon=True,
+            )
+            t.start()
+            miss_threads.append(t)
+        assert both_blocked.wait(timeout=2.0), "expected both lake-query workers to be blocked"
+
+        t0 = time.monotonic()
+        hit = client.post("/api/lake/breadth", json={"dma": 50, "days": 10})
+        elapsed = time.monotonic() - t0
+        assert hit.status_code == 200, hit.text
+        assert hit.json() == warm.json()
+        assert elapsed < 0.5, f"cache hit stalled behind blocked pool ({elapsed:.2f}s)"
+    finally:
+        release_block.set()
+        for t in miss_threads:
+            t.join(timeout=3.0)
+        store.invalidate_lake_cache()
+        store.set_lake_port(InProcessLakeAdapter())

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import threading
 from datetime import datetime
 from glob import iglob
@@ -24,6 +25,16 @@ from pathlib import Path
 import duckdb
 
 from duck_analytics.config import MARKET_CLOSE, MARKET_OPEN, AnalyticsConfig
+
+_LIVE_DATE_RE = re.compile(r"date=(\d{4})-(\d{2})-\d{2}")
+
+
+def _live_delta_months(files: list[str]) -> set[tuple[int, int]]:
+    months: set[tuple[int, int]] = set()
+    for path in files:
+        if m := _LIVE_DATE_RE.search(path):
+            months.add((int(m.group(1)), int(m.group(2))))
+    return months
 
 
 class DuckDBCatalog:
@@ -56,6 +67,20 @@ class DuckDBCatalog:
 
     def _live_delta_files(self) -> list[str]:
         return sorted(iglob(self._live_delta_glob()))
+
+    def _has_matching_live_files(self, live_files: list[str]) -> bool:
+        if not live_files:
+            return False
+        if not self._config.months:
+            return True
+        wanted = {(int(y), int(m)) for y, m in self._config.months}
+        return bool(wanted & _live_delta_months(live_files))
+
+    def refresh_views(self) -> None:
+        """Re-register views under the catalog lock if the connection is open."""
+        with self._lock:
+            if self._con is not None:
+                self._register_views(self._con)
 
     @property
     def dataset_fingerprint(self) -> str:
@@ -101,15 +126,16 @@ class DuckDBCatalog:
                 con.execute("SET autoload_known_extensions=false")
                 self._register_views(con)
                 self._con = con
-            elif bool(self._live_delta_files()) != self._registered_live:
+            elif self._has_matching_live_files(self._live_delta_files()) != self._registered_live:
                 self._register_views(self._con)
             return self._con
 
     def _register_views(self, con: duckdb.DuckDBPyConnection) -> None:
         globs = self._config.globs()
-        if not globs:
+        live_files = self._live_delta_files()
+        has_live = self._has_matching_live_files(live_files)
+        if not globs and not has_live:
             raise FileNotFoundError("no datalake partitions match the requested symbols/months")
-        files = ", ".join("'" + g.replace("'", "''") + "'" for g in globs)
         # Types are pinned: left to detection, the zero-padded ``month=09``
         # directories made ``month`` a VARCHAR, so ``month >= 10`` was a binder
         # error and ``month = 9`` silently matched nothing.
@@ -118,32 +144,45 @@ class DuckDBCatalog:
             f"CAST(timestamp AS TIME) >= TIME '{MARKET_OPEN}' "
             f"AND CAST(timestamp AS TIME) <= TIME '{MARKET_CLOSE}'"
         )
-        live_files = self._live_delta_files()
-        if not live_files:
+        live_glob = self._live_delta_glob().replace("'", "''")
+        live_where_parts: list[str] = []
+        if self._config.symbols:
+            syms = ", ".join(
+                "'" + s.replace("'", "''") + "'" for s in self._config.symbols
+            )
+            live_where_parts.append(f"symbol IN ({syms})")
+        if self._config.months:
+            ym_list = ", ".join(
+                f"({int(y)}, {int(m)})" for y, m in self._config.months
+            )
+            live_where_parts.append(
+                f"(CAST(EXTRACT(YEAR FROM timestamp) AS BIGINT), "
+                f"CAST(EXTRACT(MONTH FROM timestamp) AS BIGINT)) IN ({ym_list})"
+            )
+        live_where = (
+            f" WHERE {' AND '.join(live_where_parts)}" if live_where_parts else ""
+        )
+        if not has_live:
+            files = ", ".join("'" + g.replace("'", "''") + "'" for g in globs)
             con.execute(
                 f"CREATE OR REPLACE VIEW ohlcv_raw AS "
                 f"SELECT *, CAST(timestamp AS TIMESTAMP) AS ts "
                 f"FROM read_parquet([{files}], hive_partitioning=true, hive_types={hive_types})"
             )
-        else:
-            live_glob = self._live_delta_glob().replace("'", "''")
-            live_where_parts: list[str] = []
-            if self._config.symbols:
-                syms = ", ".join(
-                    "'" + s.replace("'", "''") + "'" for s in self._config.symbols
-                )
-                live_where_parts.append(f"symbol IN ({syms})")
-            if self._config.months:
-                ym_list = ", ".join(
-                    f"({int(y)}, {int(m)})" for y, m in self._config.months
-                )
-                live_where_parts.append(
-                    f"(CAST(EXTRACT(YEAR FROM timestamp) AS BIGINT), "
-                    f"CAST(EXTRACT(MONTH FROM timestamp) AS BIGINT)) IN ({ym_list})"
-                )
-            live_where = (
-                f" WHERE {' AND '.join(live_where_parts)}" if live_where_parts else ""
+        elif not globs:
+            con.execute(
+                f"CREATE OR REPLACE VIEW ohlcv_raw AS "
+                f"SELECT *, CAST(timestamp AS TIMESTAMP) AS ts, "
+                f"CAST(EXTRACT(YEAR FROM timestamp) AS BIGINT) AS year, "
+                f"CAST(EXTRACT(MONTH FROM timestamp) AS BIGINT) AS month "
+                f"FROM read_parquet(['{live_glob}'], hive_partitioning=false, union_by_name=true)"
+                f"{live_where} "
+                f"QUALIFY row_number() OVER ("
+                f"PARTITION BY symbol, timeframe, timestamp ORDER BY timestamp DESC"
+                f") = 1"
             )
+        else:
+            files = ", ".join("'" + g.replace("'", "''") + "'" for g in globs)
             con.execute(
                 f"CREATE OR REPLACE VIEW ohlcv_raw AS "
                 f"SELECT * EXCLUDE (_src) FROM ("
@@ -165,7 +204,7 @@ class DuckDBCatalog:
             f"CREATE OR REPLACE VIEW ohlcv AS "
             f"SELECT * FROM ohlcv_raw WHERE {session_where}"
         )
-        self._registered_live = bool(live_files)
+        self._registered_live = has_live
 
     # ------------------------------------------------------------------ meta
 

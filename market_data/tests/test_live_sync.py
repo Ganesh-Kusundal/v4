@@ -2346,8 +2346,8 @@ def test_startup_catchup_and_close_run_compact_deltas(tmp_path, monkeypatch):
 
 
 def test_stop_compacts_deltas_only_when_deadline_remains(tmp_path):
-    from datetime import date
     import threading
+    from datetime import date
 
     from tradex_market_data.live_delta import LiveDeltaStore
     from tradex_market_data.parquet_storage import ParquetStorage

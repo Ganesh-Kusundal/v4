@@ -159,8 +159,7 @@ def _lake_response(payload: Any) -> Any:
 async def lake_schema(view: str = "ohlcv") -> Any:
     """Columns of a lake view: ``ohlcv`` (session bars) or ``ohlcv_raw`` (everything stored)."""
     return _lake_response(
-        await asyncio.to_thread(
-            store.cached_lake_call,
+        await store.cached_lake_call_in_pool(
             ("schema", str(store.ohlcv_base_path()), view),
             lambda: store.get_lake_port().call("schema", {"view": view}),
         )
@@ -191,8 +190,7 @@ async def lake_bars(body: LakeBarsRequest) -> Any:
     """OHLCV bars for up to 50 symbols, rolled up from 1-minute bars to ``timeframe``."""
     payload = body.model_dump()
     return _lake_response(
-        await store.run_in_lake_pool(
-            store.cached_lake_call,
+        await store.cached_lake_call_in_pool(
             (
                 "bars",
                 str(store.ohlcv_base_path()),
@@ -219,8 +217,7 @@ async def lake_query(body: LakeQueryRequest) -> Any:
         )
     limit = max(1, min(500, int(body.limit or 100)))
     return _lake_response(
-        await store.run_in_lake_pool(
-            store.cached_lake_call,
+        await store.cached_lake_call_in_pool(
             ("query", str(store.ohlcv_base_path()), sql, limit),
             lambda: store.get_lake_port().call("query", {"sql": sql, "limit": limit}),
         )
@@ -235,8 +232,7 @@ async def lake_breadth(body: LakeBreadthRequest) -> Any:
     dma = max(5, min(200, int(body.dma or 50)))
     days = max(1, min(60, int(body.days or 10)))
     return _lake_response(
-        await store.run_in_lake_pool(
-            store.cached_lake_call,
+        await store.cached_lake_call_in_pool(
             ("breadth", str(store.ohlcv_base_path()), dma, days),
             lambda: store.get_lake_port().call("breadth", {"dma": dma, "days": days}),
         )
@@ -263,8 +259,7 @@ async def lake_momentum(body: LakeMomentumRequest) -> Any:
         "only_above_sma50": only_above_sma50,
     }
     return _lake_response(
-        await store.run_in_lake_pool(
-            store.cached_lake_call,
+        await store.cached_lake_call_in_pool(
             (
                 "momentum",
                 str(store.ohlcv_base_path()),
@@ -298,8 +293,7 @@ async def lake_intraday_screener(
         "order_by": body.order_by,
     }
 
-    result = await store.run_in_lake_pool(
-        store.cached_lake_call,
+    result = await store.cached_lake_call_in_pool(
         (
             "intraday_screener",
             str(store.ohlcv_base_path()),

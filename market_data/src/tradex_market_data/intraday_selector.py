@@ -12,14 +12,13 @@ Provides two entry points that share the single domain ranking kernel
 
 from __future__ import annotations
 
+import time as _time
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
-import time as _time
-from typing import TypeVar
 
 import duckdb
 from tradex_domain.market import Candle
@@ -37,8 +36,6 @@ _MARKET_OPEN = time(9, 15, 0)
 _MARKET_CLOSE = time(15, 30, 0)
 # `before_scan` candidates take the day open from a bar in 09:15..09:20, or are dropped.
 _LAST_OPEN_BAR = time(9, 20, 0)
-
-_T = TypeVar("_T")
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,19 +240,21 @@ def _open_read_connection(threads: int = 4) -> duckdb.DuckDBPyConnection:
 
 
 def _is_transient_parquet_error(exc: BaseException) -> bool:
-    """Return True for torn-read Parquet errors caused by concurrent file replacement."""
-    if not isinstance(exc, (duckdb.IOException, duckdb.Error)):
-        return False
-    msg = str(exc)
-    return "TProtocolException" in msg or "don't know what type" in msg
+    """Return True for torn-read or unlinked-file Parquet errors during compaction."""
+    if isinstance(exc, duckdb.IOException):
+        return True
+    if isinstance(exc, duckdb.Error):
+        msg = str(exc)
+        return "TProtocolException" in msg or "don't know what type" in msg
+    return False
 
 
-def _execute_with_replace_retry(
-    fn: Callable[[], _T],
+def _execute_with_replace_retry[T](
+    fn: Callable[[], T],
     *,
     attempts: int = 3,
     delay_s: float = 0.05,
-) -> _T:
+) -> T:
     """Retry transient Parquet torn-read errors with a brief delay between attempts."""
     max_attempts = max(1, int(attempts))
     for _ in range(max_attempts - 1):
@@ -297,23 +296,25 @@ def _create_ohlcv_raw_view(
     elif not cold_strs:
         live_escaped = _quote_sql_list(live_strs)
         con.execute(
-            f"CREATE TEMP VIEW ohlcv_raw AS "
-            f"SELECT * FROM read_parquet([{live_escaped}], union_by_name=true, hive_partitioning=false)"
-            f"{symbol_where}"
+            "CREATE TEMP VIEW ohlcv_raw AS "
+            f"SELECT * FROM read_parquet([{live_escaped}], "
+            f"union_by_name=true, hive_partitioning=false){symbol_where}"
         )
     else:
         cold_escaped = _quote_sql_list(cold_strs)
         live_escaped = _quote_sql_list(live_strs)
         con.execute(
-            f"CREATE TEMP VIEW ohlcv_raw AS "
-            f"SELECT * EXCLUDE (_src) FROM ("
-            f"SELECT *, 0 AS _src FROM read_parquet([{cold_escaped}], union_by_name=true, hive_partitioning=false) "
-            f"UNION ALL BY NAME "
-            f"SELECT *, 1 AS _src FROM read_parquet([{live_escaped}], union_by_name=true, hive_partitioning=false)"
+            "CREATE TEMP VIEW ohlcv_raw AS "
+            "SELECT * EXCLUDE (_src) FROM ("
+            f"SELECT *, 0 AS _src FROM read_parquet([{cold_escaped}], "
+            "union_by_name=true, hive_partitioning=false) "
+            "UNION ALL BY NAME "
+            f"SELECT *, 1 AS _src FROM read_parquet([{live_escaped}], "
+            "union_by_name=true, hive_partitioning=false)"
             f"){symbol_where} "
-            f"QUALIFY row_number() OVER ("
-            f"PARTITION BY symbol, timeframe, timestamp ORDER BY _src DESC"
-            f") = 1"
+            "QUALIFY row_number() OVER ("
+            "PARTITION BY symbol, timeframe, timestamp ORDER BY _src DESC"
+            ") = 1"
         )
     return _view_has_kind_column(con, "ohlcv_raw")
 
@@ -330,13 +331,12 @@ def load_prior_day_stats(
         return {}
     lookback = max(spec.vol_lookback_days, spec.above_sma_days or 0)
     prev_day = day - timedelta(days=1)
-    files = _collect_partition_files(lake_root, prev_day, prev_day, lookback, symbols)
-    if not files:
-        return {}
-
-    file_strs = [str(f) for f in files]
 
     def _query() -> list[tuple[object, ...]]:
+        files = _collect_partition_files(lake_root, prev_day, prev_day, lookback, symbols)
+        if not files:
+            return []
+        file_strs = [str(f) for f in files]
         with _open_read_connection(threads=4) as con:
             has_kind = _create_ohlcv_raw_view(con, file_strs, symbols=symbols)
             ctes = build_intraday_feature_ctes(
@@ -426,13 +426,13 @@ def scan_coverage(lake_root: Path, day: date, scan_time: str) -> tuple[int, int]
     Expected: those with bars on the last stored day before *day*. Ready: those
     of them whose bar of the minute before ``scan_time`` is stored too.
     """
-    files = _collect_partition_files(lake_root, day, day, 10, None)
-    if not files:
-        return 0, 0
     last_bar = datetime.combine(day, _parse_scan_time(scan_time)) - timedelta(minutes=1)
-    file_strs = [str(f) for f in files]
 
     def _query() -> tuple[object, ...] | None:
+        files = _collect_partition_files(lake_root, day, day, 10, None)
+        if not files:
+            return None
+        file_strs = [str(f) for f in files]
         with _open_read_connection(threads=4) as con:
             return con.execute(
                 """
@@ -474,13 +474,12 @@ def load_intraday_candidates(
         return {}
 
     lookback_days = max(spec.vol_lookback_days, spec.above_sma_days or 0)
-    files = _collect_partition_files(lake_root, start, end, lookback_days, symbols)
-    if not files:
-        return {}
-
-    file_strs = [str(f) for f in files]
 
     def _query() -> list[tuple[object, ...]]:
+        files = _collect_partition_files(lake_root, start, end, lookback_days, symbols)
+        if not files:
+            return []
+        file_strs = [str(f) for f in files]
         with _open_read_connection(threads=4) as con:
             has_kind = _create_ohlcv_raw_view(con, file_strs, symbols=symbols)
 

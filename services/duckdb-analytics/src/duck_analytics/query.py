@@ -117,7 +117,12 @@ class QueryService:
             except duckdb.Error as e:
                 if not _is_transient_read_error(e):
                     raise
-                # Torn parquet file during a concurrent upsert rewrite — retry once.
+                # Torn parquet file or drained live delta during compaction — refresh & retry once.
+                if callable(getattr(self._catalog, "refresh_views", None)):
+                    try:
+                        self._catalog.refresh_views()
+                    except (FileNotFoundError, duckdb.Error):
+                        pass
                 try:
                     rel = con.execute(limited_sql, args)
                     rows = rel.fetchall()

@@ -462,6 +462,7 @@ def test_compact_day_holds_lake_lock_across_cold_check_and_upsert(
     tmp_path: Path, monkeypatch
 ) -> None:
     from contextlib import contextmanager
+
     import tradex_market_data.live_delta as live_delta_mod
     from tradex_market_data.live_delta import LiveDeltaStore
 
@@ -516,6 +517,7 @@ def test_write_atomic_cleans_tmp_file_on_failure(
     tmp_path: Path, monkeypatch
 ) -> None:
     import os
+
     from tradex_market_data.live_delta import LiveDeltaStore
 
     def fail_fsync(_fd):
@@ -564,7 +566,7 @@ def test_duckdb_catalog_refreshes_view_when_compaction_drains_ohlcv_live(
         )
         assert cat.connection.execute("SELECT count(*) FROM ohlcv_raw").fetchone() == (2,)
 
-        # Compaction drains ohlcv_live to empty -> open catalog must switch back to cold-only without error.
+        # Compaction drains ohlcv_live to empty -> open catalog must switch back to cold-only.
         assert delta.compact_day(store, date(2026, 3, 27)) == 1
         assert delta.delta_files() == []
         rows = cat.connection.execute(

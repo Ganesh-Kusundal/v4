@@ -674,6 +674,7 @@ class TestResourceCaps:
 class TestLiveDeltaCatalog:
     def test_catalog_unions_ohlcv_live_preserving_schema_and_guards(self, lake):
         import pandas as pd
+
         from duck_analytics.catalog import DuckDBCatalog
         from duck_analytics.config import AnalyticsConfig
         from duck_analytics.query import QueryService
@@ -733,3 +734,110 @@ class TestLiveDeltaCatalog:
         with DuckDBCatalog(AnalyticsConfig(base_path=lake)) as cat:
             fp = cat.dataset_fingerprint
             assert fp
+
+    def test_live_only_month_catalog_and_store_newest_month(self, tmp_path, monkeypatch):
+        from datetime import datetime
+
+        import pandas as pd
+        from tradex_interfaces.lake import store
+
+        from duck_analytics.catalog import DuckDBCatalog
+        from duck_analytics.config import AnalyticsConfig
+        from duck_analytics.query import QueryService
+
+        cold_root = tmp_path / "ohlcv"
+        cold_root.mkdir(parents=True)
+        live_dir = tmp_path / "ohlcv_live" / "date=2026-09-01"
+        live_dir.mkdir(parents=True)
+        pd.DataFrame(
+            [
+                {
+                    "symbol": "NEWCO",
+                    "exchange": "NSE",
+                    "kind": "equity",
+                    "timeframe": "1m",
+                    "timestamp": pd.Timestamp("2026-09-01 09:20:00"),
+                    "open": 100.0,
+                    "high": 102.0,
+                    "low": 99.0,
+                    "close": 101.5,
+                    "volume": 500,
+                }
+            ]
+        ).to_parquet(live_dir / "minute=0920.parquet", index=False)
+
+        cfg = AnalyticsConfig(base_path=cold_root, months=((2026, 9),))
+        with DuckDBCatalog(cfg) as cat:
+            schema = dict(cat.schema_of("ohlcv_raw"))
+            assert schema["symbol"] == "VARCHAR"
+            assert schema["year"] == "BIGINT"
+            assert schema["month"] == "BIGINT"
+            assert schema["ts"] == "TIMESTAMP"
+            res = QueryService(cat, cfg).execute(
+                "SELECT symbol, year, month, close FROM ohlcv ORDER BY ts"
+            )
+            assert res.rows == [("NEWCO", 2026, 9, 101.5)]
+
+        monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(tmp_path))
+        monkeypatch.setattr(store, "now", lambda _tz=None: datetime(2026, 9, 1, 9, 25))
+        assert store.newest_month() == (2026, 9)
+        recent_files, _count = store.recent_parquet_files(months_back=1)
+        assert any("minute=0920.parquet" in f for f in recent_files)
+        cat, svc = store.service_for_files(recent_files)
+        try:
+            res = svc.execute("SELECT symbol, year, month, close FROM ohlcv")
+            assert res.rows == [("NEWCO", 2026, 9, 101.5)]
+        finally:
+            cat.close()
+
+    def test_query_service_refreshes_views_before_retry_on_io_exception(self):
+        import threading
+
+        import duckdb
+
+        from duck_analytics.config import AnalyticsConfig
+        from duck_analytics.query import QueryService
+
+        class _FakeRel:
+            description = [("ok",)]
+
+            def fetchall(self):
+                return [(1,)]
+
+        class _FakeCon:
+            def __init__(self):
+                self.calls = 0
+
+            def execute(self, _sql, _args):
+                self.calls += 1
+                if self.calls == 1:
+                    raise duckdb.IOException(
+                        "No files found that match the pattern 'ohlcv_live/date=*/minute=*.parquet'"
+                    )
+                return _FakeRel()
+
+            def interrupt(self):
+                pass
+
+        class _FakeCatalog:
+            def __init__(self):
+                self.connection = _FakeCon()
+                self.execution_lock = threading.RLock()
+                self.dataset_fingerprint = "fp"
+                self.events: list[str] = []
+                orig_execute = self.connection.execute
+
+                def _recording_execute(sql, args):
+                    self.events.append("execute")
+                    return orig_execute(sql, args)
+
+                self.connection.execute = _recording_execute
+
+            def refresh_views(self):
+                self.events.append("refresh_views")
+
+        cat = _FakeCatalog()
+        svc = QueryService(cat, AnalyticsConfig(statement_timeout_s=0))
+        res = svc.execute("SELECT 1 AS ok")
+        assert res.rows == [(1,)]
+        assert cat.events == ["execute", "refresh_views", "execute"]

@@ -461,7 +461,19 @@ def test_scan_coverage_includes_live_delta_bars(tmp_path: Path) -> None:
         _write_symbol_parquet(
             tmp_path,
             sym,
-            [(sym, "equity", "1m", datetime.combine(prev_day, time(15, 0)), 100.0, 101.0, 99.0, 100.0, 500)],
+            [
+                (
+                    sym,
+                    "equity",
+                    "1m",
+                    datetime.combine(prev_day, time(15, 0)),
+                    100.0,
+                    101.0,
+                    99.0,
+                    100.0,
+                    500,
+                )
+            ],
         )
 
     delta = LiveDeltaStore(tmp_path)
@@ -485,3 +497,97 @@ def test_scan_coverage_includes_live_delta_bars(tmp_path: Path) -> None:
     )
 
     assert scan_coverage(tmp_path, target_day, "09:46") == (1, 2)
+
+
+def test_scan_coverage_recollects_files_on_transient_io_retry(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import pandas as pd
+    import tradex_market_data.intraday_selector as selector_mod
+    from tradex_market_data.intraday_selector import scan_coverage
+    from tradex_market_data.live_delta import LiveDeltaStore
+
+    prev_day = date(2026, 3, 26)
+    target_day = date(2026, 3, 27)
+    _write_symbol_parquet(
+        tmp_path,
+        "AAA",
+        [
+            (
+                "AAA",
+                "equity",
+                "1m",
+                datetime.combine(prev_day, time(15, 0)),
+                100.0,
+                101.0,
+                99.0,
+                100.0,
+                500,
+            )
+        ],
+    )
+    delta = LiveDeltaStore(tmp_path)
+    delta.append_minute(
+        pd.DataFrame(
+            [
+                {
+                    "symbol": "AAA",
+                    "exchange": "NSE",
+                    "kind": "equity",
+                    "timeframe": "1m",
+                    "timestamp": datetime.combine(target_day, time(9, 45)),
+                    "open": 100.0,
+                    "high": 101.0,
+                    "low": 99.0,
+                    "close": 100.5,
+                    "volume": 200,
+                }
+            ]
+        )
+    )
+    delta_file = delta.delta_files(target_day, target_day)[0]
+    real_open = selector_mod._open_read_connection
+    seen_file_lists: list[list[str]] = []
+
+    class _UnlinkOnceConnection:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self._inner.close()
+
+        def execute(self, _sql, params):
+            seen_file_lists.append(list(params[0]))
+            delta_file.unlink()
+            raise duckdb.IOException(f"Cannot open file '{delta_file}': No such file or directory")
+
+    class _RecordingConnection:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self._inner.close()
+
+        def execute(self, sql, params):
+            seen_file_lists.append(list(params[0]))
+            return self._inner.execute(sql, params)
+
+    attempt = 0
+
+    def _flaky_open(threads: int = 4):
+        nonlocal attempt
+        attempt += 1
+        con = real_open(threads=threads)
+        return _UnlinkOnceConnection(con) if attempt == 1 else _RecordingConnection(con)
+
+    monkeypatch.setattr(selector_mod, "_open_read_connection", _flaky_open)
+    assert scan_coverage(tmp_path, target_day, "09:46") == (0, 1)
+    assert len(seen_file_lists) == 2
+    assert str(delta_file) in seen_file_lists[0]
+    assert str(delta_file) not in seen_file_lists[1]
