@@ -1081,31 +1081,59 @@ def window_moves(
     )
 
 
+def _four_hour_bars(hourly: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Hourly bars folded into the session's two 4h bars: 09:15-13:15 and 13:15-15:30."""
+    out: list[dict[str, Any]] = []
+    slot = None
+    for bar in hourly:
+        stamp = str(bar["timestamp"])
+        late = stamp[11:16] >= "13:15"
+        if (stamp[:10], late) != slot:
+            slot = (stamp[:10], late)
+            out.append({**bar, "timestamp": f"{stamp[:10]}T{'13:15' if late else '09:15'}:00"})
+            continue
+        last = out[-1]
+        last["high"] = max(last["high"], bar["high"])
+        last["low"] = min(last["low"], bar["low"])
+        last["close"] = bar["close"]
+        last["volume"] += bar["volume"]
+    return out
+
+
 def _study_bars(
     view: str, symbol: str, interval: str, date: str | None, exchange: str
 ) -> tuple[str, str, list[dict[str, Any]], dict[str, float] | None, dict[str, Any] | None]:
     """Bars a chart study is computed on: (symbol, exchange, bars, previous session, refusal).
 
     5m or 15m: one session, with the session before it for its high, low and
-    close. 1D: the 120 daily bars up to ``date``. Lake only.
+    close. 1h, 4h or 1D: the 120 bars up to ``date``. Lake only.
     """
     from tradex_domain.enums import Timeframe
     from tradex_domain.instruments import Equity
 
-    frames = {"5m": Timeframe.M5, "15m": Timeframe.M15, "1D": Timeframe.D1}
+    frames = {
+        "5m": Timeframe.M5,
+        "15m": Timeframe.M15,
+        "1h": Timeframe.H1,
+        "4h": Timeframe.H1,  # built from hourly bars: the lake has no 4h frame
+        "1D": Timeframe.D1,
+    }
     if interval not in frames:
-        raise ValueError(f"invalid interval: {interval!r} (use 5m, 15m or 1D)")
+        raise ValueError(f"invalid interval: {interval!r} (use 5m, 15m, 1h, 4h or 1D)")
     code, venue = validate_symbol(symbol), validate_exchange(exchange)
     try:
         day = datetime.strptime(str(date)[:10], "%Y-%m-%d") if date else None
     except ValueError:
         raise ValueError(f"invalid date: {date!r} (use YYYY-MM-DD)") from None
     end = day + timedelta(days=1) if day else datetime.now()
-    daily = interval == "1D"
-    # Ten days reach the session before a long holiday; 200 hold 120 daily bars.
-    start = end - timedelta(days=200 if daily else 10)
+    # Ten days reach the session before a long holiday; the others hold 120 bars
+    # (7 hourly or 2 four-hour bars a session).
+    span = {"1D": 200, "4h": 100, "1h": 35}.get(interval, 10)
+    start = end - timedelta(days=span)
     bars = bars_to_records(_load_candles(Equity.of(venue, code), frames[interval], start, end))
-    if daily:
+    if interval == "4h":
+        bars = _four_hour_bars(bars)
+    if interval in ("1h", "4h", "1D"):
         return code, venue, bars[-120:], None, None
     days = sorted({str(b["timestamp"])[:10] for b in bars})
     wanted = day.date().isoformat() if day else (days[-1] if days else None)

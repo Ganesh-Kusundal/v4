@@ -1158,9 +1158,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 "symbol": {"type": "string"},
                 "interval": {
                     "type": "string",
-                    "enum": ["5m", "15m", "1D"],
+                    "enum": ["5m", "15m", "1h", "4h", "1D"],
                     "default": "5m",
-                    "description": "5m or 15m: one session. 1D: the last 120 daily bars.",
+                    "description": "5m or 15m: one session. 1h, 4h or 1D: the last 120 bars.",
                 },
                 "date": {
                     "type": "string",
@@ -1189,9 +1189,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 "symbol": {"type": "string"},
                 "interval": {
                     "type": "string",
-                    "enum": ["5m", "15m", "1D"],
+                    "enum": ["5m", "15m", "1h", "4h", "1D"],
                     "default": "5m",
-                    "description": "5m or 15m: one session. 1D: the last 120 daily bars.",
+                    "description": "5m or 15m: one session. 1h, 4h or 1D: the last 120 bars.",
                 },
                 "date": {
                     "type": "string",
@@ -1217,9 +1217,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 "symbol": {"type": "string"},
                 "interval": {
                     "type": "string",
-                    "enum": ["5m", "15m", "1D"],
+                    "enum": ["5m", "15m", "1h", "4h", "1D"],
                     "default": "5m",
-                    "description": "5m or 15m: one session. 1D: the last 120 daily bars.",
+                    "description": "5m or 15m: one session. 1h, 4h or 1D: the last 120 bars.",
                 },
                 "date": {
                     "type": "string",

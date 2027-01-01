@@ -39,3 +39,39 @@ def test_two_tops_near_each_other_are_one_resistance_and_the_dip_is_support() ->
 def test_too_few_bars_is_refused() -> None:
     out = build_price_levels("ABC", _bars([1, 2, 3]))
     assert out["ok"] is False and out["error"] == "not_enough_bars"
+
+
+def test_hourly_bars_fold_into_two_four_hour_bars_a_session() -> None:
+    from tradex_agent.tools import _four_hour_bars
+
+    hours = ["09:15", "10:15", "11:15", "12:15", "13:15", "14:15", "15:15"]
+    hourly = [
+        {
+            "timestamp": f"2025-03-0{d}T{h}:00",
+            "open": 100.0 + i,
+            "high": 101.0 + i,
+            "low": 99.0 + i,
+            "close": 100.5 + i,
+            "volume": 10.0,
+        }
+        for d in (4, 5)
+        for i, h in enumerate(hours)
+    ]
+    out = _four_hour_bars(hourly)
+
+    assert [b["timestamp"][5:16] for b in out] == [
+        "03-04T09:15",
+        "03-04T13:15",
+        "03-05T09:15",
+        "03-05T13:15",
+    ]
+    assert out[0] == {
+        "timestamp": "2025-03-04T09:15:00",
+        "open": 100.0,
+        "high": 104.0,
+        "low": 99.0,
+        "close": 103.5,
+        "volume": 40.0,
+    }
+    assert out[1]["open"] == 104.0 and out[1]["close"] == 106.5 and out[1]["volume"] == 30.0
+    assert hourly[0]["high"] == 101.0  # the hourly bars are not changed
