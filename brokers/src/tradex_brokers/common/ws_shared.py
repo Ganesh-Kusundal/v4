@@ -6,6 +6,7 @@ to avoid code duplication.
 
 from __future__ import annotations
 
+import functools
 import logging
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -29,6 +30,33 @@ WS_PING_INTERVAL = 10.0
 WS_PING_TIMEOUT = 30.0
 
 
+def _guard_ping_teardown(ws: Any) -> Any:
+    """Serialize ``acknowledge_pending_pings`` with ``ws.protocol_mutex``.
+
+    In ``websockets`` 15.0.1, ``Connection.acknowledge_pending_pings()``
+    iterates and clears ``ws.pong_waiters`` without acquiring
+    ``ws.protocol_mutex``, racing with ``ping()`` and ``acknowledge_pings()``
+    during socket teardown.
+    """
+    orig = getattr(ws, "acknowledge_pending_pings", None)
+    mutex = getattr(ws, "protocol_mutex", None)
+    if (
+        callable(orig)
+        and not getattr(orig, "_tradex_protocol_mutex_guarded", False)
+        and hasattr(mutex, "__enter__")
+        and hasattr(mutex, "__exit__")
+    ):
+
+        @functools.wraps(orig)
+        def _guarded_acknowledge_pending_pings(*args: Any, **kwargs: Any) -> Any:
+            with mutex:
+                return orig(*args, **kwargs)
+
+        _guarded_acknowledge_pending_pings._tradex_protocol_mutex_guarded = True  # type: ignore[attr-defined]
+        ws.acknowledge_pending_pings = _guarded_acknowledge_pending_pings
+    return ws
+
+
 def default_ws_factory(url: str) -> Any:
     """Open a real synchronous WebSocket connection (``[live]`` extra).
 
@@ -38,11 +66,13 @@ def default_ws_factory(url: str) -> Any:
     """
     from websockets.sync.client import connect  # noqa: PLC0415 — optional dep
 
-    return connect(
-        url,
-        max_size=2**20,
-        ping_interval=WS_PING_INTERVAL,
-        ping_timeout=WS_PING_TIMEOUT,
+    return _guard_ping_teardown(
+        connect(
+            url,
+            max_size=2**20,
+            ping_interval=WS_PING_INTERVAL,
+            ping_timeout=WS_PING_TIMEOUT,
+        )
     )
 
 

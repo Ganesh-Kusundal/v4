@@ -1319,6 +1319,7 @@ def start_fastapi_server(
             workers=workers,
             reload=reload,
             access_log=False,  # tradex.access logs each request, without the query string
+            ws_per_message_deflate=False,
         )
         return
 
@@ -1329,4 +1330,10 @@ def start_fastapi_server(
     os.environ.pop(_SERVE_ENV_HOST, None)
     price_paper_from_lake(session)
     app = create_app(session)
-    uvicorn.run(app, host=normalized_host, port=port, access_log=False)
+    uvicorn.run(
+        app,
+        host=normalized_host,
+        port=port,
+        access_log=False,
+        ws_per_message_deflate=False,
+    )
