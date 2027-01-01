@@ -456,3 +456,121 @@ def test_live_delta_does_not_import_duckdb() -> None:
                 assert alias.name.split(".")[0] != "duckdb"
         elif isinstance(node, ast.ImportFrom):
             assert not (node.module and node.module.split(".")[0] == "duckdb")
+
+
+def test_compact_day_holds_lake_lock_across_cold_check_and_upsert(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from contextlib import contextmanager
+    import tradex_market_data.live_delta as live_delta_mod
+    from tradex_market_data.live_delta import LiveDeltaStore
+
+    events: list[str] = []
+
+    @contextmanager
+    def recording_lock(root):
+        events.append("lock_enter")
+        try:
+            yield
+        finally:
+            events.append("lock_exit")
+
+    monkeypatch.setattr(live_delta_mod, "lake_lock", recording_lock)
+
+    store = ParquetStorage(tmp_path)
+    real_read_cold = store._read_cold
+    real_upsert = store.upsert
+
+    def spy_read_cold(*args, **kwargs):
+        events.append("read_cold")
+        return real_read_cold(*args, **kwargs)
+
+    def spy_upsert(*args, **kwargs):
+        events.append("upsert")
+        return real_upsert(*args, **kwargs)
+
+    monkeypatch.setattr(store, "_read_cold", spy_read_cold)
+    monkeypatch.setattr(store, "upsert", spy_upsert)
+
+    delta = LiveDeltaStore(tmp_path)
+    delta.append_minute(
+        pd.DataFrame(
+            [
+                _bar(
+                    "RELIANCE",
+                    datetime(2026, 3, 27, 9, 20),
+                    close=101.0,
+                    volume=20,
+                    provisional=True,
+                    source="upstox",
+                )
+            ]
+        )
+    )
+
+    assert delta.compact_day(store, date(2026, 3, 27)) == 1
+    assert events == ["lock_enter", "read_cold", "upsert", "lock_exit"]
+
+
+def test_write_atomic_cleans_tmp_file_on_failure(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import os
+    from tradex_market_data.live_delta import LiveDeltaStore
+
+    def fail_fsync(_fd):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "fsync", fail_fsync)
+
+    delta = LiveDeltaStore(tmp_path)
+    with pytest.raises(OSError, match="disk full"):
+        delta.append_minute(
+            pd.DataFrame(
+                [_bar("RELIANCE", datetime(2026, 3, 27, 9, 20), close=100.0, volume=10)]
+            )
+        )
+
+    day_dir = tmp_path / "ohlcv_live" / "date=2026-03-27"
+    assert list(day_dir.glob(".tmp-*")) == []
+    assert list(day_dir.glob("minute=*.parquet")) == []
+
+
+def test_duckdb_catalog_refreshes_view_when_compaction_drains_ohlcv_live(
+    tmp_path: Path,
+) -> None:
+    from duck_analytics.catalog import DuckDBCatalog
+    from duck_analytics.config import AnalyticsConfig
+    from tradex_market_data.live_delta import LiveDeltaStore
+
+    store = ParquetStorage(tmp_path)
+    store.upsert(
+        pd.DataFrame(
+            [_bar("RELIANCE", datetime(2026, 3, 27, 9, 19), close=100.0, volume=10)]
+        )
+    )
+    delta = LiveDeltaStore(tmp_path)
+    cfg = AnalyticsConfig(base_path=tmp_path / "ohlcv")
+
+    with DuckDBCatalog(cfg) as cat:
+        # Initially cold-only: 1 row.
+        assert cat.connection.execute("SELECT count(*) FROM ohlcv_raw").fetchone() == (1,)
+
+        # First live minute arrives while catalog is open -> switches to cold+live.
+        delta.append_minute(
+            pd.DataFrame(
+                [_bar("RELIANCE", datetime(2026, 3, 27, 9, 20), close=101.0, volume=20)]
+            )
+        )
+        assert cat.connection.execute("SELECT count(*) FROM ohlcv_raw").fetchone() == (2,)
+
+        # Compaction drains ohlcv_live to empty -> open catalog must switch back to cold-only without error.
+        assert delta.compact_day(store, date(2026, 3, 27)) == 1
+        assert delta.delta_files() == []
+        rows = cat.connection.execute(
+            "SELECT ts, close FROM ohlcv_raw ORDER BY ts"
+        ).fetchall()
+        assert rows == [
+            (datetime(2026, 3, 27, 9, 19), 100.0),
+            (datetime(2026, 3, 27, 9, 20), 101.0),
+        ]

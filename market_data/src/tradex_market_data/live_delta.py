@@ -19,6 +19,7 @@ import logging
 import os
 import threading
 from collections.abc import Sequence
+from contextlib import nullcontext
 from datetime import date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -27,6 +28,8 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 from tradex_domain.timezones import IST_ZONE
+
+from tradex_market_data.paths import lake_lock, store_lake_root
 
 if TYPE_CHECKING:  # pragma: no cover — import cycle avoidance only
     from tradex_market_data.parquet_storage import ParquetStorage
@@ -92,13 +95,17 @@ def _write_atomic(table: pa.Table, path: Path) -> None:
     """Write *table* atomically via tmp + fsync + replace + parent dir fsync."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.parent / f".tmp-{path.name}.{os.getpid()}.{threading.get_ident()}"
-    pq.write_table(table, str(tmp), use_dictionary=False)
-    fd = os.open(tmp, os.O_RDWR)
     try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    tmp.replace(path)
+        pq.write_table(table, str(tmp), use_dictionary=False)
+        fd = os.open(tmp, os.O_RDWR)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        tmp.replace(path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     dir_fd = os.open(path.parent, os.O_RDONLY)
     try:
         os.fsync(dir_fd)
@@ -351,9 +358,12 @@ class LiveDeltaStore:
             combined = combined.sort_values(
                 ["symbol", "timeframe", "timestamp"]
             ).reset_index(drop=True)
-            to_upsert = self._drop_shadowed_provisional(combined, storage)
-            if not to_upsert.empty:
-                written = int(storage.upsert(to_upsert))
+            lock_root = store_lake_root(storage)
+            lock_ctx = lake_lock(lock_root) if lock_root is not None else nullcontext()
+            with lock_ctx:
+                to_upsert = self._drop_shadowed_provisional(combined, storage)
+                if not to_upsert.empty:
+                    written = int(storage.upsert(to_upsert))
 
         for path, old_stamp in snapshots:
             lock_key = str(path.resolve(strict=False))

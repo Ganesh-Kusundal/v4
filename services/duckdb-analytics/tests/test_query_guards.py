@@ -710,3 +710,26 @@ class TestLiveDeltaCatalog:
                 "AND ts = TIMESTAMP '2026-08-06 09:20:00'"
             )
             assert res.rows == [("TCS", 2026, 8, 4005.0)]
+
+    def test_dataset_fingerprint_ignores_vanished_file(self, lake, monkeypatch):
+        import os
+
+        from duck_analytics.catalog import DuckDBCatalog
+        from duck_analytics.config import AnalyticsConfig
+
+        live_dir = lake.parent / "ohlcv_live" / "date=2026-08-06"
+        live_dir.mkdir(parents=True)
+        vanished = live_dir / "minute=0920.parquet"
+        vanished.write_bytes(b"placeholder")
+
+        real_stat = os.stat
+
+        def flaky_stat(path, *args, **kwargs):
+            if str(path) == str(vanished):
+                raise FileNotFoundError(path)
+            return real_stat(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "stat", flaky_stat)
+        with DuckDBCatalog(AnalyticsConfig(base_path=lake)) as cat:
+            fp = cat.dataset_fingerprint
+            assert fp

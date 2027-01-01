@@ -39,6 +39,7 @@ class DuckDBCatalog:
     def __init__(self, config: AnalyticsConfig | None = None) -> None:
         self._config = config or AnalyticsConfig()
         self._con: duckdb.DuckDBPyConnection | None = None
+        self._registered_live: bool = False
         self._lock = threading.RLock()
 
     @property
@@ -74,7 +75,10 @@ class DuckDBCatalog:
         # every parent folder and took longer than the query it labelled.
         base = str(self._config.base_path)
         for path in sorted(files):
-            stat = os.stat(path)
+            try:
+                stat = os.stat(path)
+            except FileNotFoundError:
+                continue
             digest.update(
                 f"|{path.removeprefix(base)}|{stat.st_size}|{stat.st_mtime_ns}".encode()
             )
@@ -97,6 +101,8 @@ class DuckDBCatalog:
                 con.execute("SET autoload_known_extensions=false")
                 self._register_views(con)
                 self._con = con
+            elif bool(self._live_delta_files()) != self._registered_live:
+                self._register_views(self._con)
             return self._con
 
     def _register_views(self, con: duckdb.DuckDBPyConnection) -> None:
@@ -159,6 +165,7 @@ class DuckDBCatalog:
             f"CREATE OR REPLACE VIEW ohlcv AS "
             f"SELECT * FROM ohlcv_raw WHERE {session_where}"
         )
+        self._registered_live = bool(live_files)
 
     # ------------------------------------------------------------------ meta
 
