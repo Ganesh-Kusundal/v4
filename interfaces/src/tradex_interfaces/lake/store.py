@@ -13,14 +13,35 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from tradex_market_data.cache import SingleFlight, TTLCache, cached_call
 from tradex_market_data.paths import datalake_root
 
+if TYPE_CHECKING:
+    from tradex_interfaces.lake.worker import LakeComputePort
+
 _LAKE_POOL_WORKERS = 2
 _lake_pool_lock = threading.Lock()
 _lake_pool: ThreadPoolExecutor | None = None
+_lake_port_lock = threading.Lock()
+_lake_port: LakeComputePort | None = None
+
+
+def get_lake_port() -> LakeComputePort:
+    global _lake_port
+    with _lake_port_lock:
+        if _lake_port is None:
+            from tradex_interfaces.lake.worker import InProcessLakeAdapter
+
+            _lake_port = InProcessLakeAdapter()
+        return _lake_port
+
+
+def set_lake_port(port: LakeComputePort) -> None:
+    global _lake_port
+    with _lake_port_lock:
+        _lake_port = port
 
 
 def _get_lake_pool() -> ThreadPoolExecutor:
