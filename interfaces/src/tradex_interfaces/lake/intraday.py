@@ -47,6 +47,7 @@ def build_intraday_screener_ctes(
     pre_ret_min_pct: float | None,
     pre_ret_max_pct: float | None,
     rel_vol_min: float | None,
+    rel_vol_max: float | None = None,
     close_pos_min: float | None,
     min_price: float,
     max_price: float | None,
@@ -72,6 +73,8 @@ def build_intraday_screener_ctes(
         filters.append(f"pre_ret_pct <= {float(pre_ret_max_pct)}")
     if rel_vol_min is not None:
         filters.append(f"rel_vol >= {float(rel_vol_min)}")
+    if rel_vol_max is not None:
+        filters.append(f"rel_vol <= {float(rel_vol_max)}")
     if close_pos_min is not None:
         filters.append(f"close_pos >= {float(close_pos_min)}")
     if above_sma_days:
@@ -633,6 +636,11 @@ def run_intraday_screener_run(args: dict[str, Any]) -> dict[str, Any]:
         rel_vol_min=(
             float(args["rel_vol_min"])
             if args.get("rel_vol_min") is not None
+            else None
+        ),
+        rel_vol_max=(
+            float(args["rel_vol_max"])
+            if args.get("rel_vol_max") is not None
             else None
         ),
         close_pos_min=(

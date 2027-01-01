@@ -79,3 +79,10 @@ def test_the_store_stops_at_its_limit(tmp_path) -> None:
     with pytest.raises(ValueError, match="delete one first"):
         screens.save_screen("one more", {}, path)
     screens.save_screen("s0", {"rel_vol_min": 2}, path)  # replacing is still allowed
+
+
+def test_a_screen_keeps_its_relative_volume_upper_limit() -> None:
+    from tradex_agent.schemas import ScreenTestArgs
+
+    assert ScreenTestArgs(rel_vol_min=2, rel_vol_max=10).rel_vol_max == 10
+    assert "rel_vol_max" in screens.FILTERS

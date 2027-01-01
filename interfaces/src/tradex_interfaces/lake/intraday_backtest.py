@@ -123,6 +123,11 @@ def run_intraday_screener_backtest(args: dict[str, Any]) -> dict[str, Any]:
             if args.get("rel_vol_min") is not None
             else None
         ),
+        rel_vol_max=(
+            float(args["rel_vol_max"])
+            if args.get("rel_vol_max") is not None
+            else None
+        ),
         close_pos_min=(
             float(args["close_pos_min"])
             if args.get("close_pos_min") is not None

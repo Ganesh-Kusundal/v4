@@ -515,6 +515,7 @@ class ScreenTestArgs(_ToolArgs):
     pre_ret_min_pct: float | None = None
     pre_ret_max_pct: float | None = None
     rel_vol_min: float | None = None
+    rel_vol_max: float | None = None
     close_pos_min: float | None = None
     above_sma_days: int | None = None
     min_price: float | None = None
@@ -690,6 +691,10 @@ _SCREEN_PROPS: dict[str, dict[str, Any]] = {
     "rel_vol_min": {
         "type": "number",
         "description": "Volume so far vs its average by scan time, e.g. 2 for 2x.",
+    },
+    "rel_vol_max": {
+        "type": "number",
+        "description": "Upper limit for the same ratio, e.g. 10 for at most 10x.",
     },
     "close_pos_min": {
         "type": "number",

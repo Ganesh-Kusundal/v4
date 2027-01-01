@@ -24,6 +24,7 @@ FILTERS = (
     "pre_ret_min_pct",
     "pre_ret_max_pct",
     "rel_vol_min",
+    "rel_vol_max",
     "close_pos_min",
     "above_sma_days",
     "min_price",

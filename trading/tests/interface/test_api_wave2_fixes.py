@@ -74,6 +74,20 @@ def test_day_rank_ordering_ends_in_symbol(rank_by, direction):
     assert "ORDER BY" in sql and ", symbol ASC) AS day_rank" in sql
 
 
+
+def test_relative_volume_takes_an_upper_limit_too():
+    def sql(**extra):
+        return build_intraday_screener_ctes(
+            scan_time="09:45", vol_lookback_days=5, above_sma_days=None,
+            gap_min_pct=None, gap_max_pct=None, pre_ret_min_pct=None,
+            pre_ret_max_pct=None, rel_vol_min=2, close_pos_min=None,
+            min_price=50, max_price=None, direction="long", rank_by="rel_vol", **extra,
+        )
+
+    assert "rel_vol >= 2.0" in sql(rel_vol_max=10) and "rel_vol <= 10.0" in sql(rel_vol_max=10)
+    assert "rel_vol <=" not in sql()
+
+
 # (2) equity curve ----------------------------------------------------------
 def test_equity_curve_rides_candle_times_without_duplicate_tail(monkeypatch):
     from tradex_domain.enums import Timeframe

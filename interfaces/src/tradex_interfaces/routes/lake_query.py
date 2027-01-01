@@ -82,6 +82,7 @@ class LakeRunIntradayScreenerRequest(BaseModel):
     pre_ret_min_pct: float | None = None
     pre_ret_max_pct: float | None = None
     rel_vol_min: float | None = None
+    rel_vol_max: float | None = None
     close_pos_min: float | None = None
     min_price: float = 50
     max_price: float | None = None
@@ -105,6 +106,7 @@ class LakeBacktestIntradayScreenerRequest(BaseModel):
     pre_ret_min_pct: float | None = None
     pre_ret_max_pct: float | None = None
     rel_vol_min: float | None = None
+    rel_vol_max: float | None = None
     close_pos_min: float | None = None
     min_price: float = 50
     max_price: float | None = None
