@@ -114,6 +114,8 @@ class LakeBacktestIntradayScreenerRequest(BaseModel):
     stop_loss_pct: float | None = None
     target_pct: float | None = None
     slippage_bps: float = 10
+    #: Also return every trade, with its clock times and best and worst point.
+    all_trades: bool = False
 
 
 class LakeGapSyncRequest(BaseModel):

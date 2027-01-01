@@ -209,6 +209,10 @@ def run_intraday_screener_backtest(args: dict[str, Any]) -> dict[str, Any]:
         from tradex_interfaces import backtest_support
 
         enriched_trades: list[dict[str, Any]] = []
+        # Every trade with its clock times and how far price ran while it was held;
+        # returned only when the caller asks (``all_trades``), so the sampled
+        # report keeps its shape.
+        full_trades: list[dict[str, Any]] = []
         all_rets: list[float] = []
         by_day: dict[str, list[float]] = {}
         unprotected = 0
@@ -251,10 +255,15 @@ def run_intraday_screener_backtest(args: dict[str, Any]) -> dict[str, Any]:
                 unprotected += 1
             if len(fills) > 1:
                 exit_px = float(fills[1]["price"])
+                exit_at = fills[1]["time"]
                 stop = fills[1].get("stop")
                 exit_reason = (
                     "TIME"
                     if timed_out
+                    # The engine flattens every position at its square-off time;
+                    # an exit_time after that is never reached.
+                    else "SQUARE_OFF"
+                    if fills[1].get("reason") == "square_off"
                     else "SL"
                     if stop is not None and exit_px <= float(stop)
                     else "TP"
@@ -263,12 +272,18 @@ def run_intraday_screener_backtest(args: dict[str, Any]) -> dict[str, Any]:
                 # The session's bars ended before the exit could fill (a day
                 # recorded only to 15:14): mark out at the last recorded close.
                 exit_px = float(candles[-1].ohlc.close.value)
+                exit_at = candles[-1].timestamp
                 exit_reason = "TIME"
             net_ret = (
                 (exit_px - entry_px) * qty - float(result.total_fees)
             ) / (entry_px * qty)
             all_rets.append(net_ret)
             by_day.setdefault(day, []).append(net_ret)
+            held = [
+                c for c in candles if fills[0]["time"] <= c.timestamp <= exit_at
+            ] or candles[-1:]
+            best = max(float(c.ohlc.high.value) for c in held)
+            worst = min(float(c.ohlc.low.value) for c in held)
             enriched_trades.append(
                 {
                     "date": day,
@@ -283,7 +298,19 @@ def run_intraday_screener_backtest(args: dict[str, Any]) -> dict[str, Any]:
                     "rel_vol": float(pick.get("rel_vol") or 0.0),
                 }
             )
+            full_trades.append(
+                {
+                    **enriched_trades[-1],
+                    "entry_at": fills[0]["time"].strftime("%H:%M"),
+                    "exit_at": exit_at.strftime("%H:%M"),
+                    # Gross, against the entry fill: the furthest price ran for
+                    # and against the trade while it was open.
+                    "best_pct": round((best / entry_px - 1.0) * 100.0, 2),
+                    "worst_pct": round((worst / entry_px - 1.0) * 100.0, 2),
+                }
+            )
         enriched_trades.sort(key=lambda t: (t["date"], t["symbol"]))
+        full_trades.sort(key=lambda t: (t["date"], t["symbol"]))
 
         initial_capital = 100_000.0
         equity = initial_capital
@@ -345,6 +372,7 @@ def run_intraday_screener_backtest(args: dict[str, Any]) -> dict[str, Any]:
         )
 
         return {
+            **({"trades": full_trades} if args.get("all_trades") else {}),
             "ok": True,
             "source": "datalake",
             "universe_count": universe_count,

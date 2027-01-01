@@ -71,6 +71,10 @@ ALLOWED_TOOL_NAMES: tuple[str, ...] = (
     "search_instruments",
     "stock_tear_sheet",
     "window_moves",
+    "screen_test",
+    "screen_save",
+    "screen_list",
+    "screen_delete",
     "price_levels",
     "order_blocks",
     "volume_profile",
@@ -501,6 +505,42 @@ class StockTearSheetArgs(_ToolArgs):
     exchange: str = "NSE"
 
 
+class ScreenTestArgs(_ToolArgs):
+    name: str | None = None
+    lookback_days: int = 30
+    scan_time: str | None = None
+    direction: str | None = None
+    gap_min_pct: float | None = None
+    gap_max_pct: float | None = None
+    pre_ret_min_pct: float | None = None
+    pre_ret_max_pct: float | None = None
+    rel_vol_min: float | None = None
+    close_pos_min: float | None = None
+    above_sma_days: int | None = None
+    min_price: float | None = None
+    max_price: float | None = None
+    rank_by: str | None = None
+    vol_lookback_days: int | None = None
+    entry_time: str | None = None
+    exit_time: str | None = None
+    stop_loss_pct: float | None = None
+    target_pct: float | None = None
+    top_k_per_day: int | None = None
+
+
+class ScreenSaveArgs(ScreenTestArgs):
+    name: str  # type: ignore[assignment]
+    lookback_days: int | None = None  # type: ignore[assignment]
+
+
+class ScreenListArgs(_ToolArgs):
+    pass
+
+
+class ScreenDeleteArgs(_ToolArgs):
+    name: str
+
+
 class WindowMovesArgs(_ToolArgs):
     symbols: list[str]
     start_time: str
@@ -605,6 +645,10 @@ TOOL_ARG_MODELS: dict[str, type[_ToolArgs]] = {
     "stock_tear_sheet": StockTearSheetArgs,
     "intraday_edge": IntradayEdgeArgs,
     "window_moves": WindowMovesArgs,
+    "screen_test": ScreenTestArgs,
+    "screen_save": ScreenSaveArgs,
+    "screen_list": ScreenListArgs,
+    "screen_delete": ScreenDeleteArgs,
     "price_levels": PriceLevelsArgs,
     "order_blocks": PriceLevelsArgs,
     "volume_profile": PriceLevelsArgs,
@@ -629,6 +673,43 @@ def parse_tool_args(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
 
 
 # Tool specs are the public MCP advertisement. Keep in sync with allowlist.
+#: A screen's filters and trade rules, shared by screen_test and screen_save.
+_SCREEN_PROPS: dict[str, dict[str, Any]] = {
+    "scan_time": {
+        "type": "string",
+        "description": "HH:MM IST the screen looks at the session, default 09:45.",
+    },
+    "direction": {"type": "string", "enum": ["long"], "default": "long"},
+    "gap_min_pct": {"type": "number", "description": "Open vs previous close, %, at least."},
+    "gap_max_pct": {"type": "number"},
+    "pre_ret_min_pct": {
+        "type": "number",
+        "description": "Move from the open to scan time, %, at least.",
+    },
+    "pre_ret_max_pct": {"type": "number"},
+    "rel_vol_min": {
+        "type": "number",
+        "description": "Volume so far vs its average by scan time, e.g. 2 for 2x.",
+    },
+    "close_pos_min": {
+        "type": "number",
+        "description": "0-1: where price sits in the range so far (1 = at the high).",
+    },
+    "above_sma_days": {
+        "type": "integer",
+        "description": "Previous close above its N-day average.",
+    },
+    "min_price": {"type": "number", "default": 50},
+    "max_price": {"type": "number"},
+    "rank_by": {"type": "string", "enum": ["rel_vol", "gap_pct", "pre_ret"], "default": "rel_vol"},
+    "vol_lookback_days": {"type": "integer", "default": 14},
+    "entry_time": {"type": "string", "description": "HH:MM, after scan_time. Default 09:50."},
+    "exit_time": {"type": "string", "description": "HH:MM. Default and latest 15:10."},
+    "stop_loss_pct": {"type": "number", "description": "Optional stop, % below entry."},
+    "target_pct": {"type": "number", "description": "Optional target, % above entry."},
+    "top_k_per_day": {"type": "integer", "default": 5, "description": "Picks taken each day."},
+}
+
 TOOL_SPECS: list[dict[str, Any]] = [
     {
         "name": "backtest",
@@ -1229,6 +1310,66 @@ TOOL_SPECS: list[dict[str, Any]] = [
             },
             "required": ["symbol"],
             "additionalProperties": False,
+        },
+    },
+    {
+        "name": "screen_test",
+        "description": (
+            "Build and test an intraday stock screen in ONE call: the stocks it picks in the "
+            "latest session, and how its picks did over the last sessions when bought at "
+            "entry_time and sold at exit_time (or the stop or target): win rate, average "
+            "move, profit factor, equity curve, every trade with the best and worst point it "
+            "reached. Use it whenever the user describes, adjusts or reruns a screen or "
+            "screener ('gap up over 1% with 2x volume by 09:45', 'make it 3x', 'add a 1% "
+            "stop'). To adjust, call it again with every filter of the screen so far plus the "
+            "change. name runs a saved screen; filters given with it override the saved ones. "
+            "Long only. The page draws the whole result; do not list the trades."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "A saved screen to run."},
+                "lookback_days": {
+                    "type": "integer",
+                    "default": 30,
+                    "description": "Sessions tested, 5-180.",
+                },
+                **_SCREEN_PROPS,
+            },
+            "required": [],
+        },
+    },
+    {
+        "name": "screen_save",
+        "description": (
+            "Save a screen under a name so it can be run again later with screen_test(name). "
+            "Pass every filter and trade rule of the screen exactly as last tested. Saving "
+            "under an existing name replaces it."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "1-40 characters: letters, digits, space, - or _.",
+                },
+                **_SCREEN_PROPS,
+            },
+            "required": ["name"],
+        },
+    },
+    {
+        "name": "screen_list",
+        "description": "The saved screens with their filters.",
+        "inputSchema": {"type": "object", "properties": {}, "required": []},
+    },
+    {
+        "name": "screen_delete",
+        "description": "Delete one saved screen by name. Only when the user asks.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+            "required": ["name"],
         },
     },
     {

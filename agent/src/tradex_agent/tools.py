@@ -801,6 +801,74 @@ def backtest_intraday_screener(**params: Any) -> dict[str, Any]:
     return dict(_lake().run_intraday_screener_backtest(dict(params)))
 
 
+def screen_test(
+    *, name: str | None = None, lookback_days: int = 30, **params: Any
+) -> dict[str, Any]:
+    """MCP tool: today's picks for a screen and how its picks did over past sessions.
+
+    ``name`` loads a saved screen; any filter given with it overrides the saved one.
+    """
+    from tradex_agent import screens
+
+    saved: dict[str, Any] = {}
+    key = None
+    if name:
+        key = screens.clean_name(name)
+        entry = screens.load_screens().get(key)
+        if entry is None:
+            return {
+                "view": "screen_test",
+                "ok": False,
+                "error": "unknown_screen",
+                "detail": f"no saved screen named {key!r}",
+                "saved": sorted(screens.load_screens()),
+            }
+        saved = dict(entry["params"])
+    # The engine flattens at 15:10, so that is the latest exit a test can make.
+    merged = {"entry_time": "09:50", "exit_time": "15:10", "top_k_per_day": 5, **saved}
+    merged.update({k: v for k, v in params.items() if v is not None})
+    merged["lookback_days"] = int(lookback_days)
+    lake = _lake()
+    run = lake.run_intraday_screener_run(
+        {
+            **{k: merged[k] for k in screens.FILTERS if k in merged},
+            "max_picks": merged["top_k_per_day"],
+        }
+    )
+    backtest = lake.run_intraday_screener_backtest({**merged, "all_trades": True})
+    return screens.build_screen_test(merged, dict(run), dict(backtest), name=key)
+
+
+def screen_save(*, name: str, **params: Any) -> dict[str, Any]:
+    """MCP tool: save a screen's filters and trade rules under a name."""
+    from tradex_agent import screens
+
+    entry = screens.save_screen(name, params)
+    return {"view": "screens", "ok": True, "saved": screens.clean_name(name), **entry}
+
+
+def screen_list() -> dict[str, Any]:
+    """MCP tool: the saved screens."""
+    from tradex_agent import screens
+
+    return {
+        "view": "screens",
+        "ok": True,
+        "screens": [
+            {"name": key, "saved_at": entry.get("saved_at"), **entry.get("params", {})}
+            for key, entry in sorted(screens.load_screens().items())
+        ],
+    }
+
+
+def screen_delete(*, name: str) -> dict[str, Any]:
+    """MCP tool: delete one saved screen."""
+    from tradex_agent import screens
+
+    gone = screens.delete_screen(name)
+    return {"view": "screens", "ok": gone, "deleted": screens.clean_name(name) if gone else None}
+
+
 _API_TIMEOUT_S = 120.0
 
 

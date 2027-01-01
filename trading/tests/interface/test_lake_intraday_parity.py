@@ -702,6 +702,21 @@ class TestLakeBacktestIntradayScreenerParity:
             "universe_count": 0,
         }
 
+    def test_all_trades_carry_their_times_and_how_far_price_ran(self) -> None:
+        """``all_trades`` adds every trade; without it the report keeps its shape."""
+        assert "trades" not in post("/api/lake/intraday-screener/backtest", SL_TP_PAYLOAD)
+        body = post(
+            "/api/lake/intraday-screener/backtest", {**SL_TP_PAYLOAD, "all_trades": True}
+        )
+        trades = body["trades"]
+        assert len(trades) == body["metrics"]["trade_count"] > 0
+        for trade in trades:
+            assert trade["entry_at"] <= trade["exit_at"]  # a stop can fill in the entry minute
+            assert trade["worst_pct"] <= trade["best_pct"]
+            moved = (trade["exit_px"] / trade["entry_px"] - 1.0) * 100.0
+            # The exit fill carries slippage, so it can sit a hair outside the bars.
+            assert trade["worst_pct"] - 0.1 <= moved <= trade["best_pct"] + 0.1
+
     def test_backtest_metrics_are_internally_consistent(self) -> None:
         """No fabricated trade list can satisfy all of these at once."""
         body = post("/api/lake/intraday-screener/backtest", SL_TP_PAYLOAD)
