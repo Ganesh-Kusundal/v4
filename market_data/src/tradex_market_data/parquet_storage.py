@@ -1363,7 +1363,7 @@ class ParquetStorage:
 
     # ------------------------------------------------------------------ read
 
-    def read(
+    def _read_cold(
         self,
         symbols: list[str] | None = None,
         start: datetime | str | None = None,
@@ -1371,15 +1371,7 @@ class ParquetStorage:
         timeframe: str | None = None,
         strip_post_market: bool = True,
     ) -> pd.DataFrame:
-        """Read OHLCV data with partition pruning.
-
-        Parameters
-        ----------
-        strip_post_market : bool
-            Drop bars outside the 09:15-15:30 IST market session (default
-            True). Dhan emits phantom post-market bars up to 20:00; pass
-            ``False`` to read the raw stored bars (e.g. for audit).
-        """
+        """Read OHLCV rows from cold Hive partitions only (excluding ``ohlcv_live``)."""
         if symbols is not None and len(symbols) == 0:
             return pd.DataFrame(columns=_BASE_COLUMNS)
 
@@ -1430,6 +1422,65 @@ class ParquetStorage:
             # pre-market blocks are not "post-market noise" but they are the
             # same class of phantom; keep stored & served views consistent.
             result = result[market_session_mask(result["timestamp"])]
+        return result.sort_values(["symbol", "timestamp"]).reset_index(drop=True)
+
+    def read(
+        self,
+        symbols: list[str] | None = None,
+        start: datetime | str | None = None,
+        end: datetime | str | None = None,
+        timeframe: str | None = None,
+        strip_post_market: bool = True,
+    ) -> pd.DataFrame:
+        """Read OHLCV data with partition pruning, unioning ``ohlcv_live`` deltas.
+
+        Parameters
+        ----------
+        strip_post_market : bool
+            Drop bars outside the 09:15-15:30 IST market session (default
+            True). Dhan emits phantom post-market bars up to 20:00; pass
+            ``False`` to read the raw stored bars (e.g. for audit).
+        """
+        if symbols is not None and len(symbols) == 0:
+            return pd.DataFrame(columns=_BASE_COLUMNS)
+
+        start_ts = pd.Timestamp(start) if start is not None else None
+        end_ts = pd.Timestamp(end) if end is not None else None
+        if start_ts is not None and start_ts.tzinfo is not None:
+            start_ts = start_ts.tz_convert(IST_ZONE).tz_localize(None)
+        if end_ts is not None and end_ts.tzinfo is not None:
+            end_ts = end_ts.tz_convert(IST_ZONE).tz_localize(None)
+
+        cold_df = self._read_cold(
+            symbols=symbols,
+            start=start_ts,
+            end=end_ts,
+            timeframe=timeframe,
+            strip_post_market=strip_post_market,
+        )
+
+        from tradex_market_data.live_delta import LiveDeltaStore
+
+        live_store = LiveDeltaStore(self._ohlcv_root.parent)
+        live_df = live_store.read(
+            symbols=symbols,
+            start=start_ts.to_pydatetime() if start_ts is not None else None,
+            end=end_ts.to_pydatetime() if end_ts is not None else None,
+            timeframe=timeframe,
+        )
+        if not live_df.empty and strip_post_market:
+            live_df = live_df[market_session_mask(live_df["timestamp"])]
+
+        if cold_df.empty and live_df.empty:
+            return pd.DataFrame(columns=_BASE_COLUMNS)
+        if live_df.empty:
+            return cold_df
+        if cold_df.empty:
+            return live_df.sort_values(["symbol", "timestamp"]).reset_index(drop=True)
+
+        result = pd.concat([cold_df, live_df], ignore_index=True)
+        result["timestamp"] = pd.to_datetime(result["timestamp"])
+        result = result.drop_duplicates(subset=list(_KEY_COLUMNS), keep="last")
         return result.sort_values(["symbol", "timestamp"]).reset_index(drop=True)
 
     @staticmethod

@@ -31,6 +31,8 @@ from tradex_domain.selector import (
 )
 from tradex_domain.timezones import IST_ZONE
 
+from tradex_market_data.live_delta import LiveDeltaStore
+
 _MARKET_OPEN = time(9, 15, 0)
 _MARKET_CLOSE = time(15, 30, 0)
 # `before_scan` candidates take the day open from a bar in 09:15..09:20, or are dropped.
@@ -188,6 +190,10 @@ def _month_pairs(start: date, end: date) -> list[tuple[int, int]]:
     return pairs
 
 
+def _is_live_delta_file(path: str | Path) -> bool:
+    return "ohlcv_live" in Path(path).parts
+
+
 def _collect_partition_files(
     lake_root: Path,
     start: date,
@@ -196,25 +202,27 @@ def _collect_partition_files(
     symbols: Sequence[str] | None,
 ) -> list[Path]:
     ohlcv_dir = lake_root / "ohlcv" if (lake_root / "ohlcv").is_dir() else lake_root
-    if not ohlcv_dir.is_dir():
-        return []
-
+    data_root = ohlcv_dir.parent if ohlcv_dir.name == "ohlcv" else lake_root
     history_start = start - timedelta(days=lookback_days * 2)
-    ym_pairs = _month_pairs(history_start, end)
-
-    if symbols is not None:
-        symbol_dirs = [ohlcv_dir / f"symbol={sym}" for sym in symbols]
-    else:
-        symbol_dirs = sorted(p for p in ohlcv_dir.glob("symbol=*") if p.is_dir())
-
     files: list[Path] = []
-    for sym_dir in symbol_dirs:
-        if not sym_dir.is_dir():
-            continue
-        for year, month in ym_pairs:
-            candidate = sym_dir / f"year={year}" / f"month={month:02d}" / "data.parquet"
-            if candidate.is_file():
-                files.append(candidate)
+    if ohlcv_dir.is_dir():
+        ym_pairs = _month_pairs(history_start, end)
+        if symbols is not None:
+            symbol_dirs = [ohlcv_dir / f"symbol={sym}" for sym in symbols]
+        else:
+            symbol_dirs = sorted(p for p in ohlcv_dir.glob("symbol=*") if p.is_dir())
+
+        for sym_dir in symbol_dirs:
+            if not sym_dir.is_dir():
+                continue
+            for year, month in ym_pairs:
+                candidate = sym_dir / f"year={year}" / f"month={month:02d}" / "data.parquet"
+                if candidate.is_file():
+                    files.append(candidate)
+
+    live_files = LiveDeltaStore(data_root).delta_files(history_start, end)
+    if live_files:
+        files.extend(live_files)
     return sorted(files)
 
 
@@ -265,12 +273,48 @@ def _view_has_kind_column(con: duckdb.DuckDBPyConnection, table_name: str = "ohl
     return any(str(row[0]).lower() == "kind" for row in rows)
 
 
-def _create_ohlcv_raw_view(con: duckdb.DuckDBPyConnection, file_strs: Sequence[str]) -> bool:
-    escaped = ", ".join("'" + p.replace("'", "''") + "'" for p in file_strs)
-    con.execute(
-        f"CREATE TEMP VIEW ohlcv_raw AS "
-        f"SELECT * FROM read_parquet([{escaped}], union_by_name=true, hive_partitioning=false)"
-    )
+def _quote_sql_list(values: Sequence[str]) -> str:
+    return ", ".join("'" + v.replace("'", "''") + "'" for v in values)
+
+
+def _create_ohlcv_raw_view(
+    con: duckdb.DuckDBPyConnection,
+    file_strs: Sequence[str],
+    *,
+    symbols: Sequence[str] | None = None,
+) -> bool:
+    cold_strs = [p for p in file_strs if not _is_live_delta_file(p)]
+    live_strs = [p for p in file_strs if _is_live_delta_file(p)]
+    symbol_where = f" WHERE symbol IN ({_quote_sql_list(symbols)})" if symbols else ""
+
+    if not live_strs:
+        escaped = _quote_sql_list(file_strs)
+        con.execute(
+            f"CREATE TEMP VIEW ohlcv_raw AS "
+            f"SELECT * FROM read_parquet([{escaped}], union_by_name=true, hive_partitioning=false)"
+            f"{symbol_where}"
+        )
+    elif not cold_strs:
+        live_escaped = _quote_sql_list(live_strs)
+        con.execute(
+            f"CREATE TEMP VIEW ohlcv_raw AS "
+            f"SELECT * FROM read_parquet([{live_escaped}], union_by_name=true, hive_partitioning=false)"
+            f"{symbol_where}"
+        )
+    else:
+        cold_escaped = _quote_sql_list(cold_strs)
+        live_escaped = _quote_sql_list(live_strs)
+        con.execute(
+            f"CREATE TEMP VIEW ohlcv_raw AS "
+            f"SELECT * EXCLUDE (_src) FROM ("
+            f"SELECT *, 0 AS _src FROM read_parquet([{cold_escaped}], union_by_name=true, hive_partitioning=false) "
+            f"UNION ALL BY NAME "
+            f"SELECT *, 1 AS _src FROM read_parquet([{live_escaped}], union_by_name=true, hive_partitioning=false)"
+            f"){symbol_where} "
+            f"QUALIFY row_number() OVER ("
+            f"PARTITION BY symbol, timeframe, timestamp ORDER BY _src DESC"
+            f") = 1"
+        )
     return _view_has_kind_column(con, "ohlcv_raw")
 
 
@@ -282,6 +326,8 @@ def load_prior_day_stats(
     symbols: Sequence[str] | None = None,
 ) -> dict[str, PriorDayStats]:
     """Load prior-day baseline stats for ``day`` with ``scan_agg JOIN daily_lag`` semantics."""
+    if symbols is not None and len(symbols) == 0:
+        return {}
     lookback = max(spec.vol_lookback_days, spec.above_sma_days or 0)
     prev_day = day - timedelta(days=1)
     files = _collect_partition_files(lake_root, prev_day, prev_day, lookback, symbols)
@@ -292,7 +338,7 @@ def load_prior_day_stats(
 
     def _query() -> list[tuple[object, ...]]:
         with _open_read_connection(threads=4) as con:
-            has_kind = _create_ohlcv_raw_view(con, file_strs)
+            has_kind = _create_ohlcv_raw_view(con, file_strs, symbols=symbols)
             ctes = build_intraday_feature_ctes(
                 scan_time=spec.scan_time,
                 vol_lookback_days=spec.vol_lookback_days,
@@ -424,7 +470,7 @@ def load_intraday_candidates(
     Reads only the monthly parquet partitions needed for `[start - lookback*2, end]`,
     accepts equity rows (`lower(kind) IN ('equity', 'eq')`) and excludes indices.
     """
-    if start > end:
+    if start > end or (symbols is not None and len(symbols) == 0):
         return {}
 
     lookback_days = max(spec.vol_lookback_days, spec.above_sma_days or 0)
@@ -436,7 +482,7 @@ def load_intraday_candidates(
 
     def _query() -> list[tuple[object, ...]]:
         with _open_read_connection(threads=4) as con:
-            has_kind = _create_ohlcv_raw_view(con, file_strs)
+            has_kind = _create_ohlcv_raw_view(con, file_strs, symbols=symbols)
 
             ctes = build_intraday_feature_ctes(
                 scan_time=spec.scan_time,

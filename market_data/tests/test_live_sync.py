@@ -1552,6 +1552,8 @@ def test_flush_writes_new_bars_beside_one_history_wrote_first(tmp_path):
         broker=MagicMock(), quote_service=MagicMock(), store=store,
         instruments=[], broker_name="upstox",
     )
+    # Exercise direct ParquetStorage.upsert conflict-rescue fallback (bypassing ohlcv_live).
+    syncer._delta_store = None
 
     assert syncer._write_rows(
         pd.DataFrame([bar("NIFTY", 25700.0), bar("RELIANCE", 1500.0)])
@@ -1724,6 +1726,8 @@ def test_history_write_racing_a_live_flush_loses_nothing(tmp_path):
 
     store.upsert = history_first
     syncer = _flush_syncer(store, [datetime(2026, 12, 16, 10, 0, tzinfo=IST)])
+    # Exercise direct ParquetStorage.upsert race handling (bypassing ohlcv_live).
+    syncer._delta_store = None
 
     syncer._submit_flush([_live_bar(20, 2501.0), _live_bar(21, 2502.0)])
 
@@ -1749,6 +1753,8 @@ def test_second_history_write_during_the_rescue_loses_nothing(tmp_path):
     store.upsert = history_first
     now = [datetime(2026, 12, 16, 10, 0, tzinfo=IST)]
     syncer = _flush_syncer(store, now)
+    # Exercise direct ParquetStorage.upsert conflict-rescue race (bypassing ohlcv_live).
+    syncer._delta_store = None
 
     syncer._submit_flush([
         {**_live_bar(minute, 2600.0), "symbol": s} for s in "ABCD" for minute in (20, 21)
@@ -2254,3 +2260,122 @@ def test_stop_respects_shared_deadline_and_skips_kick_flush_on_expiry(monkeypatc
     assert kick_called == []
     assert syncer._flush_executor is None
     assert syncer.status()["state"] == "stopped"
+
+
+def test_live_flush_writes_to_live_delta_without_touching_monthly_parquet(tmp_path):
+    from tradex_market_data.live_delta import LiveDeltaStore
+    from tradex_market_data.parquet_storage import ParquetStorage
+
+    store = ParquetStorage(tmp_path)
+    store.upsert(_history_bar(19, 2499.0))
+    cold_path = (
+        tmp_path
+        / "ohlcv"
+        / "symbol=RELIANCE"
+        / "year=2026"
+        / "month=12"
+        / "data.parquet"
+    )
+    cold_mtime = cold_path.stat().st_mtime_ns
+    clears = []
+
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(),
+        broker_name="upstox",
+        quote_service=MagicMock(),
+        store=store,
+        instruments=[Equity.of("NSE", "RELIANCE")],
+        on_bars_written=lambda: clears.append(1),
+        clock=lambda: datetime(2026, 12, 16, 10, 0, tzinfo=IST),
+    )
+
+    syncer._submit_flush([_live_bar(20, 2505.0)])
+
+    assert cold_path.stat().st_mtime_ns == cold_mtime
+    delta = LiveDeltaStore(tmp_path)
+    assert delta.delta_files() == [
+        tmp_path / "ohlcv_live" / "date=2026-12-16" / "minute=0920.parquet"
+    ]
+    assert clears == [1]
+    assert syncer.status()["bars_written_total"] == 1
+    assert _closes(store) == {"09:19": 2499.0, "09:20": 2505.0}
+
+
+def test_startup_catchup_and_close_run_compact_deltas(tmp_path, monkeypatch):
+    from datetime import date
+
+    from tradex_market_data.live_delta import LiveDeltaStore
+    from tradex_market_data.parquet_storage import ParquetStorage
+
+    _fake_converge(monkeypatch)
+    store = ParquetStorage(tmp_path)
+    delta = LiveDeltaStore(tmp_path)
+    # One prior uncompacted day (2026-12-15) and one today bar (2026-12-16).
+    delta.append_minute(
+        pd.DataFrame(
+            [
+                {**_live_bar(20, 2400.0), "timestamp": datetime(2026, 12, 15, 9, 20)},
+                _live_bar(21, 2500.0),
+            ]
+        )
+    )
+    assert delta.uncompacted_days() == [date(2026, 12, 15), date(2026, 12, 16)]
+
+    syncer = LiveMarketSyncer(
+        broker=MagicMock(),
+        broker_name="upstox",
+        quote_service=MagicMock(),
+        store=store,
+        instruments=[Equity.of("NSE", "RELIANCE")],
+        clock=lambda: datetime(2026, 12, 16, 9, 25, tzinfo=IST),
+    )
+    syncer._run_catchup(datetime(2026, 12, 16, 9, 25, tzinfo=IST))
+    # Morning startup compacts prior day only; today remains in ohlcv_live.
+    assert delta.uncompacted_days() == [date(2026, 12, 16)]
+
+    # Close run (15:36) compacts today into cold monthly parquet.
+    syncer._run_catchup(datetime(2026, 12, 16, 15, 36, tzinfo=IST))
+    assert delta.uncompacted_days() == []
+    assert not (tmp_path / "ohlcv_live" / "date=2026-12-16").exists()
+    cold_df = store._read_cold(
+        symbols=["RELIANCE"],
+        start=datetime(2026, 12, 15),
+        end=datetime(2026, 12, 17),
+    )
+    assert list(cold_df["close"]) == [2400.0, 2500.0]
+
+
+def test_stop_compacts_deltas_only_when_deadline_remains(tmp_path):
+    from datetime import date
+    import threading
+
+    from tradex_market_data.live_delta import LiveDeltaStore
+    from tradex_market_data.parquet_storage import ParquetStorage
+
+    store = ParquetStorage(tmp_path)
+    delta = LiveDeltaStore(tmp_path)
+    delta.append_minute(pd.DataFrame([_live_bar(22, 2550.0)]))
+
+    # Case 1: deadline expires waiting on thread -> compaction MUST be skipped.
+    syncer = _flush_syncer(store, [datetime(2026, 12, 16, 15, 40, tzinfo=IST)])
+    release = threading.Event()
+    slow_thread = threading.Thread(target=release.wait, daemon=True)
+    slow_thread.start()
+    syncer._thread = slow_thread
+    try:
+        syncer.stop(timeout_s=0.05)
+    finally:
+        release.set()
+        slow_thread.join(timeout=1.0)
+    assert delta.uncompacted_days() == [date(2026, 12, 16)]
+
+    # Case 2: plenty of deadline -> compaction runs cleanly.
+    syncer2 = _flush_syncer(store, [datetime(2026, 12, 16, 15, 40, tzinfo=IST)])
+    syncer2.stop(timeout_s=5.0)
+    assert delta.uncompacted_days() == []
+    cold_df = store._read_cold(
+        symbols=["RELIANCE"],
+        start=datetime(2026, 12, 16),
+        end=datetime(2026, 12, 17),
+    )
+    assert list(cold_df["close"]) == [2550.0]

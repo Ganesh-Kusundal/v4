@@ -448,3 +448,40 @@ def test_execute_with_replace_retry_reraises_after_attempts() -> None:
     with pytest.raises(duckdb.ParserException):
         _execute_with_replace_retry(_parser_error, attempts=3, delay_s=0.0)
     assert parser_calls == 1
+
+
+def test_scan_coverage_includes_live_delta_bars(tmp_path: Path) -> None:
+    import pandas as pd
+    from tradex_market_data.intraday_selector import scan_coverage
+    from tradex_market_data.live_delta import LiveDeltaStore
+
+    prev_day = date(2026, 3, 26)
+    target_day = date(2026, 3, 27)
+    for sym in ("AAA", "BBB"):
+        _write_symbol_parquet(
+            tmp_path,
+            sym,
+            [(sym, "equity", "1m", datetime.combine(prev_day, time(15, 0)), 100.0, 101.0, 99.0, 100.0, 500)],
+        )
+
+    delta = LiveDeltaStore(tmp_path)
+    delta.append_minute(
+        pd.DataFrame(
+            [
+                {
+                    "symbol": "AAA",
+                    "exchange": "NSE",
+                    "kind": "equity",
+                    "timeframe": "1m",
+                    "timestamp": datetime.combine(target_day, time(9, 45)),
+                    "open": 100.0,
+                    "high": 101.0,
+                    "low": 99.0,
+                    "close": 100.5,
+                    "volume": 200,
+                }
+            ]
+        )
+    )
+
+    assert scan_coverage(tmp_path, target_day, "09:46") == (1, 2)

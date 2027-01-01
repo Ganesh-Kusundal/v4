@@ -669,3 +669,44 @@ class TestResourceCaps:
     def test_oversized_statement_rejected(self, service):
         with pytest.raises(QueryNotAllowedError):
             service.execute("SELECT 1 /* " + "x" * 200_000 + " */")
+
+
+class TestLiveDeltaCatalog:
+    def test_catalog_unions_ohlcv_live_preserving_schema_and_guards(self, lake):
+        import pandas as pd
+        from duck_analytics.catalog import DuckDBCatalog
+        from duck_analytics.config import AnalyticsConfig
+        from duck_analytics.query import QueryService
+
+        live_dir = lake.parent / "ohlcv_live" / "date=2026-08-06"
+        live_dir.mkdir(parents=True)
+        pd.DataFrame(
+            [
+                {
+                    "symbol": "TCS",
+                    "exchange": "NSE",
+                    "kind": "equity",
+                    "timeframe": "1m",
+                    "timestamp": pd.Timestamp("2026-08-06 09:20:00"),
+                    "open": 4000.0,
+                    "high": 4010.0,
+                    "low": 3995.0,
+                    "close": 4005.0,
+                    "volume": 123,
+                }
+            ]
+        ).to_parquet(live_dir / "minute=0920.parquet", index=False)
+
+        with DuckDBCatalog(AnalyticsConfig(base_path=lake)) as cat:
+            schema = dict(cat.schema_of("ohlcv_raw"))
+            assert schema["symbol"] == "VARCHAR"
+            assert schema["year"] == "BIGINT"
+            assert schema["month"] == "BIGINT"
+            assert schema["ts"] == "TIMESTAMP"
+            svc = QueryService(cat, AnalyticsConfig(base_path=lake))
+            res = svc.execute(
+                "SELECT symbol, year, month, close FROM ohlcv "
+                "WHERE symbol='TCS' AND year=2026 AND month=8 "
+                "AND ts = TIMESTAMP '2026-08-06 09:20:00'"
+            )
+            assert res.rows == [("TCS", 2026, 8, 4005.0)]

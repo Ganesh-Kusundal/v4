@@ -20,8 +20,9 @@ import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from datetime import time as dt_time
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -36,6 +37,7 @@ from tradex_domain.market_calendar import (
 )
 
 from tradex_market_data.backfill import clip_to_closed
+from tradex_market_data.live_delta import LiveDeltaStore
 from tradex_market_data.parallel_fetcher import ParallelHistoryFetcher
 from tradex_market_data.parquet_storage import (
     CONFLICT_REJECT,
@@ -99,6 +101,18 @@ class _ActiveMinuteBar:
     exchange: str = "NSE"
     kind: str = "equity"
     source: str = ""
+
+
+def _resolve_delta_store(store: Any) -> LiveDeltaStore | None:
+    """Build a :class:`LiveDeltaStore` for a real filesystem-backed store only."""
+    ohlcv_root = getattr(store, "_ohlcv_root", None)
+    if isinstance(ohlcv_root, (str, Path)):
+        return LiveDeltaStore(Path(ohlcv_root).parent)
+    base_path = getattr(store, "base_path", None)
+    if isinstance(base_path, (str, Path)):
+        base = Path(base_path)
+        return LiveDeltaStore(base.parent if base.name == "ohlcv" else base)
+    return None
 
 
 def _join_symbols(a: set[str] | None, b: set[str] | None) -> set[str] | None:
@@ -400,11 +414,16 @@ class LiveMarketSyncer:
         on_bars_written: Callable[[], None] | None = None,
         clock: Callable[[], datetime] | None = None,
         enabled: bool = True,
+        delta_store: LiveDeltaStore | None = None,
     ) -> None:
         self._broker = broker
         self._broker_name = broker_name
         self._quote_service = quote_service
         self._store = store
+        self._delta_store = (
+            delta_store if delta_store is not None else _resolve_delta_store(store)
+        )
+        self._compact_lock = threading.Lock()
         self._instruments = list(instruments)
         self._benchmark_broker = benchmark_broker or broker
         self._benchmark_broker_name = benchmark_broker_name or broker_name
@@ -529,9 +548,55 @@ class LiveMarketSyncer:
             self._flush_executor = None
         if not timed_out and time.monotonic() < deadline:
             self._kick_flush()
+        if (
+            not timed_out
+            and self._delta_store is not None
+            and time.monotonic() < deadline
+        ):
+            self._compact_days(self._delta_store.uncompacted_days(), deadline=deadline)
         with self._lock:
             if self._enabled:
                 self._state = "stopped"
+
+    def _compact_days(
+        self, days: Sequence[date], *, deadline: float | None = None
+    ) -> int:
+        if self._delta_store is None or not days:
+            return 0
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                return 0
+            acquired = self._compact_lock.acquire(timeout=remaining)
+        else:
+            acquired = self._compact_lock.acquire()
+        if not acquired:
+            return 0
+        total = 0
+        try:
+            for day in sorted(days):
+                if deadline is not None and time.monotonic() >= deadline:
+                    break
+                try:
+                    moved = self._delta_store.compact_day(self._store, day)
+                    total += moved
+                    if moved > 0:
+                        log.info(
+                            "live_sync: compacted %d delta bar(s) for %s",
+                            moved,
+                            day.isoformat(),
+                        )
+                except Exception as exc:  # noqa: BLE001 — keep sync/shutdown alive
+                    log.warning(
+                        "live_sync: compaction failed for %s: %s",
+                        day.isoformat(),
+                        exc,
+                    )
+        finally:
+            self._compact_lock.release()
+        if total > 0 and self._on_bars_written is not None:
+            self._on_bars_written()
+        return total
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -826,6 +891,14 @@ class LiveMarketSyncer:
             broker_name=self._broker_name,
         )
         try:
+            if self._delta_store is not None:
+                prior_days = [
+                    d
+                    for d in self._delta_store.uncompacted_days()
+                    if d < catchup_end.date()
+                ]
+                if prior_days:
+                    self._compact_days(prior_days)
             if active_instruments:
                 with sync_lock(datalake_root()):
                     report = svc.converge(
@@ -836,6 +909,18 @@ class LiveMarketSyncer:
             benchmarks_written, benchmark_error = self._run_benchmark_catchup(
                 catchup_end
             )
+            if (
+                self._delta_store is not None
+                and symbols is None
+                and catchup_end.time() >= _CLOSE_RUN
+            ):
+                due_days = [
+                    d
+                    for d in self._delta_store.uncompacted_days()
+                    if d <= catchup_end.date()
+                ]
+                if due_days:
+                    self._compact_days(due_days)
             cutoff = last_closed(catchup_end, holidays, svc.last_1m)
             summary = {
                 "requested": report.requested,
@@ -1028,6 +1113,28 @@ class LiveMarketSyncer:
 
     def _write_rows(self, df: pd.DataFrame) -> bool:
         if df.empty:
+            return True
+        if self._delta_store is not None:
+            try:
+                written = self._delta_store.append_minute(df)
+            except Exception as exc:  # noqa: BLE001 — surface on status, keep running
+                with self._lock:
+                    self._write_error = f"bar_flush_failed: {exc}"
+                log.warning("live_sync: delta flush failed: %s", exc, exc_info=True)
+                return False
+            with self._lock:
+                if written > 0:
+                    self._bars_written_total += int(written)
+                    latest_ts = pd.to_datetime(df["timestamp"]).max()
+                    if pd.notna(latest_ts):
+                        self._last_bar_minute = latest_ts.isoformat()
+                if self._write_error is not None and (
+                    self._write_error.startswith("bar_flush_failed:")
+                    and "retries exhausted" not in self._write_error
+                ):
+                    self._write_error = None
+            if written > 0 and self._on_bars_written is not None:
+                self._on_bars_written()
             return True
         try:
             written = self._store.upsert(df, conflict=CONFLICT_REJECT)
