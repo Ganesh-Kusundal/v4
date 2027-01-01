@@ -96,11 +96,20 @@ def _worker_main(conn: Any, sys_path: list[str] | tuple[str, ...]) -> None:
                 break
             if msg is None:
                 break
-            op, payload = msg
+            op, payload, data_root = msg
+            prev_root = os.environ.get("TRADEX_DATALAKE_ROOT")
             try:
+                if data_root is not None:
+                    os.environ["TRADEX_DATALAKE_ROOT"] = data_root
                 result = _dispatch(op, payload)
             except Exception as exc:  # noqa: BLE001 - isolate worker failures across IPC
                 result = {"ok": False, "error": "query_failed", "detail": str(exc)}
+            finally:
+                if data_root is not None:
+                    if prev_root is None:
+                        os.environ.pop("TRADEX_DATALAKE_ROOT", None)
+                    else:
+                        os.environ["TRADEX_DATALAKE_ROOT"] = prev_root
             try:
                 conn.send(result)
             except (BrokenPipeError, EOFError, OSError):
@@ -134,15 +143,56 @@ class SubprocessLakeAdapter:
 
     def __init__(self) -> None:
         self._ctx = multiprocessing.get_context("spawn")
-        self._lock = threading.Lock()
+        self._call_lock = threading.Lock()
+        self._state_lock = threading.Lock()
         self._proc: Any = None
         self._conn: Any = None
         self._closed = False
 
-    def _ensure_worker_locked(self) -> None:
-        if self._proc is not None and self._proc.is_alive() and self._conn is not None:
-            return
-        self._terminate_worker_locked()
+    @staticmethod
+    def _terminate_process(proc: Any, conn: Any) -> None:
+        # Terminate before closing conn so an in-flight conn.poll() wakes immediately on EOF.
+        if proc is not None:
+            try:
+                if proc.is_alive():
+                    proc.terminate()
+                    proc.join(timeout=0.5)
+                if proc.is_alive():
+                    proc.kill()
+                    proc.join(timeout=0.5)
+            except Exception:  # noqa: BLE001 - teardown must never raise
+                pass
+        if conn is not None:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def _is_closed(self) -> bool:
+        with self._state_lock:
+            return self._closed
+
+    def _terminate_if_current(self, proc: Any, conn: Any) -> None:
+        clear = False
+        with self._state_lock:
+            if self._proc is proc and self._conn is conn:
+                self._proc = None
+                self._conn = None
+                clear = True
+        if clear:
+            self._terminate_process(proc, conn)
+
+    def _ensure_worker(self) -> tuple[Any, Any] | None:
+        with self._state_lock:
+            if self._closed:
+                return None
+            if self._proc is not None and self._proc.is_alive() and self._conn is not None:
+                return self._proc, self._conn
+            old_proc, old_conn = self._proc, self._conn
+            self._proc = None
+            self._conn = None
+        self._terminate_process(old_proc, old_conn)
+
         parent_conn, child_conn = self._ctx.Pipe(duplex=True)
         proc = self._ctx.Process(
             target=_worker_main,
@@ -150,32 +200,28 @@ class SubprocessLakeAdapter:
             name="tradex-lake-worker",
             daemon=True,
         )
-        proc.start()
+        try:
+            proc.start()
+        except Exception:
+            for c in (parent_conn, child_conn):
+                try:
+                    c.close()
+                except OSError:
+                    pass
+            raise
         child_conn.close()
-        self._proc = proc
-        self._conn = parent_conn
 
-    def _terminate_worker_locked(self, *, graceful: bool = False) -> None:
-        conn, proc = self._conn, self._proc
-        self._conn = None
-        self._proc = None
-        if conn is not None:
-            try:
-                conn.close()
-            except OSError:
-                pass
-        if proc is not None:
-            try:
-                if graceful and proc.is_alive():
-                    proc.join(timeout=0.5)
-                if proc.is_alive():
-                    proc.terminate()
-                    proc.join(timeout=1.0)
-                if proc.is_alive():
-                    proc.kill()
-                    proc.join(timeout=1.0)
-            except Exception:  # noqa: BLE001 - teardown must never raise
-                pass
+        with self._state_lock:
+            if self._closed:
+                reject = True
+            else:
+                self._proc = proc
+                self._conn = parent_conn
+                reject = False
+        if reject:
+            self._terminate_process(proc, parent_conn)
+            return None
+        return proc, parent_conn
 
     def call(
         self,
@@ -184,25 +230,22 @@ class SubprocessLakeAdapter:
         *,
         timeout_s: float = 65.0,
     ) -> dict[str, Any]:
-        with self._lock:
-            if self._closed:
-                return {
-                    "ok": False,
-                    "error": "query_failed",
-                    "detail": "lake worker is closed",
-                }
-            self._ensure_worker_locked()
-            conn = self._conn
-            if conn is None:
-                return {
-                    "ok": False,
-                    "error": "query_failed",
-                    "detail": "lake worker failed to start",
-                }
+        from tradex_interfaces.lake import store
+
+        data_root = str(store.data_root())
+        with self._call_lock:
+            if self._is_closed():
+                return {"ok": False, "error": "query_failed", "detail": "lake worker closed"}
+            worker = self._ensure_worker()
+            if worker is None:
+                return {"ok": False, "error": "query_failed", "detail": "lake worker closed"}
+            proc, conn = worker
             try:
-                conn.send((op, payload))
-            except (BrokenPipeError, EOFError, OSError) as exc:
-                self._terminate_worker_locked()
+                conn.send((op, payload, data_root))
+            except (BrokenPipeError, EOFError, OSError, ValueError) as exc:
+                self._terminate_if_current(proc, conn)
+                if self._is_closed():
+                    return {"ok": False, "error": "query_failed", "detail": "lake worker closed"}
                 return {
                     "ok": False,
                     "error": "query_failed",
@@ -211,14 +254,18 @@ class SubprocessLakeAdapter:
             try:
                 ready = conn.poll(timeout_s)
             except (OSError, ValueError) as exc:
-                self._terminate_worker_locked()
+                self._terminate_if_current(proc, conn)
+                if self._is_closed():
+                    return {"ok": False, "error": "query_failed", "detail": "lake worker closed"}
                 return {
                     "ok": False,
                     "error": "query_failed",
                     "detail": f"lake worker poll failed for op {op!r}: {exc}",
                 }
             if not ready:
-                self._terminate_worker_locked()
+                self._terminate_if_current(proc, conn)
+                if self._is_closed():
+                    return {"ok": False, "error": "query_failed", "detail": "lake worker closed"}
                 return {
                     "ok": False,
                     "error": "query_timeout",
@@ -226,8 +273,10 @@ class SubprocessLakeAdapter:
                 }
             try:
                 result = conn.recv()
-            except (EOFError, BrokenPipeError, OSError) as exc:
-                self._terminate_worker_locked()
+            except (EOFError, BrokenPipeError, OSError, ValueError) as exc:
+                self._terminate_if_current(proc, conn)
+                if self._is_closed():
+                    return {"ok": False, "error": "query_failed", "detail": "lake worker closed"}
                 return {
                     "ok": False,
                     "error": "query_failed",
@@ -242,12 +291,9 @@ class SubprocessLakeAdapter:
             return result
 
     def close(self) -> None:
-        with self._lock:
+        with self._state_lock:
             self._closed = True
-            conn = self._conn
-            if conn is not None:
-                try:
-                    conn.send(None)
-                except (BrokenPipeError, EOFError, OSError):
-                    pass
-            self._terminate_worker_locked(graceful=True)
+            proc, conn = self._proc, self._conn
+            self._proc = None
+            self._conn = None
+        self._terminate_process(proc, conn)

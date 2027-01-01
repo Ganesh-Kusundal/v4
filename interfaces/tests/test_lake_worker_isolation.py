@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import os
+import signal
+import threading
+import time
 from typing import Any
 
 from duck_analytics.testing import DAYS, make_bars, write_partition
@@ -153,3 +156,113 @@ def test_lifespan_closes_lake_port_and_restores_in_process() -> None:
         assert isinstance(store.get_lake_port(), InProcessLakeAdapter)
     finally:
         store.set_lake_port(InProcessLakeAdapter())
+
+
+def test_subprocess_adapter_propagates_post_spawn_datalake_root(tmp_path, monkeypatch) -> None:
+    lake_a = tmp_path / "lake_a"
+    lake_b = tmp_path / "lake_b"
+    write_partition(lake_a / "ohlcv", "TCS", make_bars("TCS", DAYS[0]))
+    write_partition(lake_b / "ohlcv", "INFY", make_bars("INFY", DAYS[0]))
+
+    adapter = SubprocessLakeAdapter()
+    try:
+        monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(lake_a))
+        first_ping = adapter.call("ping", {}, timeout_s=15.0)
+        first_symbols = adapter.call("symbols", {}, timeout_s=15.0)
+        assert first_symbols["ok"] is True, first_symbols
+        assert first_symbols["symbols"] == ["TCS"]
+
+        monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(lake_b))
+        second_ping = adapter.call("ping", {}, timeout_s=15.0)
+        second_symbols = adapter.call("symbols", {}, timeout_s=15.0)
+        assert second_ping["pid"] == first_ping["pid"]
+        assert second_symbols["ok"] is True, second_symbols
+        assert second_symbols["symbols"] == ["INFY"]
+    finally:
+        adapter.close()
+
+
+def test_subprocess_adapter_close_unblocks_inflight_call_promptly(tmp_path, monkeypatch) -> None:
+    write_partition(tmp_path / "ohlcv", "TCS", make_bars("TCS", DAYS[0]))
+    monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(tmp_path))
+
+    slow_sql = (
+        "WITH RECURSIVE t(n) AS ("
+        "SELECT 1 UNION ALL SELECT n + 1 FROM t WHERE n < 200000000"
+        ") SELECT count(*) FROM t"
+    )
+    adapter = SubprocessLakeAdapter()
+    started = threading.Event()
+    outcome: dict[str, Any] = {}
+
+    def _run_slow() -> None:
+        started.set()
+        outcome["result"] = adapter.call("query", {"sql": slow_sql, "limit": 10}, timeout_s=30.0)
+
+    try:
+        assert adapter.call("ping", {}, timeout_s=15.0)["ok"] is True
+        worker = threading.Thread(target=_run_slow, daemon=True)
+        worker.start()
+        assert started.wait(timeout=2.0)
+        time.sleep(0.2)
+
+        t0 = time.monotonic()
+        adapter.close()
+        close_elapsed = time.monotonic() - t0
+        assert close_elapsed < 1.0, f"close() blocked for {close_elapsed:.2f}s"
+
+        worker.join(timeout=2.0)
+        assert not worker.is_alive(), "in-flight call thread stayed blocked after close()"
+        assert outcome["result"]["ok"] is False
+        assert outcome["result"]["error"] == "query_failed"
+        assert "closed" in outcome["result"]["detail"].lower()
+
+        after = adapter.call("ping", {}, timeout_s=5.0)
+        assert after["ok"] is False
+        assert after["error"] == "query_failed"
+        assert "closed" in after["detail"].lower()
+    finally:
+        adapter.close()
+
+
+def test_subprocess_adapter_recovers_after_worker_sigkill(tmp_path, monkeypatch) -> None:
+    write_partition(tmp_path / "ohlcv", "TCS", make_bars("TCS", DAYS[0]))
+    monkeypatch.setenv("TRADEX_DATALAKE_ROOT", str(tmp_path))
+
+    slow_sql = (
+        "WITH RECURSIVE t(n) AS ("
+        "SELECT 1 UNION ALL SELECT n + 1 FROM t WHERE n < 200000000"
+        ") SELECT count(*) FROM t"
+    )
+    adapter = SubprocessLakeAdapter()
+    try:
+        first = adapter.call("ping", {}, timeout_s=15.0)
+        assert first["ok"] is True, first
+        first_pid = first["pid"]
+
+        # Mid-flight SIGKILL returns query_failed instead of raising or hanging.
+        started = threading.Event()
+        outcome: dict[str, Any] = {}
+
+        def _run_slow() -> None:
+            started.set()
+            outcome["result"] = adapter.call(
+                "query", {"sql": slow_sql, "limit": 10}, timeout_s=15.0
+            )
+
+        t = threading.Thread(target=_run_slow, daemon=True)
+        t.start()
+        assert started.wait(timeout=2.0)
+        time.sleep(0.2)
+        os.kill(first_pid, signal.SIGKILL)
+        t.join(timeout=3.0)
+        assert not t.is_alive(), "call thread hung after worker SIGKILL"
+        assert outcome["result"]["ok"] is False
+        assert outcome["result"]["error"] == "query_failed"
+
+        second = adapter.call("ping", {}, timeout_s=15.0)
+        assert second["ok"] is True, second
+        assert second["pid"] != os.getpid()
+        assert second["pid"] != first_pid
+    finally:
+        adapter.close()
